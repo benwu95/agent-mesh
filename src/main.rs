@@ -1,0 +1,186 @@
+mod a2a;
+mod cli;
+mod remote;
+mod store;
+mod wake;
+
+use anyhow::{Context, Result, bail, ensure};
+use serde_json::{Value, json};
+use std::{
+    fs::{self, File},
+    net::SocketAddr,
+    os::unix::fs::{DirBuilderExt, FileTypeExt, PermissionsExt},
+    path::{Path, PathBuf},
+    time::Duration,
+};
+use store::{Store, field};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    net::{TcpListener, UnixListener, UnixStream},
+    time::{sleep, timeout},
+};
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<()> {
+    cli::run().await
+}
+
+async fn serve(
+    home: PathBuf,
+    listen: Option<SocketAddr>,
+    public_url: Option<String>,
+) -> Result<()> {
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&home)?;
+    ensure!(
+        home.symlink_metadata()?.is_dir() && home.metadata()?.permissions().mode() & 0o077 == 0,
+        "AGENT_HOME must be a private directory (chmod 700)"
+    );
+    let home = home.canonicalize()?;
+    let lock = File::create(home.join("daemon.lock"))?;
+    lock.try_lock().context("another daemon owns AGENT_HOME")?;
+    let path = home.join("agent.sock");
+    if let Ok(m) = path.symlink_metadata() {
+        ensure!(m.file_type().is_socket(), "unexpected file at socket path");
+        fs::remove_file(&path)?;
+    }
+    let db = Store::open(&home)?;
+    let listener = UnixListener::bind(&path)?;
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    let http = async {
+        if let Some(addr) = listen {
+            let tcp = TcpListener::bind(addr).await?;
+            a2a::serve(tcp, db.clone(), public_url).await
+        } else {
+            ensure!(public_url.is_none(), "--public-url requires --listen");
+            std::future::pending::<Result<()>>().await
+        }
+    };
+    let local = async {
+        loop {
+            let (stream, _) = listener.accept().await?;
+            tokio::spawn(handle(stream, db.clone()));
+        }
+    };
+    let result = tokio::select! {
+        result = local => result,
+        result = http => result,
+        result = background(&db, &home) => result,
+        _ = term.recv() => Ok(()),
+        _ = tokio::signal::ctrl_c() => Ok(()),
+    };
+    fs::remove_file(path)?;
+    result
+}
+
+async fn handle(mut stream: UnixStream, db: Store) {
+    let req = async {
+        let mut line = String::new();
+        let mut reader = BufReader::new((&mut stream).take(131072));
+        timeout(Duration::from_secs(5), reader.read_line(&mut line)).await??;
+        ensure!(line.ends_with('\n'), "incomplete or oversized request");
+        dispatch(&db, serde_json::from_str(&line)?).await
+    };
+    let reply = match req.await {
+        Ok(data) => json!({"ok":true,"data":data}),
+        Err(e) => json!({"ok":false,"error":e.to_string()}),
+    };
+    let _ = stream.write_all(format!("{reply}\n").as_bytes()).await;
+}
+
+async fn dispatch(db: &Store, req: Value) -> Result<Value> {
+    let op = field(&req, "op")?;
+    if op == "peer-add" {
+        let token = req["token_env"].as_str();
+        let card = remote::discover(field(&req, "url")?, token).await?;
+        return db.peer(field(&req, "id")?, card, token);
+    }
+    let t = db.query(&req)?;
+    if t["route"] != "out" {
+        return Ok(t);
+    }
+    match op {
+        "send" | "delegate" => {
+            let id = field(&t, "id")?;
+            let params = json!({"message":{"messageId":id,"role":"ROLE_USER","parts":[{"text":req["text"]}]},
+                "configuration":{"returnImmediately":true}});
+            match exchange(db, &t, "SendMessage", params).await {
+                Ok(value) => Ok(value),
+                Err(e) => {
+                    db.update_remote(
+                        id,
+                        None,
+                        "failed",
+                        &format!("Remote delivery unconfirmed: {e}"),
+                    )?;
+                    bail!("delivery unconfirmed for task {id}: {e}")
+                }
+            }
+        }
+        "cancel" => {
+            ensure!(
+                matches!(t["state"].as_str(), Some("submitted" | "working")),
+                "task is already closed"
+            );
+            let rid = field(&t, "remote_id").context("delivery still pending")?;
+            exchange(db, &t, "CancelTask", json!({"id":rid})).await
+        }
+        _ => Ok(t),
+    }
+}
+
+async fn exchange(db: &Store, t: &Value, method: &str, params: Value) -> Result<Value> {
+    let peer = db.query(&json!({"op":"inspect","id":t["to"]}))?;
+    let res = remote::call(
+        field(&peer, "endpoint")?,
+        peer["token_env"].as_str(),
+        method,
+        params,
+    )
+    .await?;
+    let (rid, state, body) = remote::outcome(method, &res)?;
+    db.update_remote(field(t, "id")?, rid.as_deref(), &state, &body)
+}
+
+async fn job(db: Store, home: PathBuf, item: Value) -> Result<()> {
+    let id = field(&item, "id")?;
+    let poll = item["route"] == "out";
+    let res = if poll {
+        exchange(&db, &item, "GetTask", json!({"id":item["remote_id"]}))
+            .await
+            .map(|_| ())
+    } else if db.claim(id)? {
+        wake::notify(
+            &home,
+            id,
+            field(&item, "workspace")?,
+            field(&item, "wake")?,
+            item["target"].as_str(),
+        )
+        .await
+    } else {
+        return Ok(());
+    };
+    db.record(id, poll, res.err().map(|e| e.to_string()))
+}
+
+async fn background(db: &Store, home: &Path) -> Result<()> {
+    let mut running = std::collections::HashMap::<String, tokio::task::JoinHandle<()>>::new();
+    loop {
+        sleep(Duration::from_millis(500)).await;
+        running.retain(|_, job| !job.is_finished());
+        for item in db.jobs()? {
+            let key = format!("{}:{}", item["route"], field(&item, "id")?);
+            running.entry(key).or_insert_with(|| {
+                let work = job(db.clone(), home.to_path_buf(), item);
+                tokio::spawn(async move {
+                    if let Err(e) = work.await {
+                        eprintln!("background job: {e}");
+                    }
+                })
+            });
+        }
+    }
+}

@@ -1,0 +1,483 @@
+use anyhow::{Context, Result, bail, ensure};
+use rusqlite::{Connection, OptionalExtension, Params, params};
+use serde_json::{Value, json};
+use std::{
+    path::Path,
+    sync::{Arc, Mutex},
+};
+use uuid::Uuid;
+
+#[derive(Clone)]
+pub struct Store(Arc<Mutex<Connection>>);
+
+pub fn field<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
+    v[key]
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+        .with_context(|| format!("missing {key}"))
+}
+
+pub fn uuid() -> String {
+    Uuid::new_v4().to_string()
+}
+
+fn rows(c: &Connection, sql: &str, args: impl Params) -> Result<Vec<Value>> {
+    let mut stmt = c.prepare_cached(sql)?;
+    stmt.query_map(args, |r| r.get::<_, String>(0))?
+        .map(|v| Ok(serde_json::from_str(&v?)?))
+        .collect()
+}
+
+fn one(c: &Connection, sql: &str, args: impl Params) -> Result<Value> {
+    rows(c, sql, args)?.pop().context("not found")
+}
+
+fn profile(c: &Connection, id: &str) -> Result<Value> {
+    one(c, "SELECT data FROM agent_json WHERE id=?", [id])
+        .with_context(|| format!("unknown agent {id}"))
+}
+
+fn task(c: &Connection, id: &str) -> Result<Value> {
+    one(c, "SELECT data FROM task_json WHERE id=?", [id])
+}
+
+fn check_id(id: &str) -> Result<()> {
+    ensure!(
+        id.len() <= 64
+            && id.starts_with(|c: char| c.is_ascii_alphanumeric())
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)),
+        "invalid agent id"
+    );
+    Ok(())
+}
+
+fn register(c: &Connection, profile: Value, remote: bool) -> Result<Value> {
+    let id = field(&profile, "id")?;
+    check_id(id)?;
+    ensure!(
+        c.execute(
+            "INSERT INTO agents(id,profile,remote) VALUES(?,?,?)
+        ON CONFLICT(id) DO UPDATE SET profile=excluded.profile,active=1,wake_error=NULL
+        WHERE agents.active=0 AND agents.remote=excluded.remote",
+            params![id, profile.to_string(), remote]
+        )? == 1,
+        "agent ID already registered"
+    );
+    Ok(profile)
+}
+
+fn message(
+    c: &Connection,
+    id: &str,
+    from: &str,
+    to: &str,
+    kind: &str,
+    text: &str,
+    parent: Option<&str>,
+) -> Result<Value> {
+    ensure!(
+        !text.trim().is_empty() && text.len() <= 65536,
+        "message must contain 1..65536 bytes"
+    );
+    c.execute(
+        "INSERT INTO messages(id,src,dst,kind,body,parent) VALUES(?,?,?,?,?,?)",
+        params![id, from, to, kind, text, parent],
+    )?;
+    one(c, "SELECT data FROM message_json WHERE id=?", [id])
+}
+
+fn finish(c: &Connection, id: &str, state: &str, result: &str) -> Result<Value> {
+    let t = task(c, id)?;
+    let changed=c.execute(
+        "UPDATE tasks SET state=?,result=?,poll_error=NULL WHERE id=? AND state IN ('submitted','working')",
+        params![state,result,id],
+    )?;
+    ensure!(changed == 1, "task is already closed");
+    c.execute("UPDATE messages SET seen=1,pending=0 WHERE id=?", [id])?;
+    if !result.is_empty() {
+        message(
+            c,
+            &uuid(),
+            field(&t, "to")?,
+            field(&t, "from")?,
+            "reply",
+            result,
+            Some(id),
+        )?;
+    }
+    task(c, id)
+}
+
+impl Store {
+    pub fn open(home: &Path) -> Result<Self> {
+        let mut db = Connection::open(home.join("mesh.sqlite3"))?;
+        db.execute_batch(include_str!("schema.sql"))?;
+        let tx = db.transaction()?;
+        // A crash between SendMessage and its acknowledgement leaves delivery ambiguous.
+        for t in rows(
+            &tx,
+            "SELECT data FROM task_json WHERE route='out' AND remote_id IS NULL
+                        AND state IN ('submitted','working')",
+            [],
+        )? {
+            finish(
+                &tx,
+                field(&t, "id")?,
+                "failed",
+                "Daemon restarted before delivery confirmation. Check the peer before retrying.",
+            )?;
+        }
+        tx.commit()?;
+        Ok(Self(Arc::new(Mutex::new(db))))
+    }
+    fn tx<T>(&self, action: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        let mut db = self.0.lock().expect("database lock");
+        let tx = db.transaction()?;
+        let out = action(&tx)?;
+        tx.commit()?;
+        Ok(out)
+    }
+
+    pub fn peer(&self, id: &str, mut data: Value, token: Option<&str>) -> Result<Value> {
+        data["id"] = json!(id);
+        data["provider"] = json!("remote");
+        data["token_env"] = json!(token);
+        self.tx(|c| register(c, data, true))
+    }
+
+    pub fn query(&self, r: &Value) -> Result<Value> {
+        self.tx(|c| Self::execute(c, r))
+    }
+
+    fn execute(c: &Connection, r: &Value) -> Result<Value> {
+        let op = field(r, "op")?;
+        let id = || field(r, "id");
+        let text = || field(r, "text");
+
+        let agents = || rows(c, "SELECT data FROM agent_json ORDER BY id", []);
+        match op {
+            "register" => {
+                let provider = field(r, "provider")?;
+                ensure!(provider != "remote", "reserved provider");
+                crate::wake::validate(field(r, "wake")?, r["target"].as_str())?;
+                ensure!(
+                    Path::new(field(r, "workspace")?).is_dir(),
+                    "invalid workspace"
+                );
+                return register(
+                    c,
+                    json!({"id":id()?,"provider":provider,"skills":r["skills"],"wake":r["wake"],
+                        "target":r["target"],"workspace":r["workspace"]}),
+                    false,
+                );
+            }
+            "list" => return Ok(json!(agents()?)),
+            "inspect" => return profile(c, id()?),
+            "watch" => {
+                return Ok(json!({"agents":agents()?,
+                    "messages":rows(c,"SELECT data FROM message_json ORDER BY seq DESC LIMIT 25",[])?,
+                    "tasks":rows(c,"SELECT data FROM task_json ORDER BY seq DESC LIMIT 10",[])?}));
+            }
+            "peer-remove" => {
+                let removed = c.execute(
+                    "UPDATE agents SET active=0 WHERE id=?1 AND remote AND active AND NOT EXISTS
+                    (SELECT 1 FROM tasks WHERE dst=?1 AND state IN ('submitted','working'))",
+                    [id()?],
+                )?;
+                ensure!(removed == 1, "unknown peer or pending tasks");
+                return Ok(json!({"removed":id()?}));
+            }
+            _ => {}
+        }
+        let me = field(r, "agent").context("set AGENT_ID or --as to a registered local session")?;
+        let own = profile(c, me)?;
+        ensure!(
+            own["provider"] != "remote",
+            "remote identities cannot act locally"
+        );
+        match op {
+            "whoami" => Ok(own),
+            "unregister" => {
+                let pending:bool=c.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM tasks WHERE dst=? AND state IN ('submitted','working'))",
+                    [me],|row|row.get(0),
+                )?;
+                ensure!(
+                    !pending,
+                    "finish incoming tasks or have the sender cancel before unregistering"
+                );
+                c.execute("UPDATE agents SET active=0 WHERE id=?", [me])?;
+                Ok(json!({"removed":me}))
+            }
+            "send" | "delegate" => {
+                let to = field(r, "to")?;
+                ensure!(to != me, "cannot send to self");
+                let dst = profile(c, to)?;
+                let remote = dst["provider"] == "remote";
+                let mid = uuid();
+                let msg = message(c, &mid, me, to, op, text()?, None)?;
+                if op == "delegate" || remote {
+                    let route = if remote { "out" } else { "local" };
+                    c.execute(
+                        "INSERT INTO tasks(id,src,dst,route,context) VALUES(?,?,?,?,?)",
+                        params![mid, me, to, route, uuid()],
+                    )?;
+                    return task(c, &mid);
+                }
+                Ok(msg)
+            }
+            "broadcast" => {
+                let mut sent = vec![];
+                for a in agents()? {
+                    let to = field(&a, "id")?;
+                    if to != me && a["provider"] != "remote" {
+                        sent.push(message(c, &uuid(), me, to, op, text()?, None)?);
+                    }
+                }
+                Ok(json!(sent))
+            }
+            "reply" => {
+                let mid = id()?;
+                let orig = one(
+                    c,
+                    "SELECT data FROM message_json WHERE id=? AND dst=?",
+                    [mid, me],
+                )?;
+                let to = field(&orig, "from")?;
+                if orig["kind"] == "delegate" {
+                    return finish(c, mid, "completed", text()?);
+                }
+                ensure!(
+                    to != "@a2a"
+                        && !c.query_row("SELECT remote FROM agents WHERE id=?", [to], |row| row
+                            .get::<_, bool>(0))?,
+                    "start a new message to continue with a remote peer"
+                );
+                c.execute("UPDATE messages SET seen=1,pending=0 WHERE id=?", [mid])?;
+                message(c, &uuid(), me, to, "reply", text()?, Some(mid))
+            }
+            "inbox" => {
+                let items = rows(
+                    c,
+                    "SELECT data FROM message_json WHERE dst=? AND (seen=0 OR ?) ORDER BY seq",
+                    params![me, r["all"] == true],
+                )?;
+                if r["peek"] != true {
+                    c.execute(
+                        "UPDATE tasks SET state='working' WHERE dst=? AND state='submitted'",
+                        [me],
+                    )?;
+                    c.execute(
+                        "UPDATE messages SET seen=1,pending=0 WHERE dst=? AND seen=0",
+                        [me],
+                    )?;
+                }
+                Ok(json!(items))
+            }
+            "history" => Ok(json!(rows(
+                c,
+                "SELECT data FROM message_json WHERE src=?1 OR dst=?1 ORDER BY seq DESC LIMIT 100",
+                [me]
+            )?)),
+            "tasks" => Ok(json!(rows(
+                c,
+                "SELECT data FROM task_json WHERE src=?1 OR dst=?1 ORDER BY seq DESC LIMIT 100",
+                [me]
+            )?)),
+            "status" | "cancel" => {
+                let t = task(c, id()?)?;
+                ensure!(t["from"] == me || t["to"] == me, "not a participant");
+                if op == "cancel" {
+                    ensure!(t["from"] == me, "only the sender can cancel");
+                    if t["route"] != "out" {
+                        return finish(c, id()?, "canceled", "");
+                    }
+                }
+                Ok(t)
+            }
+            _ => bail!("unknown operation"),
+        }
+    }
+
+    pub fn jobs(&self) -> Result<Vec<Value>> {
+        self.tx(|c| {
+            let mut jobs = rows(
+                c,
+                "SELECT data FROM agent_json WHERE NOT remote AND json_extract(profile,'$.wake')!='none'
+                 AND id IN (SELECT dst FROM messages WHERE pending)",
+                [],
+            )?;
+            jobs.extend(rows(
+                c,
+                "SELECT data FROM task_json WHERE route='out' AND remote_id IS NOT NULL
+                 AND next_poll<=unixepoch() AND state IN ('submitted','working')",
+                [],
+            )?);
+            Ok(jobs)
+        })
+    }
+
+    pub fn claim(&self, id: &str) -> Result<bool> {
+        self.tx(|c| {
+            Ok(c.execute(
+                "UPDATE messages SET pending=0 WHERE dst=? AND pending",
+                [id],
+            )? > 0)
+        })
+    }
+
+    pub fn record(&self, id: &str, poll: bool, error: Option<String>) -> Result<()> {
+        self.tx(|c| {
+            if !poll {
+                c.execute("UPDATE agents SET wake_error=? WHERE id=?", params![error,id])?;
+            } else if let Some(reason)=error {
+                let failures: Option<u32> = c.query_row(
+                    "UPDATE tasks SET poll_error=?1, failures=failures+1,
+                     next_poll=unixepoch()+min(60,1 << failures) WHERE id=?2 AND state IN ('submitted','working')
+                     RETURNING failures",
+                    params![reason,id],
+                    |row| row.get(0),
+                ).optional()?;
+                if failures.is_some_and(|n| n>=10) {
+                    finish(c,id,"failed",&format!("Lost contact with peer. Remote state unknown: {reason}"))?;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    pub fn update_remote(
+        &self,
+        id: &str,
+        remote_id: Option<&str>,
+        state: &str,
+        result: &str,
+    ) -> Result<Value> {
+        self.tx(|c| {
+            let t = task(c, id)?;
+            if !matches!(t["state"].as_str(), Some("submitted" | "working")) {
+                return Ok(t);
+            }
+            if let Some(rid) = remote_id {
+                ensure!(
+                    t["remote_id"].is_null() || t["remote_id"] == rid,
+                    "remote task ID mismatch"
+                );
+                c.execute("UPDATE tasks SET remote_id=? WHERE id=?", params![rid, id])?;
+            }
+            if matches!(state, "submitted" | "working") {
+                c.execute(
+                    "UPDATE tasks SET state=?,poll_error=NULL,failures=0,next_poll=0 WHERE id=?",
+                    params![state, id],
+                )?;
+                task(c, id)
+            } else {
+                if result.len() > 65536 {
+                    return finish(
+                        c,
+                        id,
+                        "failed",
+                        "Remote result exceeded the 65536-byte inbox limit",
+                    );
+                }
+                finish(
+                    c,
+                    id,
+                    state,
+                    if result.trim().is_empty() { "" } else { result },
+                )
+            }
+        })
+    }
+
+    pub fn receive(&self, to: &str, msg: &Value, text: &str) -> Result<Value> {
+        let mid = field(msg, "messageId")?;
+        ensure!(mid.len() <= 256, "messageId too long");
+        self.tx(|c| {
+            if let Some(t) = rows(
+                c,
+                "SELECT data FROM task_json WHERE route='in' AND dst=? AND remote_id=?",
+                params![to, mid],
+            )?
+            .pop()
+            {
+                return Ok(t);
+            }
+            let id = uuid();
+            let context = msg["contextId"]
+                .as_str()
+                .map(str::to_owned)
+                .unwrap_or_else(uuid);
+            ensure!(
+                !context.is_empty() && context.len() <= 256,
+                "invalid context"
+            );
+            c.execute(
+                "INSERT INTO tasks(id,src,dst,route,context,remote_id) VALUES(?,'@a2a',?,'in',?,?)",
+                params![id, to, context, mid],
+            )?;
+            message(c, &id, "@a2a", to, "delegate", text, None)?;
+            task(c, &id)
+        })
+    }
+
+    pub fn incoming(&self, to: &str, id: &str, cancel: bool) -> Result<Value> {
+        self.tx(|c| {
+            let t = one(
+                c,
+                "SELECT data FROM task_json WHERE id=? AND dst=? AND route='in'",
+                [id, to],
+            )?;
+            if cancel {
+                finish(c, id, "canceled", "")
+            } else {
+                Ok(t)
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dispatch(db: &Store) -> String {
+        db.query(&json!({"op":"delegate","agent":"alice","to":"bob","text":"request"}))
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    }
+
+    #[test]
+    fn interrupted_or_unreadable_remote_results_do_not_strand_the_peer() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store::open(dir.path()).unwrap();
+        db.query(&json!({"op":"register","id":"alice","provider":"manual","workspace":dir.path(),"wake":"none"})).unwrap();
+        db.peer("bob", json!({}), None).unwrap();
+        let interrupted = dispatch(&db);
+        let polling = dispatch(&db);
+        db.update_remote(&polling, Some("accepted"), "working", "")
+            .unwrap();
+        drop(db);
+        let db = Store::open(dir.path()).unwrap();
+        let state = |id: &str| {
+            db.query(&json!({"op":"status","agent":"alice","id":id}))
+                .unwrap()["state"]
+                .clone()
+        };
+        assert_eq!(state(&interrupted), "failed");
+        assert_eq!(db.jobs().unwrap()[0]["id"], polling);
+        for _ in 0..10 {
+            db.record(&polling, true, Some("offline".into())).unwrap();
+        }
+        assert_eq!(state(&polling), "failed");
+        let huge = dispatch(&db);
+        db.update_remote(&huge, Some("huge"), "completed", &"X".repeat(65537))
+            .unwrap();
+        assert_eq!(state(&huge), "failed");
+        db.query(&json!({"op":"peer-remove","id":"bob"})).unwrap();
+    }
+}
