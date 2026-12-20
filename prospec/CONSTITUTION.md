@@ -102,7 +102,7 @@ Agents exchange questions, discussions and tasks while retaining their own workt
 
 ## Quality Standards
 
-- Follow [CI](../.github/workflows/release.yml) and [release checks](../RELEASE.md) for affected platforms and plugins.
+- Follow [CI](../.github/workflows/ci.yml) and [release checks](../RELEASE.md) for affected platforms and plugins.
 - Publish CI builds with matching CLI, installer and manifest versions. Verify bundled Skills and checksums. Exclude private paths and owner names from archives.
 
 > Last updated: 2026-12-20T14:48:35.256Z

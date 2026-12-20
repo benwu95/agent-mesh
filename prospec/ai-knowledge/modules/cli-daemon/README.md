@@ -6,7 +6,7 @@
 ## Key Files
 | File | Purpose |
 |------|---------|
-| `README.md`, `docs/README.md` | Start here for the quickstart and topic index. Mirror reader pages in `.zh-TW.md`. |
+| `README.md`, `docs/README.md` | Start here for the quickstart and topic index. Keep development instructions in `CONTRIBUTING.md`. Mirror reader pages in `.zh-TW.md`. |
 | `src/cli.rs` | Defines clap commands, serializes requests and renders replies. |
 | `src/main.rs` | Locks the home, accepts requests and schedules wake and polling jobs. |
 | `src/ipc.rs` | Implements Unix socket transport and private directory checks. |

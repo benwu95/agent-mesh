@@ -9,6 +9,8 @@ modules:
       - Cargo.lock
       - README.md
       - README.zh-TW.md
+      - CONTRIBUTING.md
+      - CONTRIBUTING.zh-TW.md
       - docs/**
       - .gitignore
       - src/main.rs
@@ -22,8 +24,8 @@ modules:
     relationships:
       depends_on: [ sessions, networking, runtime, distribution ]
       used_by: [ tests ]
-    last_verified: 2026-12-20T17:02:18.691Z
-    source_digest: source-v1:597d89ba9813bef209890f0049a352722abb7dcd13c7f313d12082ce6b5f0f9d
+    last_verified: 2026-12-20T17:19:48.347Z
+    source_digest: source-v1:893cbf8601c42b9c4a1973e27d289b9511ca2bdea278b868ce5bd823584db5c2
   - name: sessions
     category: [ Application ]
     description: Stores profiles, messages, tasks and host presence in SQLite.
@@ -84,6 +86,7 @@ modules:
     rationale: Upgrades must preserve user settings and marketplace registrations.
     paths:
       - RELEASE.md
+      - LICENSE
       - .cargo/config.toml
       - .github/workflows/**
       - install.sh
@@ -107,8 +110,8 @@ modules:
     relationships:
       depends_on: []
       used_by: [ cli-daemon, runtime, tests ]
-    last_verified: 2026-12-20T17:02:18.691Z
-    source_digest: source-v1:400812a720148d38035aab6ef3fe2e21acf2498d393b7149bd27ac5bb48ae469
+    last_verified: 2026-12-20T17:19:48.347Z
+    source_digest: source-v1:86b5c1c8fc6175c082c58d8b324b1f653cb8e377e748c5902b6b5d32ae0deddb
   - name: tests
     category: [ Delivery ]
     description: Exercises the binary, provider adapters and installers.
@@ -121,5 +124,5 @@ modules:
     relationships:
       depends_on: [ cli-daemon, sessions, networking, runtime, distribution ]
       used_by: []
-    last_verified: 2026-12-20T16:58:45.372Z
-    source_digest: source-v1:ffa5f1dce8d2920586050c94be3245b0d8593bc251fd09852247867ef5566402
+    last_verified: 2026-12-20T17:19:48.347Z
+    source_digest: source-v1:ae8e139504ad65e0ac3064d527e455fdde89dc6d300cc47a30b5491107344443

@@ -62,6 +62,7 @@ grep -F 'unsupported or missing CLI' "$tmp/transcript"
 grep -F 'Choose one of workspace, local, remote' "$tmp/transcript"
 cmp target/release/agent-mesh "$cli"
 cmp "$plugin/skills/agent-communication/SKILL.md" skills/agent-communication/SKILL.md
+cmp "$plugin/LICENSE" LICENSE
 while IFS= read -r page; do
     cmp "$plugin/$page.md" "$page.md"
     cmp "$plugin/$page.zh-TW.md" "$page.zh-TW.md"
@@ -113,6 +114,7 @@ cat > "$tmp/mock/curl" <<'MOCK'
 set -eu
 while [ "$1" != --output ]; do shift; done
 case "${3##*/}" in
+    latest) printf '200 https://github.com/benwu95/agent-mesh/releases/tag/v0.6.0'; exit 0 ;;
     SHA256SUMS)
         digest=$(shasum -a 256 < "$ARCHIVE")
         printf '%s  agent-mesh-aarch64-apple-darwin.tar.gz\n' "${digest%% *}" > "$2" ;;
@@ -127,6 +129,7 @@ case "$1" in -s) echo Darwin ;; -m) echo arm64 ;; esac
 MOCK
 chmod +x "$tmp/mock/curl" "$tmp/mock/uname"
 export HOME="$tmp/remote" AGENT_HOME="$tmp/remote-state"
+unset AGENT_MESH_INSTALL_VERSION AGENT_MESH_BOOTSTRAP
 sh install.sh --yes </dev/null
 cmp target/release/agent-mesh "$HOME/.local/bin/agent-mesh"
 test "$(wc -l < "$HOME/calls")" -eq 3

@@ -8,6 +8,8 @@ One Rust CLI for questions, discussions and delegated tasks across coding sessio
 
 [繁體中文](./README.zh-TW.md) • [Quickstart](#quickstart) • [Documentation](./docs/README.md) • [How it works](./docs/concepts/how-it-works.md) • [CLI reference](./docs/reference/cli-reference.md)
 
+[Latest release](https://github.com/benwu95/agent-mesh/releases/latest) • [Contributing](./CONTRIBUTING.md) • [MIT License](./LICENSE)
+
 </div>
 
 ---
@@ -30,17 +32,17 @@ The shared [agent-communication Skill](./skills/agent-communication/SKILL.md) he
 
 ### 1. Install the CLI and plugins
 
-On **macOS or Linux**, install the provider CLIs you want to use first. From an Agent Mesh source checkout with stable Rust and a C compiler, run
+Install the provider CLIs you want to use first. On **macOS or Linux** (glibc), run this in a terminal to install the CLI and selected plugins from the [latest GitHub Release](https://github.com/benwu95/agent-mesh/releases/latest).
 
 ```sh
-sh install.sh --local
+curl -fsSL https://raw.githubusercontent.com/benwu95/agent-mesh/main/install.sh | sh
 ```
 
-Select the detected providers, choose `quick`, review the plan and type `yes`. This builds the CLI and installs the selected plugins from the same checkout. For a published version, use `sh install.sh` with its matching GitHub Release available. Use `--cli-only` to skip plugins and configuration.
+Select providers, choose `quick`, review the plan and type `yes`. The installer verifies the checksum and version. No Rust toolchain or clone is required. For just the CLI, replace `| sh` with `| sh -s -- --cli-only`.
 
-On **Windows 10/11 x64**, verify and extract the release ZIP, then run `.\install-local.ps1` from the extracted directory in PowerShell. No WSL is required.
+On **Windows 10/11 x64**, download the [Windows ZIP](https://github.com/benwu95/agent-mesh/releases/latest/download/agent-mesh-x86_64-pc-windows-msvc.zip), check its SHA-256 against [SHA256SUMS](https://github.com/benwu95/agent-mesh/releases/latest/download/SHA256SUMS), extract it and run `.\install-local.ps1` in PowerShell from that directory.
 
-On **macOS or Linux**, you can also [install from a provider marketplace](./docs/getting-started.md#provider-marketplace) once the repo and matching release are public. The first approved session start installs the shared CLI if needed.
+On macOS and Linux, you can also [install from a provider marketplace](./docs/getting-started.md#provider-marketplace). The first approved session start installs the shared CLI if needed.
 
 [All installation methods](./docs/getting-started.md) • [Upgrade an existing installation](./docs/guides/upgrading.md)
 
@@ -80,13 +82,8 @@ Local sessions use a private Unix socket or Windows named pipe. The daemon store
 
 ## Try it without a model account
 
-From the source checkout on macOS or Linux, run the isolated demo. Two shell sessions exchange a task. Look for `completed` and `Review complete`. The demo removes its temporary state on exit.
-
-```sh
-cargo build --release --locked
-sh examples/demo.sh
-```
+Try the [two-terminal walkthrough](./docs/getting-started.md#3-exchange-a-task) with the installed CLI. For the isolated demo from source, see [Contributing](./CONTRIBUTING.md#build-from-source).
 
 ## Documentation
 
-[Documentation index](./docs/README.md) • [Session routing](./docs/guides/sessions.md) • [CLI reference](./docs/reference/cli-reference.md) • [Configuration](./docs/reference/configuration.md) • [Development and tests](./docs/concepts/how-it-works.md#development)
+[Documentation index](./docs/README.md) • [Session routing](./docs/guides/sessions.md) • [CLI reference](./docs/reference/cli-reference.md) • [Configuration](./docs/reference/configuration.md) • [Development and tests](./CONTRIBUTING.md)

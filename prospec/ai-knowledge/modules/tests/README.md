@@ -12,7 +12,7 @@
 | `tests/managed.rs` | Drive a simulated ACP child, including cancellation and exit. |
 | `tests/management.rs` | Stub provider CLIs for installation and configuration. |
 | `tests/shell.rs` | Verify shell wrappers and argument forwarding. |
-| `tests/installer.sh` | Simulate release downloads and launcher bootstrap. |
+| `tests/installer.sh` | Simulate latest and pinned release downloads, failed redirects and version-pinned plugin bootstrap. |
 | `tests/setup.sh` | Check Unix setup and compare installed documentation with both language versions, as on Windows. |
 | `tests/installer-windows.ps1` | Exercise the Windows ZIP and generated hooks. |
 | `tests/plugins.sh` | Check plugin installs and synthetic sessions. |

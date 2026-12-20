@@ -5,7 +5,7 @@ Start with the [quickstart](../README.md#quickstart) for a first question betwee
 
 ## Tutorial
 
-[Getting started](./getting-started.md) covers source builds, releases, plugins and native Windows installation. Check the installation and send a first message.
+[Getting started](./getting-started.md) covers GitHub Releases, plugins and native Windows installation. Check the installation and send a first message.
 
 ## Concepts
 
@@ -24,3 +24,7 @@ Start with the [quickstart](../README.md#quickstart) for a first question betwee
 
 - [CLI reference](./reference/cli-reference.md) covers commands, flags, session identity and task results.
 - [Configuration reference](./reference/configuration.md) lists settings, defaults, environment variables and wake adapters.
+
+## Development
+
+[Contributing](../CONTRIBUTING.md) covers source builds, the local demo, plugin development and testing.

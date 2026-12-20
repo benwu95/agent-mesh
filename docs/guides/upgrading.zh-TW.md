@@ -16,7 +16,7 @@
 | 原本的安裝來源 | 執行位置 | 升級指令 |
 | --- | --- | --- |
 | macOS / Linux 原始碼 | 新版 repo 根目錄 | `sh install.sh --local` |
-| macOS / Linux GitHub Release | 對應版本公開後，在新版安裝指令碼所在目錄執行 | `sh install.sh` |
+| macOS / Linux GitHub Release | 下載 [install.sh](https://raw.githubusercontent.com/benwu95/agent-mesh/main/install.sh)，切換到下載目錄 | `sh install.sh` |
 | macOS / Linux 安裝包 | 新版 tarball 解壓目錄 | `sh install-local.sh` |
 | Windows x64 ZIP | 在 PowerShell 切換到新版 ZIP 解壓目錄 | `.\install-local.ps1` |
 
@@ -24,10 +24,10 @@
 
 ### macOS 或 Linux 上的 GitHub marketplace
 
-Plugin 啟動程式會沿用既有 CLI。請先用新版 Release 的安裝指令碼更新 CLI，再更新所用平台的 Plugin。執行前請刪去未使用的平台名稱。
+Plugin 啟動程式會沿用既有 CLI。請先從最新 Release 更新 CLI，再更新所用平台的 Plugin。執行前請刪去未使用的平台名稱。
 
 ```sh
-sh install.sh --cli-only
+curl -fsSL https://raw.githubusercontent.com/benwu95/agent-mesh/main/install.sh | sh -s -- --cli-only
 agent-mesh install claude codex agy --yes
 ```
 

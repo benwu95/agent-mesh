@@ -5,11 +5,11 @@ Use two terminals in the same working directory to exchange a task and a reply. 
 
 ## 1. Choose one installation method
 
-For an existing installation, follow [Upgrading](./guides/upgrading.md). For a downloaded archive, compare its SHA-256 with the corresponding entry in `SHA256SUMS` from the same [GitHub Release](https://github.com/benwu95/agent-mesh/releases) before extracting it into an empty directory. The installer inside checks the executable separately.
+For an existing installation, follow [Upgrading](./guides/upgrading.md). For a downloaded archive, compare its SHA-256 with the corresponding entry in `SHA256SUMS` from the same [GitHub Release](https://github.com/benwu95/agent-mesh/releases/latest) before extracting it into an empty directory. The installer inside checks the executable separately.
 
 ### Windows 10 / 11 x64
 
-Use the native `agent-mesh-x86_64-pc-windows-msvc.zip` package. It includes PowerShell hooks for Claude Code and Codex and `cmd.exe` hooks for agy. No WSL, Git Bash or Rust is required. Follow your organization's script execution policy. Run the installer in PowerShell from the extracted directory.
+Use the native [`agent-mesh-x86_64-pc-windows-msvc.zip`](https://github.com/benwu95/agent-mesh/releases/latest/download/agent-mesh-x86_64-pc-windows-msvc.zip) package. It includes PowerShell hooks for Claude Code and Codex and `cmd.exe` hooks for agy. No WSL, Git Bash or Rust is required. Follow your organization's script execution policy. Run the installer in PowerShell from the extracted directory.
 
 ```powershell
 .\install-local.ps1
@@ -19,27 +19,21 @@ This installs the CLI in `%LOCALAPPDATA%\Programs\agent-mesh`, adds it to the cu
 
 ### macOS and Linux with glibc (arm64 or x86_64)
 
-**From source.** From the root of the Agent Mesh checkout, use Rust stable, Cargo and a C compiler for bundled SQLite. Cargo may download dependencies on the first build. This builds the locked CLI and packages plugins from the same checkout.
+**GitHub Release.** Open a terminal and run the installer. It resolves the latest release once and downloads the checksums and package from that tag. It checks SHA-256 and the CLI version before replacing anything. A failed download leaves the existing CLI in place.
 
 ```sh
-sh install.sh --local
+curl -fsSL https://raw.githubusercontent.com/benwu95/agent-mesh/main/install.sh | sh
 ```
 
-**From a published release.** Once the matching release is available, run the installer from that version's checkout. Even inside a checkout, omitting `--local` downloads the pinned version using `curl`. The installer checks the SHA-256 and binary version. A download failure leaves the existing CLI in place and never triggers a source build.
-
-```sh
-sh install.sh
-```
-
-Both commands open the same installer in a terminal.
+To review the installer first, download [install.sh](https://raw.githubusercontent.com/benwu95/agent-mesh/main/install.sh) and run `sh install.sh`. To select a specific release, use `AGENT_MESH_INSTALL_VERSION=v0.6.0 sh install.sh`. This selects the published version even inside a checkout. For `--local` and plugin development, see [Contributing](../CONTRIBUTING.md#install-your-checkout).
 
 1. Press Enter to install plugins for all detected providers, enter names such as `claude codex`, or enter `none`. If no provider is detected, setup skips plugins.
 2. Choose `quick` to keep existing settings. New installations default to discovery in the same workspace, notifications to existing sessions and an on-demand daemon. Choose `advanced` to change these settings.
 3. Check the paths, providers and settings. Type `yes` to apply. Pressing Enter here cancels.
 
-For unattended installation, append either `--yes` (quick setup and all detected plugins) or `--cli-only` (skip configuration and plugins). For example, `sh install.sh --local --cli-only` installs just the locally built CLI.
+For unattended setup, use `sh install.sh --yes` for quick setup with all detected plugins, or `sh install.sh --cli-only` to skip configuration and plugins. When piping into the shell, use `sh -s -- --yes` or `sh -s -- --cli-only`.
 
-**From a local archive.** If downloads are restricted, transfer a verified `agent-mesh-<target>.tar.gz` for your OS and CPU. To build one on a matching machine, run `sh scripts/bundle.sh` in the checkout. From the extracted directory, install the CLI and bundled plugins for all detected providers.
+**From a local archive.** If downloads are restricted, transfer a verified `agent-mesh-<target>.tar.gz` for your OS and CPU. From the extracted directory, install the CLI and bundled plugins for all detected providers.
 
 ```sh
 sh install-local.sh
@@ -71,22 +65,6 @@ agy plugin install https://github.com/benwu95/agent-mesh
 ```
 
 Enable the plugin, review the hooks and open a new session. At `SessionStart`, the launcher tries `~/.local/bin/agent-mesh` and then `PATH`. Only if both fail does it use `curl` to download and verify the shared CLI. It skips setup and other providers. If the download fails, check connectivity and the release, then start a new session to retry. An existing CLI needs a [separate upgrade](./guides/upgrading.md).
-
-#### Test a plugin from source
-
-For plugin development on macOS or Linux, prepare a clean directory with the first three lines below. The output directory must be absent before packaging. Then run only the commands for your provider. Keep the registered directory in place. For routine installations use the interactive installer above.
-
-```sh
-sh install.sh --local --cli-only
-sh scripts/package.sh
-src="$PWD/target/agent-mesh-plugin"
-claude plugin install agent-mesh --marketplace "$src"
-codex plugin marketplace add "$src"
-codex plugin add agent-mesh@agent-mesh
-agy plugin install "$src"
-```
-
-To test all three providers after a release build, run `sh tests/plugins.sh` in the checkout. It uses a temporary home and synthetic events.
 
 #### Check your shell path
 
@@ -162,4 +140,4 @@ agent-mesh --as writer unregister
 agent-mesh --as reviewer unregister
 ```
 
-To try this exchange in a temporary home on macOS or Linux, run `cargo build --release --locked` and then `sh examples/demo.sh` from the repo root. To have a provider answer requests automatically, see [Managed agents](./guides/managed-agents.md).
+To have a provider answer requests automatically, see [Managed agents](./guides/managed-agents.md).

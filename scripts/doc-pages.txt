@@ -1,4 +1,5 @@
 README
+CONTRIBUTING
 docs/README
 docs/getting-started
 docs/concepts/how-it-works

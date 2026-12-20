@@ -5,11 +5,11 @@
 
 ## 1. 選擇一種安裝方式
 
-已安裝過請參閱[升級指南](./guides/upgrading.zh-TW.md)。若使用下載的安裝包，請先比對壓縮檔的 SHA-256 與同一版 [GitHub Release](https://github.com/benwu95/agent-mesh/releases) 中的 `SHA256SUMS`，確認相符再解壓縮到空目錄。包內的安裝程式會另行檢查執行檔。
+已安裝過請參閱[升級指南](./guides/upgrading.zh-TW.md)。若使用下載的安裝包，請先比對壓縮檔的 SHA-256 與同一版 [GitHub Release](https://github.com/benwu95/agent-mesh/releases/latest) 中的 `SHA256SUMS`，確認相符再解壓縮到空目錄。包內的安裝程式會另行檢查執行檔。
 
 ### Windows 10 / 11 x64
 
-使用原生 `agent-mesh-x86_64-pc-windows-msvc.zip` 安裝包。包內的 Claude Code 和 Codex Hook 使用 PowerShell，agy Hook 使用 `cmd.exe`。不需要 WSL、Git Bash 或 Rust。請遵循組織的指令碼執行原則，在 PowerShell 切換到解壓目錄後執行安裝程式。
+使用原生 [`agent-mesh-x86_64-pc-windows-msvc.zip`](https://github.com/benwu95/agent-mesh/releases/latest/download/agent-mesh-x86_64-pc-windows-msvc.zip) 安裝包。包內的 Claude Code 和 Codex Hook 使用 PowerShell，agy Hook 使用 `cmd.exe`。不需要 WSL、Git Bash 或 Rust。請遵循組織的指令碼執行原則，在 PowerShell 切換到解壓目錄後執行安裝程式。
 
 ```powershell
 .\install-local.ps1
@@ -19,27 +19,21 @@
 
 ### macOS 和使用 glibc 的 Linux（arm64 或 x86_64）
 
-**從原始碼建置。** 準備 Rust stable、Cargo 和用來編譯內附 SQLite 的 C compiler。首次建置時 Cargo 可能需要下載相依套件。在 Agent Mesh 的 repo 根目錄執行以下指令，依照 `Cargo.lock` 建置 CLI，並從同一份原始碼打包 Plugin。
+**GitHub Release。** 在終端機執行以下指令。安裝程式會先確認最新版本，再從同一個 tag 下載SHA-256 清單和安裝包。替換前會核對 SHA-256 與執行檔版本。下載失敗會保留現有 CLI。
 
 ```sh
-sh install.sh --local
+curl -fsSL https://raw.githubusercontent.com/benwu95/agent-mesh/main/install.sh | sh
 ```
 
-**從已發布的版本安裝。** 確認對應的 GitHub Release 已公開，再到該版本的 repo 根目錄執行安裝指令碼。即使在 repo 內，省略 `--local` 也會用 `curl` 下載指令碼指定的版本。安裝程式會核對 SHA-256 和執行檔版本。下載失敗會保留原有 CLI，不會自動改從原始碼建置。
-
-```sh
-sh install.sh
-```
-
-這兩個指令都會在終端機開啟相同的安裝精靈。
+若要先檢查指令碼，請下載 [install.sh](https://raw.githubusercontent.com/benwu95/agent-mesh/main/install.sh) 並在確認後執行 `sh install.sh`。可用 `AGENT_MESH_INSTALL_VERSION=v0.6.0 sh install.sh` 指定發行版本。即使在 repo 內執行也會從 GitHub 下載。若要用 `--local` 建置或開發 Plugin，請參閱[開發指南](../CONTRIBUTING.zh-TW.md#安裝目前的-checkout)。
 
 1. 按 Enter 為所有偵測到的平台安裝 Plugin，也可輸入 `claude codex` 指定平台，或輸入 `none` 略過。未偵測到支援的平台時會自動略過。
 2. 選擇 `quick` 沿用既有設定。首次安裝預設只探索同一工作目錄、通知現有 session，並按需啟動 daemon。要調整設定請選 `advanced`。
 3. 核對路徑、平台與設定，輸入 `yes` 套用。這一步直接按 Enter 會取消。
 
-自動化安裝可加上 `--yes`（快速設定並安裝所有偵測到的 Plugin）或 `--cli-only`（略過設定和 Plugin），兩者擇一。例如 `sh install.sh --local --cli-only` 只安裝本機建置的 CLI。
+非互動式安裝可用 `sh install.sh --yes` 快速設定並安裝所有偵測到的 Plugin，或用 `sh install.sh --cli-only` 略過設定與 Plugin。透過管線安裝時，請改用 `sh -s -- --yes` 或 `sh -s -- --cli-only`。
 
-**從本機安裝包安裝。** 若下載受限，可將已驗證、符合作業系統和 CPU 的 `agent-mesh-<target>.tar.gz` 複製到目標主機。也可在相同平台的 repo 根目錄執行 `sh scripts/bundle.sh` 自行打包。在解壓目錄執行以下指令，安裝 CLI 並為所有偵測到的平台安裝包內的 Plugin。
+**從本機安裝包安裝。** 若下載受限，可將已驗證、符合作業系統和 CPU 的 `agent-mesh-<target>.tar.gz` 複製到目標主機。在解壓目錄執行以下指令，安裝 CLI 並為所有偵測到的平台安裝包內的 Plugin。
 
 ```sh
 sh install-local.sh
@@ -71,22 +65,6 @@ agy plugin install https://github.com/benwu95/agent-mesh
 ```
 
 啟用 Plugin、審查 Hook 後，開啟新 session。在 `SessionStart`，啟動程式會先找 `~/.local/bin/agent-mesh`，再查 `PATH`。兩處都找不到才會用 `curl` 下載並驗證共用 CLI。這個流程不會開啟安裝精靈、修改設定或替其他平台安裝 Plugin。下載失敗時，檢查網路與 Release，再開啟新 session 重試。已有的 CLI 需要[另行升級](./guides/upgrading.zh-TW.md)。
-
-#### 從原始碼測試 Plugin
-
-在 macOS 或 Linux 開發 Plugin 時，先確認輸出目錄不存在，再用以下前三行建立乾淨的套件目錄。接著只執行所用平台的指令，並保留已登記的目錄。一般安裝可直接使用上方的互動式安裝程式。
-
-```sh
-sh install.sh --local --cli-only
-sh scripts/package.sh
-src="$PWD/target/agent-mesh-plugin"
-claude plugin install agent-mesh --marketplace "$src"
-codex plugin marketplace add "$src"
-codex plugin add agent-mesh@agent-mesh
-agy plugin install "$src"
-```
-
-完成 release build 後，可從 repo 根目錄執行 `sh tests/plugins.sh`，在暫存的家目錄使用模擬事件測試三個平台。
 
 #### 確認 shell 路徑
 
@@ -162,4 +140,4 @@ agent-mesh --as writer unregister
 agent-mesh --as reviewer unregister
 ```
 
-若要在 macOS 或 Linux 的暫存目錄試跑相同流程，請在 repo 根目錄依序執行 `cargo build --release --locked` 和 `sh examples/demo.sh`。若要讓平台自動回覆請求，請參閱 [Managed Agent 指南](./guides/managed-agents.zh-TW.md)。
+若要讓平台自動回覆請求，請參閱 [Managed Agent 指南](./guides/managed-agents.zh-TW.md)。

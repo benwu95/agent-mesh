@@ -16,7 +16,7 @@ Update all providers sharing a local source together. For archives, [verify the 
 | Original source | Where to run the upgrade | Command |
 | --- | --- | --- |
 | macOS / Linux source build | Updated checkout | `sh install.sh --local` |
-| macOS / Linux GitHub Release | Directory with the new installer, once the matching release is available | `sh install.sh` |
+| macOS / Linux GitHub Release | Download [install.sh](https://raw.githubusercontent.com/benwu95/agent-mesh/main/install.sh) and run it from its directory | `sh install.sh` |
 | macOS / Linux archive | Extracted tarball | `sh install-local.sh` |
 | Windows x64 ZIP | Extracted ZIP in PowerShell | `.\install-local.ps1` |
 
@@ -24,10 +24,10 @@ In the interactive installer, select the existing providers, choose `quick` to k
 
 ### GitHub marketplace on macOS or Linux
 
-The plugin launcher reuses an existing CLI. Update the CLI first with the new release's installer, then update only the providers you use. Remove unused names from the command.
+The plugin launcher reuses an existing CLI. Update the CLI first from the latest release, then update only the providers you use. Remove unused names from the command.
 
 ```sh
-sh install.sh --cli-only
+curl -fsSL https://raw.githubusercontent.com/benwu95/agent-mesh/main/install.sh | sh -s -- --cli-only
 agent-mesh install claude codex agy --yes
 ```
 

@@ -8,6 +8,8 @@
 
 [English](./README.md) • [快速上手](#快速上手) • [文件](./docs/README.zh-TW.md) • [運作原理](./docs/concepts/how-it-works.zh-TW.md) • [CLI 參考](./docs/reference/cli-reference.zh-TW.md)
 
+[最新版本](https://github.com/benwu95/agent-mesh/releases/latest) • [開發指南](./CONTRIBUTING.zh-TW.md) • [MIT 授權](./LICENSE)
+
 </div>
 
 ---
@@ -30,17 +32,17 @@
 
 ### 1. 安裝 CLI 與 Plugin
 
-在 **macOS 或 Linux** 上，先安裝要使用的 agent CLI。準備好 Rust stable 和 C 編譯器後，在 Agent Mesh 原始碼根目錄執行下列指令。
+先安裝要使用的 agent CLI。在 **macOS 或 Linux**（glibc）終端機執行以下指令，從[最新的 GitHub Release](https://github.com/benwu95/agent-mesh/releases/latest) 安裝共用 CLI 和選定的 Plugin。
 
 ```sh
-sh install.sh --local
+curl -fsSL https://raw.githubusercontent.com/benwu95/agent-mesh/main/install.sh | sh
 ```
 
-選擇偵測到的 agent，選 `quick`，核對摘要後輸入 `yes`。安裝程式會從同一份原始碼建置 CLI 並安裝選定的 Plugin。對應的 GitHub Release 已發布時，可改用 `sh install.sh` 下載安裝。加上 `--cli-only` 就會略過 Plugin 和設定。
+選擇平台與 `quick`，核對摘要後輸入 `yes`。安裝程式會驗證 SHA-256 和版本，無須安裝 Rust 或下載原始碼。只需要 CLI 時，將 `| sh` 改為 `| sh -s -- --cli-only`。
 
-在 **Windows 10/11 x64** 上，先核對發行版 ZIP 的雜湊值並解壓縮，再從解壓縮目錄用 PowerShell 執行 `.\install-local.ps1`。不需要 WSL。
+在 **Windows 10/11 x64** 上，下載 [Windows ZIP](https://github.com/benwu95/agent-mesh/releases/latest/download/agent-mesh-x86_64-pc-windows-msvc.zip)，依 [SHA256SUMS](https://github.com/benwu95/agent-mesh/releases/latest/download/SHA256SUMS) 核對雜湊值。解壓縮後，在該目錄用 PowerShell 執行 `.\install-local.ps1`。
 
-當 repo 和對應的 GitHub Release 都已公開，**macOS 或 Linux** 也能[直接從 marketplace 安裝 Plugin](./docs/getting-started.zh-TW.md#從-marketplace-安裝)。首次獲准執行的 SessionStart Hook 會在找不到共用 CLI 時自動安裝。
+macOS 和 Linux 也能[直接從 marketplace 安裝 Plugin](./docs/getting-started.zh-TW.md#從-marketplace-安裝)。首次獲准執行的 SessionStart Hook 會在找不到共用 CLI 時自動安裝。
 
 [所有安裝方式](./docs/getting-started.zh-TW.md) • [升級現有安裝](./docs/guides/upgrading.zh-TW.md)
 
@@ -80,13 +82,8 @@ agent-mesh --as SENDER_ID replies MESSAGE_ID
 
 ## 不用模型帳號也能試跑
 
-在 macOS 或 Linux 的原始碼根目錄執行範例。兩個 shell session 會完成一次委派，輸出應包含 `completed` 和 `Review complete`。範例結束時會清除暫存資料。
-
-```sh
-cargo build --release --locked
-sh examples/demo.sh
-```
+用已安裝的 CLI [在兩個終端機之間委派任務](./docs/getting-started.zh-TW.md#3-委派任務並收取回覆)。要從原始碼試跑隔離範例，請參閱[開發指南](./CONTRIBUTING.zh-TW.md#從原始碼建置)。
 
 ## 文件
 
-[文件索引](./docs/README.zh-TW.md) • [Session 路由](./docs/guides/sessions.zh-TW.md) • [CLI 參考](./docs/reference/cli-reference.zh-TW.md) • [設定參考](./docs/reference/configuration.zh-TW.md) • [開發與測試](./docs/concepts/how-it-works.zh-TW.md#開發與測試)
+[文件索引](./docs/README.zh-TW.md) • [Session 路由](./docs/guides/sessions.zh-TW.md) • [CLI 參考](./docs/reference/cli-reference.zh-TW.md) • [設定參考](./docs/reference/configuration.zh-TW.md) • [開發與測試](./CONTRIBUTING.zh-TW.md)

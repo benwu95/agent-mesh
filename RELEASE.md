@@ -5,9 +5,10 @@
 ```sh
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked
+cargo test --locked -- --test-threads=1
 sh scripts/bundle.sh
 sh tests/installer.sh
+sh tests/setup.sh
 sh tests/processes.sh
 sh tests/plugins.sh
 sh tests/upgrade.sh
@@ -23,7 +24,7 @@ Plugin 安裝與升級測試需要本機有 Claude Code、Codex 和 agy。它會
 ```powershell
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked
+cargo test --locked -- --test-threads=1
 cargo build --release --locked
 .\scripts\package-windows.ps1
 .\tests\installer-windows.ps1
@@ -43,7 +44,7 @@ TARGET_CFLAGS="/clang:-ffile-prefix-map=$HOME=/build/home /clang:-ffile-prefix-m
 
 公開發行只使用 GitHub Actions 在乾淨的 runner 上建置的檔案。本機的 binary 和安裝包可能包含使用者名稱、原始碼路徑或封存檔擁有者資訊，請勿直接上傳。本機 macOS 和 Linux 的 `scripts/bundle.sh` 會重新建置 CLI，映射編譯路徑並清除 tar 的擁有者資訊。
 
-主分支與 PR 觸發五個建置目標的驗證。只有經授權推送和 Cargo 版本一致的 vX.Y.Z tag 才會建立 GitHub Release。檢查 5 份原生 CLI、4 個含 Plugin 的 tarball、1 個 Windows ZIP 和 SHA256SUMS。透過 GitHub repo 安裝前，確認相同版本的 release 已公開。已發布版本如需修正，發布新版本並保持舊 tag 不變。
+`ci.yml` 在 main 和 PR 執行五個建置目標的驗證。確認 main 的 CI 通過後，才對該 commit 推送已核准的 `vX.Y.Z` tag。`release.yml` 會重跑相同檢查，核對 tag 和各平台的 CLI 版本，再發布 GitHub Release。檢查 5 份原生 CLI、4 個含 Plugin 的 tarball、1 個 Windows ZIP 和 SHA256SUMS。發布後，在隔離的 HOME 驗證 README 的安裝指令可取得最新版本，並確認 `AGENT_MESH_INSTALL_VERSION` 可指定版本。已發布版本如需修正，發布新版本並保持舊 tag 不變。
 
 自管 marketplace 由 [Claude Code](https://code.claude.com/docs/en/plugin-marketplaces) 和 [Codex](https://developers.openai.com/plugins/build/plugins) 的 catalog 提供。[Antigravity](https://antigravity.google/docs/build-plugins/) 可用 GitHub URL 安裝。各家的官方目錄有獨立審核流程。Codex 公開目錄對 lifecycle hooks 有限制，這份套件以本機 CLI 和 repo marketplace 為目標。
 

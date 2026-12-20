@@ -4,6 +4,7 @@ cd "$(dirname "$0")/.."
 tmp=$(mktemp -d /tmp/mesh-install.XXXXXXXX)
 trap 'rm -rf "$tmp"' EXIT
 trap 'exit 1' INT TERM HUP
+unset AGENT_MESH_INSTALL_VERSION AGENT_MESH_BOOTSTRAP
 export HOME="$tmp/home dir" PATH="$tmp/mock:/usr/bin:/bin"
 mkdir -p "$tmp/mock" "$tmp/plugin/bin" "$HOME"
 cp bin/agent-mesh "$tmp/plugin/bin/"
@@ -26,8 +27,17 @@ if [ "${PROBE:-}" = hook ]; then
     case " $* " in *" --max-time 22 --retry 0 "*) ;; *) exit 1 ;; esac
 fi
 while [ "$1" != --output ]; do shift; done
-base=https://github.com/benwu95/agent-mesh/releases/download/v0.6.0
+releases=https://github.com/benwu95/agent-mesh/releases
+base=$releases/download/v${EXPECTED_VERSION:-0.6.0}
 echo "$3" >> "$HOME/requests"
+if [ "$3" = "$releases/latest" ]; then
+    case "${FAILURE:-}" in
+        redirect) printf '200 https://github.com/other/project/releases/tag/v0.6.0' ;;
+        notfound) printf '404 %s/latest' "$releases"; exit 22 ;;
+        *) printf '200 %s/tag/v%s' "$releases" "${LATEST_VERSION:-0.6.0}" ;;
+    esac
+    exit 0
+fi
 case "${3##*/}:${FAILURE:-}" in
     SHA256SUMS:404) printf 404; exit 0 ;;
     SHA256SUMS:partial) printf error > "$2"; printf 404; exit 0 ;;
@@ -67,6 +77,26 @@ Darwin x86_64 agent-mesh-x86_64-apple-darwin
 TARGETS
 
 export OS=Darwin ARCH=arm64 ASSET=agent-mesh-aarch64-apple-darwin
+: > "$HOME/requests"
+sh install.sh --cli-only
+test "$(head -n 1 "$HOME/requests")" = https://github.com/benwu95/agent-mesh/releases/latest
+test "$(wc -l < "$HOME/requests")" -eq 3
+: > "$HOME/requests"
+LATEST_VERSION=0.7.0 AGENT_MESH_INSTALL_VERSION=v0.6.0 sh install.sh --cli-only
+test "$(wc -l < "$HOME/requests")" -eq 2
+: > "$HOME/requests"
+if AGENT_MESH_INSTALL_VERSION=../bad sh install.sh --cli-only 2>"$tmp/error"; then exit 1; fi
+test ! -s "$HOME/requests"
+for failure in redirect notfound; do
+    : > "$HOME/requests"
+    if FAILURE=$failure sh install.sh --cli-only 2>"$tmp/error"; then exit 1; fi
+    test "$(wc -l < "$HOME/requests")" -eq 1
+    cmp "$HOME/release" "$installed"
+done
+if LATEST_VERSION=0.7.0 EXPECTED_VERSION=0.7.0 sh install.sh --cli-only 2>"$tmp/error"; then exit 1; fi
+grep -F 'unexpected binary version' "$tmp/error"
+cmp "$HOME/release" "$installed"
+export AGENT_MESH_INSTALL_VERSION=0.6.0
 for failure in 404 partial empty missing network binary; do
     : > "$HOME/requests"
     if FAILURE=$failure sh install.sh --cli-only 2>"$tmp/error"; then exit 1; fi
@@ -127,6 +157,7 @@ test "$(PATH="$PWD/bin:$PATH" sh bin/agent-mesh --version)" = "agent-mesh 0.6.0"
 test -x "$installed"
 rm "$installed"
 wrapper="$tmp/plugin/bin/agent-mesh"
+export AGENT_MESH_INSTALL_VERSION=0.7.0
 : > "$HOME/requests"
 test "$(sh "$wrapper" hook agy tool)" = '{}'
 test ! -s "$HOME/requests"

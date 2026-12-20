@@ -115,6 +115,9 @@ if ($LASTEXITCODE -or $result.id -ne 'agent-mesh@agent-mesh') { throw 'Native ar
     $preview = & $exe --json install --all | ConvertFrom-Json
     if ($LASTEXITCODE -or $preview.providers.Count -ne 3 -or $preview.applied) { throw 'Windows provider preview failed' }
     $plugin = Join-Path $dir 'marketplace'
+    if ((Get-FileHash (Join-Path $plugin 'LICENSE')).Hash -ne (Get-FileHash (Join-Path $root 'LICENSE')).Hash) {
+        throw 'License mismatch'
+    }
     foreach ($page in (Get-Content -LiteralPath (Join-Path $root 'scripts/doc-pages.txt'))) {
         foreach ($file in @("$page.md", "$page.zh-TW.md")) {
             $expected = Get-FileHash -LiteralPath (Join-Path $root $file)

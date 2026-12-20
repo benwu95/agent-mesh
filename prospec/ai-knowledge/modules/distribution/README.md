@@ -16,7 +16,8 @@
 | `src/integrations.rs` | Detect native CLIs and run provider commands. |
 | `src/marketplace.rs` | Lock, stage and publish the local marketplace. |
 | `src/migration.rs` | Migrate registrations and identify old packages. |
-| `.github/workflows/release.yml` | Check native builds and publish tagged releases. |
+| `.github/workflows/ci.yml` | Test all five native targets for PRs, main and the release workflow. |
+| `.github/workflows/release.yml` | Reuse CI and publish verified artifacts on version tags. |
 
 ## Public API
 - `sh install.sh [--local] [--yes | --cli-only]` selects the source and setup mode independently.
@@ -41,7 +42,7 @@ The CLI embeds `skills/agent-communication/SKILL.md`. Both packaging paths compa
 ## Pitfalls
 - ConfigReferences checks raw settings and every decoded JSON or TOML key and string before deleting any legacy tree. A malformed file defers cleanup after publication.
 - Keep the registered path stable at `marketplace/`. Preserve referenced or modified legacy trees and provider caches.
-- Without `--local`, the installer downloads a release even in a checkout.
+- Without `--local`, resolve the latest tag once or use `AGENT_MESH_INSTALL_VERSION`. Plugin bootstrap always uses its bundled version.
 <!-- prospec:auto-end -->
 <!-- prospec:user-start -->
 <!-- prospec:user-end -->

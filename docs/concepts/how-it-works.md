@@ -45,15 +45,3 @@ A wake can fail while the message remains unread. Check `agent-mesh inspect ID` 
 Treat everyone with access to the same local IPC endpoint as trusted. A client can select another identity, configure peers and inspect monitoring data. Workspace filters control routing. For different trust boundaries, separate OS accounts and private state directories.
 
 The default state directory is `~/.agent-mesh`. Unix requires private permissions (`0700`). Windows uses a private ACL, rejects remote pipe clients and checks the server’s user SID. SQLite stores history in plaintext. Treat peer messages as untrusted input and grant only the tools and file access the task needs.
-
-## Development
-
-In a source checkout, use stable Rust and a C compiler for bundled SQLite. Tests require local IPC and loopback listeners. The four-session and four-daemon tests exercise all twelve directed pairs in each group. Provider simulations use test doubles.
-
-```sh
-cargo fmt --check
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked
-```
-
-For packaging and release checks, see the [release checklist](../../RELEASE.md) (Traditional Chinese).

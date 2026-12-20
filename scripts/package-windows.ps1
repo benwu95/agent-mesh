@@ -17,7 +17,7 @@ $version = $Matches[1]
 $files = @(
     '.agents/plugins/marketplace.json', '.claude-plugin/marketplace.json',
     '.claude-plugin/plugin.json', '.codex-plugin/plugin.json', '.antigravity-plugin/plugin.json',
-    'skills/agent-communication/SKILL.md', 'RELEASE.md',
+    'skills/agent-communication/SKILL.md', 'LICENSE', 'RELEASE.md',
     'integrations/claude.json', 'integrations/codex.json', 'hooks.json',
     'examples/config.toml', 'examples/advanced.toml', 'src/wake-presets.toml'
 )

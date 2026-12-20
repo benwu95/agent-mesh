@@ -45,15 +45,3 @@ flowchart LR
 請確保可以存取同一本機 IPC 端點的程式都值得信任。用戶端可以切換身分、設定 peer 和查看監控資料。工作目錄篩選只負責路由。若需要隔離不同信任範圍，請分開使用作業系統帳號與私人資料目錄。
 
 預設資料目錄是 `~/.agent-mesh`。Unix 要求私人權限（`0700`）。Windows 使用私人 ACL，拒絕遠端 Named Pipe 連線，並核對伺服器的使用者 SID。SQLite 以明文儲存歷史紀錄。收到的訊息應視為未受信任的輸入，只授予任務需要的工具與檔案權限。
-
-## 開發與測試
-
-在原始碼目錄使用 Rust stable 和 C 編譯器建置內附的 SQLite。測試需要本機 IPC 和 loopback listener。四個 session 與四個 daemon 的測試各自涵蓋 12 個傳送方向。模擬 provider 時使用測試替身。
-
-```sh
-cargo fmt --check
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked
-```
-
-打包與發行檢查請參閱[發行清單](../../RELEASE.md)。

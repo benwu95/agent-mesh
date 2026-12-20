@@ -2,7 +2,7 @@
 set -eu
 umask 077
 version=0.6.0
-base="https://github.com/benwu95/agent-mesh/releases/download/v$version"
+releases=https://github.com/benwu95/agent-mesh/releases
 
 fail() { echo "agent-mesh: $*" >&2; exit 1; }
 
@@ -53,10 +53,31 @@ if [ "$mode" = --cli-only ] && [ "${AGENT_MESH_BOOTSTRAP:-}" = 1 ]; then
     retries=0
 fi
 
+fetch() {
+    curl -q --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+        --connect-timeout 10 --max-time "$limit" --retry "$retries" "$@"
+}
+
+release_version() {
+    requested=${AGENT_MESH_INSTALL_VERSION:-}
+    if [ -z "$requested" ]; then
+        # Resolve once so a concurrent release cannot mix checksums and binaries.
+        if ! result=$(fetch --head --write-out '%{http_code} %{url_effective}' --output /dev/null "$releases/latest"); then
+            fail "download failed: $releases/latest (HTTP ${result%% *})"
+        fi
+        case "$result" in
+            "200 $releases/tag/v"*) requested=${result#"200 $releases/tag/"} ;;
+            *) fail "unexpected redirect from $releases/latest" ;;
+        esac
+    fi
+    requested=${requested#v}
+    case "$requested" in *[!0-9.]*) fail "expected a release version like 0.6.0" ;; esac
+    printf '%s\n' "$requested" | grep -Eq '^[0-9]+[.][0-9]+[.][0-9]+$' || fail "expected a release version like 0.6.0"
+    printf '%s\n' "$requested"
+}
+
 download() {
-    if ! http=$(curl -q --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-        --connect-timeout 10 --max-time "$limit" --retry "$retries" --write-out '%{http_code}' \
-        --output "$tmp/$1" "$base/$1") || [ "$http" != 200 ] || [ ! -s "$tmp/$1" ]; then
+    if ! http=$(fetch --write-out '%{http_code}' --output "$tmp/$1" "$base/$1") || [ "$http" != 200 ] || [ ! -s "$tmp/$1" ]; then
         fail "download failed: $base/$1 (HTTP ${http:-unknown}). Check the release or run 'sh install.sh --local' from a source checkout."
     fi
 }
@@ -70,6 +91,8 @@ if [ "$source_build" = yes ]; then
     if [ "$mode" != --cli-only ]; then sh scripts/package.sh "$tmp/plugin"; fi
 else
     if [ "$mode" != --cli-only ]; then asset="$asset.tar.gz"; fi
+    if [ "${AGENT_MESH_BOOTSTRAP:-}" != 1 ]; then version=$(release_version); fi
+    base="$releases/download/v$version"
     download SHA256SUMS
     expected=$(awk -v file="$asset" '$2 == file { print $1; count++ } END { if (count != 1) exit 1 }' \
         "$tmp/SHA256SUMS") || fail "missing or duplicate checksum for $asset"

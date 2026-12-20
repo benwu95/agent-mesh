@@ -5,7 +5,7 @@
 
 ## 入門指南
 
-[開始使用](./getting-started.zh-TW.md)涵蓋原始碼建置、發行版、Plugin 和原生 Windows 安裝，以及如何驗證安裝並送出第一則訊息。
+[開始使用](./getting-started.zh-TW.md)涵蓋 GitHub Release、Plugin 和原生 Windows 安裝，以及如何驗證安裝並送出第一則訊息。
 
 ## 核心概念
 
@@ -24,3 +24,7 @@
 
 - [CLI 參考](./reference/cli-reference.zh-TW.md)列出指令、選項、session 身分與任務結果。
 - [設定參考](./reference/configuration.zh-TW.md)整理設定值、預設行為、環境變數和喚醒方式。
+
+## 開發
+
+[開發指南](../CONTRIBUTING.zh-TW.md)涵蓋原始碼建置、本機範例、Plugin 開發與測試。
