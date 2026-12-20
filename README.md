@@ -80,7 +80,7 @@ agy plugin install https://github.com/benwu95/agent-mesh
 sh install-local.sh
 ```
 
-這會將 CLI 放在 `~/.local/bin/agent-mesh`，Plugin 來源放在 `~/.local/share/agent-mesh/`，並安裝到 PATH 找得到的三種 CLI。只想用其中兩個可執行 `sh install-local.sh claude codex`。升級時從新版安裝包重跑相同指令。從 repo 自行產生安裝包可執行 `cargo build --release --locked && sh scripts/bundle.sh`。
+這會將 CLI 放在 `~/.local/bin/agent-mesh`，Plugin 來源放在 `~/.local/share/agent-mesh/`，並安裝到 PATH 找得到的三種 CLI。只想用其中兩個可執行 `sh install-local.sh claude codex`。升級時從新版安裝包重跑相同指令。從 repo 自行建置並打包可執行 `sh scripts/bundle.sh`。
 
 #### 升級既有 Plugin
 
@@ -256,10 +256,10 @@ codex
 
 ### Shared Skill
 
-`agent-mesh skill` 印出內建的 [SKILL.md](skills/agent-communication/SKILL.md)，也可以讓 agent 直接讀這個檔案。若環境已共用 `~/.ai-assistant/skills`，可選擇建立連結。請在 repo 根目錄執行，既有同名路徑會保留。
+`agent-mesh skill` 印出內建的 [SKILL.md](skills/agent-communication/SKILL.md)，也可以讓 agent 直接讀這個檔案。若多個 agent 共用 Skill 目錄，可在 repo 根目錄建立連結。以下以 `~/.agents/skills` 為例，既有同名路徑會保留。
 
 ```sh
-skills="$HOME/.ai-assistant/skills"
+skills="$HOME/.agents/skills"
 if test -d "$skills" && ! test -e "$skills/agent-communication"; then
     ln -s "$PWD/skills/agent-communication" "$skills/agent-communication"
 fi

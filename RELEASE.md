@@ -6,7 +6,7 @@
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
-cargo build --release --locked
+sh scripts/bundle.sh
 sh tests/installer.sh
 sh tests/processes.sh
 sh tests/plugins.sh
@@ -31,9 +31,19 @@ cargo build --release --locked
 
 從其他平台交叉打包時，先建置相同版本的本機 release 和 `x86_64-pc-windows-msvc` release，再執行 `pwsh -File scripts/package-windows.ps1 -CrossBuild`。此模式只檢查版本與內嵌 Skill，Windows CI 另行執行 EXE 與安裝測試。
 
+在 macOS 使用 `cargo-xwin` 和 `clang-cl` 交叉建置時，Rust 和 C 相依套件都可能在 EXE 內嵌開發者的家目錄。以下指令會同時映射兩種編譯器的路徑。
+
+```sh
+TARGET_CFLAGS="/clang:-ffile-prefix-map=$HOME=/build/home /clang:-ffile-prefix-map=$PWD=/build/src" \
+  cargo xwin build --release --locked --target x86_64-pc-windows-msvc \
+  --config "target.x86_64-pc-windows-msvc.rustflags=['--remap-path-prefix=$HOME=/build/home','--remap-path-prefix=$PWD=/build/src']"
+```
+
 Windows 升級時，等待進行中的任務結束，關閉使用中的 Agent 與 daemon，從新版 ZIP 的解壓目錄執行 `.\install-local.ps1`。`-CliOnly` 僅更新共用 CLI。完成後重開 Agent 並檢查 Hook 權限。
 
 ## 發布
+
+公開發行只使用 GitHub Actions 在乾淨的 runner 上建置的檔案。本機的 binary 和安裝包可能包含使用者名稱、原始碼路徑或封存檔擁有者資訊，請勿直接上傳。本機 macOS 和 Linux 的 `scripts/bundle.sh` 會重新建置 CLI，映射編譯路徑並清除 tar 的擁有者資訊。
 
 主分支與 PR 觸發五個建置目標的驗證。只有經授權推送和 Cargo 版本一致的 vX.Y.Z tag 才會建立 GitHub Release。檢查 5 份原生 CLI、4 個含 Plugin 的 tarball、1 個 Windows ZIP 和 SHA256SUMS。透過 GitHub repo 安裝前，確認相同版本的 release 已公開。已發布版本如需修正，發布新版本並保持舊 tag 不變。
 

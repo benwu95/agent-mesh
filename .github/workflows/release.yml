@@ -36,14 +36,13 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: |
           rustc -vV | grep -Fx "host: $TARGET"
-          cargo build --release --locked
+          sh scripts/bundle.sh
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             test "$(target/release/agent-mesh --version)" = "agent-mesh ${GITHUB_REF_NAME#v}"
           fi
           sh tests/setup.sh
           sh tests/processes.sh
           sh examples/demo.sh
-          sh scripts/bundle.sh
           cp "target/release/agent-mesh-$TARGET.tar.gz" .
           cp target/release/agent-mesh "agent-mesh-$TARGET"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

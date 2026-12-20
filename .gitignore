@@ -1,3 +1,19 @@
 /target/
 /.tasks/
 .DS_Store
+
+# Local credentials and agent state
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+.agent-mesh/
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
