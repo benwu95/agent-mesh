@@ -5,6 +5,9 @@
     ],
     "PreInvocation": [
       { "type": "command", "command": "sh ./bin/agent-mesh hook agy prompt", "timeout": 60 }
+    ],
+    "Stop": [
+      { "type": "command", "command": "sh ./bin/agent-mesh hook agy stop", "timeout": 3 }
     ]
   }
 }

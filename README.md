@@ -33,6 +33,8 @@ sh install-local.sh
 
 每個 ID 保留最新一筆資料。managed session 的 status 為 online，手動註冊為 registered，離開、取消註冊或逾時變為 offline。last_seen 和 offline_at 是 Unix 秒數，舊資料缺少時間時不推算。重新加入沿用同一筆身分與 inbox，離線期間無法投遞。
 
+用 `agent-mesh list --all --activity working` 找忙碌的 agent，可改用 `idle` 或 `unknown`。activity 獨立於在線狀態，activity_source 和 activity_at 表示最近一次訊號的來源與時間。Claude Code、Codex、agy 的 Hook 在啟動和 Stop 標為 idle，收到 prompt 或 agy PreInvocation 標為 working。漏掉事件時狀態可能過時，agy 離線依逾時判定。其他 agent 可用 `agent-mesh --as ID activity working` 和 `activity idle` 主動回報，沒有訊號時為 unknown。heartbeat 不會自行變更忙閒狀態。
+
 ### 直接和指定 repo 的 agent 對話
 
 先在目標 Git repo 啟動需要的 agent 並啟用 Plugin。在另一個 repo 的對話裡直接說「請 api 的 Codex 幫我查分頁上限」或「跟 api 的 agent 討論是否改用游標分頁」。Shared Skill 會辨識 repo、provider 和工作類型。使用者不用切換目錄或輸入 session ID。

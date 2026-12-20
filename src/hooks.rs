@@ -24,7 +24,7 @@ fn notification(id: &str) -> String {
 pub async fn run(home: &Path, provider: &str, event: &str, start: bool) -> Result<()> {
     ensure!(
         matches!(provider, "claude" | "codex" | "agy")
-            && matches!(event, "start" | "prompt" | "end"),
+            && matches!(event, "start" | "prompt" | "stop" | "end"),
         "invalid hook"
     );
     if env::var_os("AGENT_ID").is_some()
@@ -46,8 +46,13 @@ pub async fn run(home: &Path, provider: &str, event: &str, start: bool) -> Resul
         return Ok(());
     }
     let id = format!("{provider}-{session}");
-    if event == "end" {
-        let _ = rpc(home, json!({"op":"leave","agent":id}), false).await;
+    if matches!(event, "stop" | "end") {
+        let request = if event == "end" {
+            json!({"op":"leave","agent":id})
+        } else {
+            json!({"op":"heartbeat","agent":id,"activity":"idle"})
+        };
+        let _ = timeout(Duration::from_secs(1), rpc(home, request, false)).await;
         println!("{{}}");
         return Ok(());
     }
@@ -60,10 +65,11 @@ pub async fn run(home: &Path, provider: &str, event: &str, start: bool) -> Resul
         Path::new(workspace).is_absolute(),
         "expected absolute workspace"
     );
+    let activity = if event == "start" { "idle" } else { "working" };
     let joined = rpc(
         home,
         json!({"op":"join","provider":provider,"session":session,
-        "workspace":workspace,"automatic":true,"skills":[]}),
+        "workspace":workspace,"automatic":true,"skills":[],"activity":activity}),
         start,
     )
     .await?;

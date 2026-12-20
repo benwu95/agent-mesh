@@ -117,6 +117,11 @@ enum Command {
     Leave,
     /// Refresh presence for the current session
     Heartbeat,
+    /// Report your current activity independently of online presence
+    Activity {
+        #[arg(value_parser = ["working", "idle", "unknown"])]
+        activity: String,
+    },
     /// Unregister the calling session
     Unregister,
     /// Show local sessions and remote peers
@@ -130,6 +135,9 @@ enum Command {
         /// Target a local Git worktree by path or exact directory name
         #[arg(long)]
         repo: Option<String>,
+        /// Only list sessions with this activity
+        #[arg(long, value_parser = ["working", "idle", "unknown"], conflicts_with = "offline")]
+        activity: Option<String>,
         /// Only list sessions for this provider
         #[arg(long)]
         provider: Option<String>,
@@ -360,7 +368,7 @@ fn dashboard(snapshot: &Value, live: bool) {
     }
     println!("AGENT MESH   /   local activity");
     for (key, fields) in [
-        ("agents", ["id", "provider", "wake", "workspace"]),
+        ("agents", ["id", "provider", "activity", "workspace"]),
         ("tasks", ["id", "from", "to", "state"]),
         ("messages", ["id", "from", "to", "text"]),
     ] {
@@ -471,7 +479,7 @@ pub async fn run() -> Result<()> {
     let mut payload = serde_json::to_vec(&request(&cli.command, cli.agent)?)?;
     payload.push(b'\n');
     loop {
-        let data = timeout(
+        let mut data = timeout(
             Duration::from_secs(60),
             call(
                 &home,
@@ -481,6 +489,18 @@ pub async fn run() -> Result<()> {
         )
         .await
         .context("Timed out waiting for the daemon")??;
+        if let Command::List {
+            activity: Some(state),
+            ..
+        } = &cli.command
+            && let Some(rows) = data.as_array_mut()
+        {
+            rows.retain(|a| {
+                a["provider"] != "remote"
+                    && a["status"] != "offline"
+                    && a["activity"].as_str().unwrap_or("unknown") == state
+            });
+        }
         if cli.json {
             println!("{data}");
         } else if watch {

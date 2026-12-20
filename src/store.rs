@@ -54,6 +54,22 @@ fn check_id(id: &str) -> Result<()> {
     Ok(())
 }
 
+fn set_activity(c: &Connection, id: &str, req: &Value) -> Result<()> {
+    let state = field(req, "activity")?;
+    ensure!(
+        matches!(state, "working" | "idle" | "unknown"),
+        "invalid activity"
+    );
+    let source = if req["op"] == "activity" {
+        "reported"
+    } else {
+        "hook"
+    };
+    c.execute("UPDATE agents SET profile=json_set(profile,'$.activity',?1,'$.activity_source',?2,'$.activity_at',unixepoch()) WHERE id=?3",
+        params![state,source,id])?;
+    Ok(())
+}
+
 fn expire(c: &Connection) -> Result<()> {
     c.execute(
         "UPDATE agents SET active=0,profile=json_set(profile,'$.offline_at',presence.expires)
@@ -221,7 +237,7 @@ impl Store {
                 ensure!(provider != "remote", "reserved provider");
                 let workspace = Path::new(field(r, "workspace")?).canonicalize()?;
                 ensure!(workspace.is_dir(), "invalid workspace");
-                let data = json!({"id":id,"provider":provider,"skills":r["skills"],"wake":field(r,"wake")?,
+                let data = json!({"id":id,"provider":provider,"activity":"unknown","skills":r["skills"],"wake":field(r,"wake")?,
                     "target":r["target"],"workspace":workspace,"repo":repo::root(&workspace),"managed":true,"status":"online",
                     "monitor":r["monitor"],"session":field(r,"session")?,"heartbeat_interval":r["heartbeat_interval"]});
                 let changed=c.execute("INSERT INTO agents(id,profile,remote) VALUES(?,json_set(?,'$.last_seen',unixepoch()),0)
@@ -239,6 +255,10 @@ impl Store {
                     "INSERT OR REPLACE INTO presence(id,expires) VALUES(?,unixepoch()+?)",
                     params![id, r["ttl"].as_u64()],
                 )?;
+                if r["activity"].is_string() {
+                    set_activity(c, id, r)?;
+                    return profile(c, id);
+                }
                 return Ok(data);
             }
             "register" => {
@@ -249,7 +269,7 @@ impl Store {
                 ensure!(workspace.is_dir(), "invalid workspace");
                 return register(
                     c,
-                    json!({"id":id()?,"provider":provider,"status":"registered","skills":r["skills"],"wake":wake,
+                    json!({"id":id()?,"provider":provider,"status":"registered","activity":"unknown","skills":r["skills"],"wake":wake,
                         "target":r["target"],"workspace":workspace,"repo":repo::root(&workspace)}),
                     false,
                 );
@@ -264,7 +284,8 @@ impl Store {
                         c,
                         "SELECT data FROM agent_json WHERE NOT remote AND NOT ?1
                          UNION ALL
-                         SELECT json_set(profile,'$.status','offline') AS data FROM agents
+                         SELECT json_remove(json_set(profile,'$.status','offline'),
+                             '$.activity','$.activity_source','$.activity_at') AS data FROM agents
                          WHERE NOT active AND NOT remote",
                         [r["offline"] == true],
                     )?;
@@ -320,7 +341,13 @@ impl Store {
                 };
                 Ok(json!({"count":count,"heartbeat_interval":own["heartbeat_interval"]}))
             }
-            "whoami" | "heartbeat" => Ok(own.clone()),
+            "activity" | "heartbeat" => {
+                if op == "activity" || !r["activity"].is_null() {
+                    set_activity(c, me, r)?;
+                }
+                profile(c, me)
+            }
+            "whoami" => profile(c, me),
             "leave" => {
                 ensure!(
                     own["managed"] == true,

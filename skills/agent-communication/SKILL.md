@@ -24,6 +24,12 @@ for offline history. Filter with --repo and/or --provider. Group by repo,
 provider and status. Report missing timestamps as unknown. Manual registration
 does not prove liveness. Never target offline IDs.
 
+For “哪些 agent 正在工作” run `agent-mesh --json list --all --activity working`.
+Use idle or unknown for other states. Include activity_source and activity_at.
+Missing or stale signals do not imply availability. When native hooks are
+absent, report `agent-mesh activity working` before starting work and
+`agent-mesh activity idle` on completion or interruption.
+
 ## Route natural-language requests
 
 Resolve the user's intent yourself. Do not ask the user to run the CLI, supply

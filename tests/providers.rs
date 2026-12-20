@@ -385,3 +385,53 @@ fn disabled_registration_and_passive_overrides_are_respected() {
     );
     assert_eq!(mesh.ok(&["inspect", "codex-quiet"])["wake"], "none");
 }
+
+#[test]
+fn lifecycle_updates_activity_independently_of_presence() {
+    let mesh = Mesh::start("[notifications]\nmode='passive'");
+    let dir = mesh.home.path();
+    for host in ["claude", "codex", "agy"] {
+        let input = if host == "agy" {
+            json!({"conversationId":"one","workspacePaths":[dir]})
+        } else {
+            json!({"session_id":"one","cwd":dir})
+        };
+        let id = format!("{host}-one");
+        let event = |name| hook(&mesh, host, name, input.clone());
+        let activity = || mesh.ok(&["inspect", &id])["activity"].clone();
+        event("stop");
+        assert_eq!(mesh.ok(&["list", "--provider", host]), json!([]));
+        event("start");
+        assert_eq!(activity(), "idle");
+        event("prompt");
+        assert_eq!(activity(), "working");
+        let row = mesh.ok(&["--as", &id, "heartbeat"]);
+        assert_eq!(row["activity_source"], "hook");
+        assert!(row["activity_at"].is_number());
+        assert_eq!(
+            mesh.ok(&["list", "--all", "--activity", "working"])[0]["id"],
+            id
+        );
+        mesh.send(&id);
+        event("stop");
+        assert_eq!(activity(), "idle");
+        check_notice(&event("prompt").to_string());
+        event("end");
+        assert!(mesh.ok(&["list", "--offline", "--provider", host])[0]["activity"].is_null());
+    }
+}
+
+#[test]
+fn manual_agents_report_activity_without_claiming_liveness() {
+    let mesh = Mesh::start("");
+    assert_eq!(
+        mesh.ok(&["list", "--activity", "unknown"])[0]["id"],
+        "sender"
+    );
+    for state in ["working", "idle", "unknown"] {
+        let row = mesh.ok(&["--as", "sender", "activity", state]);
+        assert_eq!(row["activity_source"], "reported");
+        assert_eq!(row["activity"], state);
+        assert_eq!(row["status"], "registered");
+    }
+}
