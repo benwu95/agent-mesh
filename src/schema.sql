@@ -27,3 +27,4 @@ SELECT rowid AS seq, *, json_object('id',id,'from',src,'to',dst,'state',state,
     'context',context,'poll_error',poll_error) AS data FROM tasks;
 CREATE VIEW IF NOT EXISTS agent_json AS
 SELECT *, json_set(profile,'$.wake_error',wake_error) AS data FROM agents WHERE active;
+CREATE TABLE IF NOT EXISTS presence(id TEXT PRIMARY KEY, expires INTEGER);

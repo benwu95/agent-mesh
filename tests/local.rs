@@ -300,3 +300,81 @@ fn first_use_starts_one_local_daemon_and_respects_manual_mode() {
     assert_eq!(home.ok(&["list"]).as_array().unwrap().len(), 4);
     wait();
 }
+
+#[test]
+fn managed_sessions_resume_without_crossing_workspaces() {
+    let home = Home::new();
+    let _daemon = home.start();
+    let join = ["join", "claude", "session"];
+    let profile = home.ok(&join);
+    assert_eq!(profile["id"], "claude-session");
+    assert_eq!(home.ok(&join), profile);
+    home.register(&["peer"]);
+    let other = home.0.path().join("other");
+    std::fs::create_dir(&other).unwrap();
+    assert!(
+        home.command()
+            .current_dir(&other)
+            .args(["join", "agy", "other"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert!(
+        !home
+            .command()
+            .current_dir(&other)
+            .args(join)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert_eq!(
+        home.ok(&["--as", "claude-session", "list"])
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    home.fails(&["--as", "claude-session", "send", "agy-other", "private"]);
+    home.fails(&["--as", "agy-other", "inspect", "peer"]);
+    assert_eq!(
+        home.ok(&["--as", "peer", "broadcast", "notice"])
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    home.ok(&["--as", "peer", "delegate", "claude-session", "work"]);
+    home.ok(&["--as", "claude-session", "leave"]);
+    home.fails(&["inspect", "claude-session"]);
+    home.fails(&["register", "claude-session"]);
+    home.ok(&join);
+    assert_eq!(
+        home.ok(&["--as", "claude-session", "inbox"])[1]["text"],
+        "work"
+    );
+}
+
+#[test]
+fn presence_expires_without_removing_manual_agents() {
+    use std::os::unix::fs::DirBuilderExt;
+    let home = Home::new();
+    let dir = home.0.path().join("state");
+    std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    std::fs::write(
+        dir.join("config.toml"),
+        "[session]\nidle_timeout=1\nheartbeat_interval=1",
+    )
+    .unwrap();
+    let _daemon = home.start();
+    home.register(&["manual"]);
+    home.ok(&["join", "codex", "thread"]);
+    home.ok(&["--as", "codex-thread", "heartbeat"]);
+    sleep(Duration::from_millis(1100));
+    let agents = home.ok(&["list"]);
+    assert_eq!(agents.as_array().unwrap().len(), 1);
+    assert_eq!(agents[0]["id"], "manual");
+}

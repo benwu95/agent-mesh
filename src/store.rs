@@ -53,6 +53,11 @@ fn check_id(id: &str) -> Result<()> {
     Ok(())
 }
 
+fn expire(c: &Connection) -> Result<()> {
+    c.execute("UPDATE agents SET active=0 WHERE active AND id IN (SELECT id FROM presence WHERE expires<=unixepoch())",[])?;
+    Ok(())
+}
+
 fn register(c: &Connection, profile: Value, remote: bool) -> Result<Value> {
     let id = field(&profile, "id")?;
     check_id(id)?;
@@ -60,7 +65,8 @@ fn register(c: &Connection, profile: Value, remote: bool) -> Result<Value> {
         c.execute(
             "INSERT INTO agents(id,profile,remote) VALUES(?,?,?)
         ON CONFLICT(id) DO UPDATE SET profile=excluded.profile,active=1,wake_error=NULL
-        WHERE agents.active=0 AND agents.remote=excluded.remote",
+        WHERE agents.active=0 AND agents.remote=excluded.remote
+        AND NOT EXISTS(SELECT 1 FROM presence WHERE id=excluded.id)",
             params![id, profile.to_string(), remote]
         )? == 1,
         "agent ID already registered"
@@ -156,8 +162,62 @@ impl Store {
         let id = || field(r, "id");
         let text = || field(r, "text");
 
-        let agents = || rows(c, "SELECT data FROM agent_json ORDER BY id", []);
+        expire(c)?;
+        let caller = r["agent"].as_str();
+        let actor = if matches!(op, "register" | "join" | "peer-remove" | "watch") {
+            None
+        } else {
+            caller.map(|id| profile(c, id)).transpose()?
+        };
+        if let Some(own) = &actor
+            && own["managed"] == true
+            && op != "leave"
+        {
+            c.execute(
+                "UPDATE presence SET expires=unixepoch()+? WHERE id=?",
+                params![r["ttl"].as_u64(), caller],
+            )?;
+        }
+        let visible = |dst: &Value| {
+            actor.as_ref().is_none_or(|src| {
+                r["local_scope"] == true
+                    || (src["managed"] != true && dst["managed"] != true)
+                    || (dst["provider"] != "remote" && src["workspace"] == dst["workspace"])
+            })
+        };
+        let agents = || -> Result<Vec<Value>> {
+            let mut all = rows(c, "SELECT data FROM agent_json ORDER BY id", [])?;
+            all.retain(visible);
+            Ok(all)
+        };
         match op {
+            "join" => {
+                let id = id()?;
+                check_id(id)?;
+                let provider = field(r, "provider")?;
+                ensure!(provider != "remote", "reserved provider");
+                let workspace = Path::new(field(r, "workspace")?).canonicalize()?;
+                ensure!(workspace.is_dir(), "invalid workspace");
+                let data = json!({"id":id,"provider":provider,"skills":r["skills"],"wake":field(r,"wake")?,
+                    "target":r["target"],"workspace":workspace,"managed":true,"status":"online",
+                    "session":field(r,"session")?,"heartbeat_interval":r["heartbeat_interval"]});
+                let changed=c.execute("INSERT INTO agents(id,profile,remote) VALUES(?,?,0)
+                    ON CONFLICT(id) DO UPDATE SET profile=excluded.profile,active=1
+                    WHERE NOT agents.remote AND json_extract(agents.profile,'$.managed')=1
+                    AND json_extract(agents.profile,'$.workspace')=json_extract(excluded.profile,'$.workspace')
+                    AND json_extract(agents.profile,'$.provider')=json_extract(excluded.profile,'$.provider')
+                    AND json_extract(agents.profile,'$.session')=json_extract(excluded.profile,'$.session')",
+                    params![id,data.to_string()])?;
+                ensure!(
+                    changed == 1,
+                    "session belongs to another identity or workspace"
+                );
+                c.execute(
+                    "INSERT OR REPLACE INTO presence(id,expires) VALUES(?,unixepoch()+?)",
+                    params![id, r["ttl"].as_u64()],
+                )?;
+                return Ok(data);
+            }
             "register" => {
                 let provider = field(r, "provider")?;
                 ensure!(provider != "remote", "reserved provider");
@@ -174,7 +234,11 @@ impl Store {
                 );
             }
             "list" => return Ok(json!(agents()?)),
-            "inspect" => return profile(c, id()?),
+            "inspect" => {
+                let dst = profile(c, id()?)?;
+                ensure!(visible(&dst), "outside workspace");
+                return Ok(dst);
+            }
             "watch" => {
                 return Ok(json!({"agents":agents()?,
                     "messages":rows(c,"SELECT data FROM message_json ORDER BY seq DESC LIMIT 25",[])?,
@@ -192,13 +256,21 @@ impl Store {
             _ => {}
         }
         let me = field(r, "agent").context("set AGENT_ID or --as to a registered local session")?;
-        let own = profile(c, me)?;
+        let own = actor.as_ref().context("unknown session")?;
         ensure!(
             own["provider"] != "remote",
             "remote identities cannot act locally"
         );
         match op {
-            "whoami" => Ok(own),
+            "whoami" | "heartbeat" => Ok(own.clone()),
+            "leave" => {
+                ensure!(
+                    own["managed"] == true,
+                    "use unregister for a manual registration"
+                );
+                c.execute("UPDATE agents SET active=0 WHERE id=?", [me])?;
+                Ok(json!({"id":me,"status":"offline"}))
+            }
             "unregister" => {
                 let pending:bool=c.query_row(
                     "SELECT EXISTS(SELECT 1 FROM tasks WHERE dst=? AND state IN ('submitted','working'))",
@@ -215,6 +287,7 @@ impl Store {
                 let to = field(r, "to")?;
                 ensure!(to != me, "cannot send to self");
                 let dst = profile(c, to)?;
+                ensure!(visible(&dst), "outside workspace");
                 let remote = dst["provider"] == "remote";
                 let mid = uuid();
                 let msg = message(c, &mid, me, to, op, text()?, None)?;
@@ -303,6 +376,7 @@ impl Store {
 
     pub fn jobs(&self) -> Result<Vec<Value>> {
         self.tx(|c| {
+            expire(c)?;
             let mut jobs = rows(
                 c,
                 "SELECT data FROM agent_json WHERE NOT remote AND json_extract(profile,'$.wake')!='none'

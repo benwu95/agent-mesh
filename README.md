@@ -169,3 +169,9 @@ cargo test --locked
 發行版本可在 macOS 與 glibc Linux 的 arm64、x86_64 執行 `sh install.sh`，從 GitHub Release 下載對應版本，核對 SHA256SUMS 後安裝到 `~/.local/bin/agent-mesh`。從原始碼建置不需下載 release。
 
 第一次連線會按需啟動本機 daemon，閒置 1800 秒後停止。`agent-mesh --no-start list` 僅查詢執行中的服務，`agent-mesh stop` 停止服務。若要完全手動管理，在 config.toml 的 `[daemon]` 設定 `startup = "manual"`。前景 `agent-mesh daemon` 不會因閒置自動停止。只有手動加上 `--listen` 才會開啟 HTTP。
+
+### Session 管理
+
+`agent-mesh join claude SESSION` 會在目前目錄建立或恢復 `claude-SESSION`。可用 `--as claude-SESSION` 或 AGENT_ID 指定身分。使用英數、點、底線及連字號，合計最多 64 字元。相同身分不能改綁其他目錄。帶身分的 list、inspect、send、delegate 和 broadcast 預設限制自動註冊的 session 在相同工作目錄互通。管理者不帶身分的 list 和 watch 可檢視全部註冊。這是探索與路由規則，同一 Unix 帳號依舊共用信任範圍。
+
+`heartbeat` 和一般操作會更新在線時間，`leave` 或逾時後移出在線列表，再次 join 可取回未讀訊息和既有任務。手動 register 的身分不逾時。可用 `[discovery]` 的 `scope = "local"` 允許跨目錄，`[session]` 的 `idle_timeout = 1800` 調整秒數，或以 `auto_cleanup = false` 停用逾時。

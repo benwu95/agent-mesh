@@ -14,9 +14,28 @@ const WEBHOOK_PREFIX: &str = "AGENT_WAKE_";
 #[serde(deny_unknown_fields)]
 struct Config {
     #[serde(default)]
+    discovery: Discovery,
+    #[serde(default)]
+    session: Session,
+    #[serde(default)]
     daemon: DaemonConfig,
     #[serde(default)]
     providers: HashMap<String, Adapter>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Discovery {
+    scope: Option<String>,
+    auto_register: Option<bool>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Session {
+    auto_cleanup: Option<bool>,
+    idle_timeout: Option<u64>,
+    heartbeat_interval: Option<u64>,
 }
 
 #[derive(Default, Deserialize)]
@@ -68,6 +87,19 @@ impl Config {
                 .idle_timeout
                 .is_none_or(|n| (1..=86400).contains(&n)),
             "invalid daemon.idle_timeout"
+        );
+        ensure!(
+            matches!(
+                config.discovery.scope.as_deref(),
+                None | Some("workspace" | "local")
+            ),
+            "invalid discovery.scope"
+        );
+        let interval = config.session.heartbeat_interval.unwrap_or(30);
+        let ttl = config.session.idle_timeout.unwrap_or(1800);
+        ensure!(
+            (1..=3600).contains(&interval) && (1..=604800).contains(&ttl),
+            "invalid session interval or timeout"
         );
         for (name, adapter) in &mut config.providers {
             ensure!(
@@ -129,6 +161,22 @@ pub struct Providers {
 }
 
 impl Providers {
+    pub fn scope_local(&self) -> bool {
+        self.configured.discovery.scope.as_deref() == Some("local")
+    }
+    pub fn auto_register(&self) -> bool {
+        self.configured.discovery.auto_register.unwrap_or(true)
+    }
+    pub fn heartbeat(&self) -> u64 {
+        self.configured.session.heartbeat_interval.unwrap_or(30)
+    }
+    pub fn session_ttl(&self) -> Option<u64> {
+        self.configured
+            .session
+            .auto_cleanup
+            .unwrap_or(true)
+            .then(|| self.configured.session.idle_timeout.unwrap_or(1800))
+    }
     pub fn manual(&self) -> bool {
         self.configured.daemon.startup.as_deref() == Some("manual")
     }

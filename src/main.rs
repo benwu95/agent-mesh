@@ -127,7 +127,19 @@ async fn handle(
 }
 
 async fn dispatch(db: &Store, providers: &wake::Providers, mut req: Value) -> Result<Value> {
-    if req["op"] == "register" {
+    req["local_scope"] = json!(providers.scope_local());
+    req["ttl"] = json!(providers.session_ttl());
+    if req["op"] == "join" {
+        ensure!(
+            providers.auto_register() || req["automatic"] != true,
+            "automatic registration disabled"
+        );
+        req["heartbeat_interval"] = json!(providers.heartbeat());
+        let provider = field(&req, "provider")?;
+        let session = field(&req, "session")?;
+        req["id"] = json!(format!("{provider}-{session}"));
+    }
+    if req["op"] == "register" || req["op"] == "join" {
         let wake = providers.resolve(
             field(&req, "provider")?,
             req["wake"].as_str(),

@@ -65,6 +65,21 @@ enum Command {
         #[arg(long)]
         target: Option<String>,
     },
+    /// Join or resume a managed session in this workspace
+    Join {
+        provider: String,
+        session: String,
+        #[arg(long)]
+        wake: Option<String>,
+        #[arg(long)]
+        target: Option<String>,
+        #[arg(long = "skill")]
+        skills: Vec<String>,
+    },
+    /// Mark a managed session offline without losing its inbox
+    Leave,
+    /// Refresh presence for the current session
+    Heartbeat,
     /// Unregister the calling session
     Unregister,
     /// Show local sessions and remote peers
@@ -132,7 +147,7 @@ fn request(command: &Command, agent: Option<String>) -> Result<Value> {
         Command::Peer(peer) => serde_json::to_value(peer)?,
         _ => serde_json::to_value(command)?,
     };
-    if matches!(command, Command::Register { .. }) {
+    if matches!(command, Command::Register { .. } | Command::Join { .. }) {
         data["workspace"] = serde_json::to_value(env::current_dir()?)?;
     }
     if let Some(agent) = agent {
