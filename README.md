@@ -27,6 +27,25 @@ sh install-local.sh
 
 需要引導時執行 `~/.local/bin/agent-mesh setup`。進階使用者可在 `~/.agent-mesh/config.toml` 覆寫[預設值](examples/advanced.toml)。設定檔中的 provider 優先於通用通知模式。
 
+### 直接和指定 repo 的 agent 對話
+
+先在目標 Git repo 啟動需要的 agent 並啟用 Plugin。在另一個 repo 的對話裡直接說「請 api 的 Codex 幫我查分頁上限」或「跟 api 的 agent 討論是否改用游標分頁」。Shared Skill 會辨識 repo、provider 和工作類型。使用者不用切換目錄或輸入 session ID。
+
+接收端沿用註冊的工作目錄與身分，由當地 agent 依自己的 AGENTS.md、CLAUDE.md 和 skills 處理。Agent Mesh 不搬移指示檔，也不驗證模型實際讀取了哪些檔案。若希望保留原本的對話上下文，使用預設 notify 或 passive。autonomous 和自訂 command 可能在相同目錄另開 turn。
+
+同一台機器、同一個 AGENT_HOME 內，明確指定 --repo 可跨工作目錄。一般查詢、直接指定 ID 的收發與廣播仍遵循原本的探索範圍。下列是 Skill 會使用的指令，假設已設定 AGENT_ID。
+
+```sh
+agent-mesh list --repo api
+agent-mesh delegate --repo api --provider codex '查分頁上限，附上檔案位置'
+agent-mesh send --repo ../api '目前支援哪些排序？'
+agent-mesh discuss --repo api '討論改用游標分頁的取捨'
+```
+
+repo 名稱使用 Git worktree 根目錄的完整資料夾名稱，區分大小寫。從子目錄啟動時，從該目錄往上找到最近的 .git 目錄或檔案。具有同名 checkout 時改用完整路徑。多人符合時，先以 list 查看 workspace，再指定 provider 或 ID，例如 `agent-mesh discuss --repo ../api codex-SESSION '討論分頁'`。無符合對象時不投遞，也不啟動其他 agent。手動 register 的身分不保證仍在線。
+
+討論中雙方用 `agent-mesh follow-up RECEIVED_ID '意見與追問'` 接續上一則收到的討論訊息，用 `agent-mesh reply RECEIVED_ID '結論'` 結束。用 `agent-mesh thread MESSAGE_ID` 從任一則訊息回看討論。後續針對原收件人，無須重新指定 repo。一般委派則用 status 追蹤。升級至 0.2.0 時請停止舊 daemon，更新 CLI 和各平台 Plugin，再重開 session。
+
 ### GitHub 發行後的原生安裝
 
 在對應 GitHub repo 和 release 可用後，依需要選擇下列入口。第一次執行 Hook 或 launcher 時會尋找現有 CLI，找不到時才下載並驗證 release binary。若平台限制下載或不允許 Hook，請改用安裝包與手動 join。

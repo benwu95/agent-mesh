@@ -1,3 +1,4 @@
+use crate::repo;
 use anyhow::{Context, Result, bail, ensure};
 use rusqlite::{Connection, OptionalExtension, Params, params};
 use serde_json::{Value, json};
@@ -186,6 +187,16 @@ impl Store {
                     || (dst["provider"] != "remote" && src["workspace"] == dst["workspace"])
             })
         };
+        let selected = || {
+            repo::candidates(
+                r,
+                rows(
+                    c,
+                    "SELECT data FROM agent_json WHERE NOT remote ORDER BY id",
+                    [],
+                )?,
+            )
+        };
         let agents = || -> Result<Vec<Value>> {
             let mut all = rows(c, "SELECT data FROM agent_json ORDER BY id", [])?;
             all.retain(visible);
@@ -200,7 +211,7 @@ impl Store {
                 let workspace = Path::new(field(r, "workspace")?).canonicalize()?;
                 ensure!(workspace.is_dir(), "invalid workspace");
                 let data = json!({"id":id,"provider":provider,"skills":r["skills"],"wake":field(r,"wake")?,
-                    "target":r["target"],"workspace":workspace,"managed":true,"status":"online",
+                    "target":r["target"],"workspace":workspace,"repo":repo::root(&workspace),"managed":true,"status":"online",
                     "monitor":r["monitor"],"session":field(r,"session")?,"heartbeat_interval":r["heartbeat_interval"]});
                 let changed=c.execute("INSERT INTO agents(id,profile,remote) VALUES(?,?,0)
                     ON CONFLICT(id) DO UPDATE SET profile=excluded.profile,active=1
@@ -223,17 +234,17 @@ impl Store {
                 let provider = field(r, "provider")?;
                 ensure!(provider != "remote", "reserved provider");
                 let wake = field(r, "wake")?;
-                ensure!(
-                    Path::new(field(r, "workspace")?).is_dir(),
-                    "invalid workspace"
-                );
+                let workspace = Path::new(field(r, "workspace")?).canonicalize()?;
+                ensure!(workspace.is_dir(), "invalid workspace");
                 return register(
                     c,
                     json!({"id":id()?,"provider":provider,"skills":r["skills"],"wake":wake,
-                        "target":r["target"],"workspace":r["workspace"]}),
+                        "target":r["target"],"workspace":workspace,"repo":repo::root(&workspace)}),
                     false,
                 );
             }
+            "repo-list" => return Ok(json!(selected()?)),
+            "repo-inspect" => return Ok(repo::recipient(r, &selected()?)?.clone()),
             "list" => return Ok(json!(agents()?)),
             "inspect" => {
                 let dst = profile(c, id()?)?;
@@ -298,12 +309,21 @@ impl Store {
                 c.execute("UPDATE agents SET active=0 WHERE id=?", [me])?;
                 Ok(json!({"removed":me}))
             }
-            "send" | "delegate" => {
-                let to = field(r, "to")?;
+            "send" | "delegate" | "discuss" | "repo-send" | "repo-delegate" | "repo-discuss" => {
+                let (op, dst) = if let Some(kind) = op.strip_prefix("repo-") {
+                    (kind, repo::recipient(r, &selected()?)?.clone())
+                } else {
+                    let dst = profile(c, field(r, "to")?)?;
+                    ensure!(visible(&dst), "outside workspace");
+                    (op, dst)
+                };
+                let to = field(&dst, "id")?;
                 ensure!(to != me, "cannot send to self");
-                let dst = profile(c, to)?;
-                ensure!(visible(&dst), "outside workspace");
                 let remote = dst["provider"] == "remote";
+                ensure!(
+                    !remote || op != "discuss",
+                    "discussion requires a local session"
+                );
                 let mid = uuid();
                 let msg = message(c, &mid, me, to, op, text()?, None)?;
                 if op == "delegate" || remote {
@@ -326,7 +346,24 @@ impl Store {
                 }
                 Ok(json!(sent))
             }
-            "reply" => {
+            "thread" => {
+                let items=rows(c,"WITH RECURSIVE
+                    ancestors(id,parent,kind) AS (
+                        SELECT id,parent,kind FROM messages WHERE id=?1 AND (src=?2 OR dst=?2)
+                        UNION ALL
+                        SELECT m.id,m.parent,m.kind FROM messages m JOIN ancestors a ON m.id=a.parent
+                    ),
+                    thread(id) AS (
+                        SELECT id FROM ancestors WHERE kind='discuss' AND parent IS NULL
+                        UNION ALL
+                        SELECT m.id FROM messages m JOIN thread t ON m.parent=t.id
+                    )
+                    SELECT data FROM message_json WHERE id IN thread AND (src=?2 OR dst=?2) ORDER BY seq",
+                    params![id()?,me])?;
+                ensure!(!items.is_empty(), "unknown discussion");
+                Ok(json!(items))
+            }
+            "reply" | "follow-up" => {
                 let mid = id()?;
                 let orig = one(
                     c,
@@ -334,6 +371,30 @@ impl Store {
                     [mid, me],
                 )?;
                 let to = field(&orig, "from")?;
+                let continuing = op == "follow-up";
+                ensure!(
+                    !continuing || orig["kind"] == "discuss",
+                    "follow-up requires a received discussion message"
+                );
+                if orig["kind"] == "reply" {
+                    let closed: bool = c.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM messages WHERE id=? AND kind='discuss')",
+                        [orig["reply_to"].as_str()],
+                        |row| row.get(0),
+                    )?;
+                    ensure!(!closed, "discussion already concluded");
+                }
+                if orig["kind"] == "discuss" {
+                    let answered: bool = c.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM messages WHERE parent=?)",
+                        [mid],
+                        |row| row.get(0),
+                    )?;
+                    ensure!(!answered, "discussion message already answered");
+                    if continuing {
+                        profile(c, to).context("discussion partner is offline")?;
+                    }
+                }
                 if orig["kind"] == "delegate" {
                     return finish(c, mid, "completed", text()?);
                 }
@@ -344,7 +405,8 @@ impl Store {
                     "start a new message to continue with a remote peer"
                 );
                 c.execute("UPDATE messages SET seen=1,pending=0 WHERE id=?", [mid])?;
-                message(c, &uuid(), me, to, "reply", text()?, Some(mid))
+                let kind = if continuing { "discuss" } else { "reply" };
+                message(c, &uuid(), me, to, kind, text()?, Some(mid))
             }
             "inbox" => {
                 let items = rows(

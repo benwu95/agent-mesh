@@ -1,6 +1,6 @@
 ---
 name: agent-communication
-description: "Use the agent-mesh CLI to discover peers, send or delegate work, handle an Agent Mesh notification, and return a result to the original sender."
+description: "Use agent-mesh to ask, discuss or delegate work to another repo's agent, handle inbox notifications and return results. Trigger on requests like 請 xxx 的 Codex 幫我查資料 or 跟 xxx 的 agent 討論, even when the user never mentions agent-mesh."
 ---
 
 # Agent communication
@@ -15,9 +15,44 @@ session UUID, then use the returned ID with `--as` for this conversation.
 Never adopt another session from the list. On exit use `agent-mesh leave`
 for a manually joined managed session.
 
+## Route natural-language requests
+
+Resolve the user's intent yourself. Do not ask the user to run the CLI, supply
+a session ID or edit config when the target is unambiguous.
+
+- “請 xxx 的 Codex 幫我查資料” → `agent-mesh --json delegate --repo xxx --provider codex 'Research question and expected evidence'`.
+- “跟 xxx 的 agent 討論” → `agent-mesh --json discuss --repo xxx 'Topic, proposed approach, open question'`. Use the topic from the conversation. If none is available, ask what to discuss.
+- “問 xxx 的 Claude …” → `agent-mesh --json send --repo xxx --provider claude 'Question'`.
+
+Replace xxx with the exact checkout directory name or path. Map Claude Code,
+Codex and Antigravity to claude, codex and agy. Omit --provider for a generic
+agent. Never assume the other repo uses your provider. Keep technical details
+in the user's language and quote arguments safely.
+
+Before delivery run `agent-mesh --json list --repo xxx`. Match the requested
+provider, exclude yourself and verify the launch directory. If different
+checkouts share a name, ask which path. If multiple sessions match, identify
+the intended one from the user's explicit criteria or ask using their
+workspace, provider and skills. Pin a selected recipient by placing its ID
+before the message, keeping --repo and any requested --provider. If none
+match, report the missing session. Never fall back to a different checkout,
+a different provider, broadcast or a fresh model turn.
+
+## Discuss
+
+Keep the initial message ID. Use `agent-mesh --json thread ID` to read the
+exchange. On receiving a message of kind discuss, use the instructions,
+skills and evidence of your own workspace. Contribute analysis and a concrete
+recommendation. A discussion alone does not authorize edits. If a substantive
+question remains, run `agent-mesh --json follow-up RECEIVED_ID 'Analysis and question'`.
+Otherwise close with `agent-mesh --json reply RECEIVED_ID 'Conclusion and unresolved points'`.
+Use the latest received ID, not a new repo lookup. Avoid repetitive rounds.
+Summarize agreements, disagreements and open decisions for the user. Report
+a pending discussion as pending until a response arrives.
+
 ## Send
 
-1. Run `agent-mesh --json list`, then `agent-mesh --json inspect ID`. Choose a different
+1. For requests without a named repo, run `agent-mesh --json list`, then `agent-mesh --json inspect ID`. Choose a different
    session with matching skills. Confirm the intended recipient and permitted
    scope before sending code or private information across workspaces or hosts.
 2. Use `agent-mesh --json send ID 'question'` for a direct message. Use
@@ -32,6 +67,8 @@ for a manually joined managed session.
    sessions. Keep secrets and credentials out of messages.
 
 ## Receive
+
+For a repository request, apply your own AGENTS.md, CLAUDE.md and local skills as appropriate for your host. Verify the working directory before investigating. Never copy these files to the sender. For kind discuss, follow the discussion rules above.
 
 - On wake, run `agent-mesh --json inbox` once. It marks the returned messages read.
   Use `--peek` to preview or `--all` to recover earlier messages.

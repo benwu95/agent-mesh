@@ -120,13 +120,26 @@ enum Command {
     /// Unregister the calling session
     Unregister,
     /// Show local sessions and remote peers
-    List,
+    List(Repository),
     /// Show the calling session
     Whoami,
     /// Inspect a session or peer
-    Inspect { id: String },
+    Inspect {
+        id: String,
+        #[command(flatten)]
+        #[serde(flatten)]
+        repository: Repository,
+    },
     /// Send a direct message
-    Send { to: String, text: String },
+    #[command(allow_missing_positional = true)]
+    Send(Delivery),
+    /// Start a discussion with one local session
+    #[command(allow_missing_positional = true)]
+    Discuss(Delivery),
+    /// Continue a received discussion message with its original sender
+    FollowUp { id: String, text: String },
+    /// Read a discussion from any message in it
+    Thread { id: String },
     /// Send a message to all other local sessions
     Broadcast { text: String },
     /// Reply to a received message by message ID
@@ -143,7 +156,8 @@ enum Command {
     /// Show recent messages
     History,
     /// Assign work and return the task ID
-    Delegate { to: String, text: String },
+    #[command(allow_missing_positional = true)]
+    Delegate(Delivery),
     /// Show recent tasks
     Tasks,
     /// Inspect a task
@@ -160,6 +174,30 @@ enum Command {
         #[serde(skip)]
         once: bool,
     },
+}
+
+#[derive(clap::Args, Serialize)]
+struct Repository {
+    /// Target a local Git worktree by path or exact directory name
+    #[arg(long)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    repo: Option<String>,
+    /// Only consider matching providers in the selected repository
+    #[arg(long, requires = "repo")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    provider: Option<String>,
+}
+
+#[derive(clap::Args, Serialize)]
+struct Delivery {
+    /// Session ID. Optional with --repo if there is one matching recipient
+    #[arg(required_unless_present = "repo")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    to: Option<String>,
+    text: String,
+    #[command(flatten)]
+    #[serde(flatten)]
+    repository: Repository,
 }
 
 #[derive(Subcommand, Serialize)]
@@ -184,6 +222,12 @@ fn request(command: &Command, agent: Option<String>) -> Result<Value> {
         Command::Peer(peer) => serde_json::to_value(peer)?,
         _ => serde_json::to_value(command)?,
     };
+    if let Some(raw) = data["repo"].as_str() {
+        let selector = crate::repo::selector(raw)?;
+        data["repo"] = Value::String(selector);
+        // Older daemons must reject a scoped delivery rather than ignoring its selector.
+        data["op"] = Value::String(format!("repo-{}", data["op"].as_str().unwrap()));
+    }
     if matches!(command, Command::Register { .. } | Command::Join { .. }) {
         data["workspace"] = serde_json::to_value(env::current_dir()?)?;
     }

@@ -6,6 +6,7 @@ mod integrations;
 mod login;
 mod manage;
 mod remote;
+mod repo;
 mod store;
 mod wake;
 
@@ -41,8 +42,23 @@ async fn serve(
     private_home(&home)?;
     let home = home.canonicalize()?;
     let lock = File::create(home.join("daemon.lock"))?;
-    lock.try_lock().context("another daemon owns AGENT_HOME")?;
     let path = home.join("agent.sock");
+    // During shutdown the socket disappears just before the lock is released.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        match lock.try_lock() {
+            Ok(()) => break,
+            Err(fs::TryLockError::WouldBlock)
+                if on_demand && tokio::time::Instant::now() < deadline =>
+            {
+                if UnixStream::connect(&path).await.is_ok() {
+                    return Ok(());
+                }
+                sleep(Duration::from_millis(20)).await;
+            }
+            Err(e) => return Err(e).context("another daemon owns AGENT_HOME"),
+        }
+    }
     if let Ok(m) = path.symlink_metadata() {
         ensure!(m.file_type().is_socket(), "unexpected file at socket path");
         fs::remove_file(&path)?;

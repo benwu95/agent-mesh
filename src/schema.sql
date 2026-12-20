@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS messages(
     body TEXT NOT NULL, parent TEXT, seen INTEGER DEFAULT 0, pending INTEGER DEFAULT 1,
     created INTEGER DEFAULT(unixepoch())
 );
+CREATE INDEX IF NOT EXISTS message_parent ON messages(parent) WHERE parent IS NOT NULL;
 CREATE INDEX IF NOT EXISTS inbox ON messages(dst, seen);
 CREATE INDEX IF NOT EXISTS queue ON messages(pending, dst);
 CREATE INDEX IF NOT EXISTS poll ON tasks(route,state);

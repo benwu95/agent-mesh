@@ -274,6 +274,26 @@ fn four_simultaneous_readers_cannot_claim_the_same_message() {
 }
 
 #[test]
+fn on_demand_start_waits_for_a_retiring_daemon_lock() {
+    use std::os::unix::fs::DirBuilderExt;
+    let home = Home::new();
+    let dir = home.0.path().join("state");
+    std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    let owner = std::fs::File::create(dir.join("daemon.lock")).unwrap();
+    owner.try_lock().unwrap();
+    let child = home
+        .command()
+        .arg("list")
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    sleep(Duration::from_millis(150));
+    drop(owner);
+    assert!(child.wait_with_output().unwrap().status.success());
+    home.ok(&["stop"]);
+}
+
+#[test]
 fn first_use_starts_one_local_daemon_and_respects_manual_mode() {
     let home = Home::new();
     home.fails(&["--no-start", "list"]);
@@ -377,4 +397,235 @@ fn presence_expires_without_removing_manual_agents() {
     let agents = home.ok(&["list"]);
     assert_eq!(agents.as_array().unwrap().len(), 1);
     assert_eq!(agents[0]["id"], "manual");
+}
+
+fn git(dir: &std::path::Path, args: &[&str]) {
+    let out = Command::new("git")
+        .current_dir(dir)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .args([
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=test@example.org",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+}
+
+fn join_in(home: &Home, path: &std::path::Path, provider: &str, session: &str) {
+    let out = home
+        .command()
+        .current_dir(path)
+        .args(["join", provider, session])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+}
+
+#[test]
+fn repo_routing_selects_one_git_worktree_and_preserves_reply_context() {
+    let home = Home::new();
+    let _daemon = home.start();
+    let dir = home.0.path();
+    git(dir, &["init", "-q", "client"]);
+    git(dir, &["init", "-q", "service"]);
+    let service = dir.join("service");
+    git(&service, &["commit", "--allow-empty", "-qm", "fixture"]);
+    git(
+        &service,
+        &["worktree", "add", "--detach", "../review", "HEAD"],
+    );
+    let sub = service.join("app");
+    std::fs::create_dir(&sub).unwrap();
+    std::os::unix::fs::symlink(&service, dir.join("linked")).unwrap();
+    join_in(&home, &dir.join("client"), "claude", "one");
+    join_in(&home, &sub, "codex", "two");
+    join_in(&home, &service, "agy", "three");
+    join_in(&home, &dir.join("review"), "codex", "four");
+
+    let cli = |args: &[&str]| home.ok(&[&["--as", "claude-one"][..], args].concat());
+    let reject = |args: &[&str]| home.fails(&[&["--as", "claude-one"][..], args].concat());
+    assert_eq!(cli(&["list"]).as_array().unwrap().len(), 1);
+    assert_eq!(cli(&["broadcast", "hi"]), json!([]));
+    reject(&["send", "codex-two", "ordinary"]);
+    reject(&["send", "--repo", "service", "ambiguous"]);
+    reject(&[
+        "send",
+        "--repo",
+        "service",
+        "--provider",
+        "agy",
+        "codex-two",
+        "wrong provider",
+    ]);
+    reject(&[
+        "delegate",
+        "--repo",
+        "./missing/service",
+        "codex-two",
+        "missing path",
+    ]);
+    reject(&["send", "--repo", "client", "claude-one", "self"]);
+    reject(&["send", "--repo", "service", "codex-four", "wrong checkout"]);
+    assert_eq!(cli(&["history"]), json!([]));
+    let selected = cli(&["list", "--repo", "service", "--provider", "codex"]);
+    assert_eq!(selected.as_array().unwrap().len(), 1);
+    assert_eq!(selected[0]["workspace"], json!(sub.canonicalize().unwrap()));
+    assert_eq!(selected[0]["repo"], json!(service.canonicalize().unwrap()));
+    assert_eq!(
+        cli(&["inspect", "--repo", "./linked", "codex-two"]),
+        selected[0]
+    );
+    let task = cli(&[
+        "delegate",
+        "--repo",
+        "service",
+        "--provider",
+        "codex",
+        "查資料",
+    ]);
+    assert_eq!(task["to"], "codex-two");
+    let id = task["id"].as_str().unwrap();
+    assert_eq!(
+        home.ok(&["--as", "codex-two", "inbox"])[0]["text"],
+        "查資料"
+    );
+    home.ok(&["--as", "codex-two", "reply", id, "report"]);
+    assert_eq!(cli(&["status", id])["state"], "completed");
+    assert_eq!(cli(&["inbox"])[0]["text"], "report");
+    assert_eq!(
+        cli(&["send", "--repo", "./review", "follow up"])["to"],
+        "codex-four"
+    );
+    assert_eq!(home.ok(&["--as", "agy-three", "inbox"]), json!([]));
+    home.ok(&["--as", "codex-two", "leave"]);
+    reject(&[
+        "send",
+        "--repo",
+        "service",
+        "--provider",
+        "codex",
+        "offline",
+    ]);
+}
+
+#[test]
+fn duplicate_names_and_sessions_require_explicit_selection() {
+    let home = Home::new();
+    let _daemon = home.start();
+    let dir = home.0.path();
+    home.register(&["sender"]);
+    for parent in ["first", "second"] {
+        let path = dir.join(parent).join("api");
+        std::fs::create_dir_all(&path).unwrap();
+        git(&path, &["init", "-q"]);
+        join_in(&home, &path, "codex", parent);
+    }
+    let first = dir.join("first/api");
+    assert!(
+        home.command()
+            .current_dir(&first)
+            .args(["register", "manual", "--provider", "codex"])
+            .stdout(Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(
+        home.ok(&["list", "--repo", "api"])
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    home.fails(&[
+        "--as",
+        "sender",
+        "send",
+        "--repo",
+        "api",
+        "--provider",
+        "codex",
+        "ambiguous",
+    ]);
+    home.fails(&[
+        "--as",
+        "sender",
+        "send",
+        "--repo",
+        "first/api",
+        "--provider",
+        "codex",
+        "ambiguous",
+    ]);
+    assert_eq!(
+        home.ok(&[
+            "--as",
+            "sender",
+            "send",
+            "--repo",
+            "first/api",
+            "manual",
+            "direct"
+        ])["to"],
+        "manual"
+    );
+    assert_eq!(
+        home.ok(&["--as", "manual", "inbox"])
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(home.ok(&["--as", "codex-first", "inbox"]), json!([]));
+    assert_eq!(home.ok(&["--as", "codex-second", "inbox"]), json!([]));
+}
+
+#[test]
+fn discussion_follows_the_original_session_and_stays_private_to_participants() {
+    let home = Home::new();
+    let _daemon = home.start();
+    let dir = home.0.path();
+    git(dir, &["init", "-q", "api"]);
+    git(dir, &["init", "-q", "web"]);
+    join_in(&home, &dir.join("api"), "codex", "one");
+    join_in(&home, &dir.join("web"), "claude", "two");
+    let opening = home.ok(&["--as", "claude-two", "discuss", "--repo", "api", "討論分頁"]);
+    assert_eq!(opening["kind"], "discuss");
+    let id = opening["id"].as_str().unwrap();
+    join_in(&home, &dir.join("api"), "codex", "three");
+    home.fails(&["--as", "codex-three", "thread", id]);
+    home.fails(&["--as", "codex-three", "follow-up", id, "wrong recipient"]);
+    let question = home.ok(&["--as", "codex-one", "follow-up", id, "需要總筆數嗎？"]);
+    home.fails(&["--as", "codex-one", "reply", id, "duplicate"]);
+    let qid = question["id"].as_str().unwrap();
+    let next = home.ok(&[
+        "--as",
+        "claude-two",
+        "follow-up",
+        qid,
+        "不需要。建議用游標嗎？",
+    ]);
+    assert_eq!(next["to"], "codex-one");
+    let final_reply = home.ok(&[
+        "--as",
+        "codex-one",
+        "reply",
+        next["id"].as_str().unwrap(),
+        "建議用游標",
+    ]);
+    let thread = home.ok(&["--as", "claude-two", "thread", id]);
+    assert_eq!(thread.as_array().unwrap().len(), 4);
+    assert_eq!(thread[3]["text"], "建議用游標");
+    let last = final_reply["id"].as_str().unwrap();
+    assert_eq!(home.ok(&["--as", "codex-one", "thread", last]), thread);
+    home.fails(&["--as", "claude-two", "follow-up", last, "closed"]);
+    home.fails(&["--as", "claude-two", "reply", last, "closed"]);
+    assert_eq!(home.ok(&["--as", "claude-two", "thread", id]), thread);
+    assert_eq!(home.ok(&["--as", "codex-three", "inbox"]), json!([]));
+    assert_eq!(home.ok(&["--as", "claude-two", "tasks"]), json!([]));
 }
