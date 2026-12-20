@@ -31,8 +31,8 @@ fn command(program: &str, home: &Path, workspace: &Path, id: &str) -> Result<Com
 }
 
 enum Adapter {
-    Acp(acp::Acp),
-    Native(native::Native),
+    Acp(Box<acp::Acp>),
+    Native(Box<native::Native>),
 }
 
 impl Adapter {
@@ -209,13 +209,15 @@ pub async fn start(
         json,
     };
     let mut agent = match provider {
-        "claude" | "codex" => Adapter::Native(native::Native::new(
+        "claude" | "codex" => Adapter::Native(Box::new(native::Native::new(
             provider,
             &home,
             &workspace,
             &session.id,
-        )?),
-        _ => Adapter::Acp(acp::Acp::new(provider, &home, &workspace, &session.id).await?),
+        )?)),
+        _ => Adapter::Acp(Box::new(
+            acp::Acp::new(provider, &home, &workspace, &session.id).await?,
+        )),
     };
     let pid = match &agent {
         Adapter::Acp(acp) => acp.pid(),
