@@ -33,25 +33,21 @@ pub fn executable(name: &str) -> Option<std::path::PathBuf> {
         })
 }
 
-pub fn detect() -> Vec<String> {
-    #[cfg(windows)]
-    let available = |name: &&str| executable(name).is_some();
-    #[cfg(unix)]
-    let Some(path) = env::var_os("PATH") else {
-        return Vec::new();
-    };
-    #[cfg(unix)]
-    let available = |name: &&str| {
-        use std::os::unix::fs::PermissionsExt;
-        env::split_paths(&path).any(|dir| {
-            dir.join(name)
-                .metadata()
+#[cfg(unix)]
+pub fn executable(name: &str) -> Option<std::path::PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    env::split_paths(&env::var_os("PATH")?)
+        .map(|dir| dir.join(name))
+        .find(|path| {
+            path.metadata()
                 .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
         })
-    };
+}
+
+pub fn detect() -> Vec<String> {
     PROVIDERS
         .into_iter()
-        .filter(available)
+        .filter(|name| executable(name).is_some())
         .map(String::from)
         .collect()
 }

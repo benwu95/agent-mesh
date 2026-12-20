@@ -9,7 +9,7 @@ use std::{
 };
 use tokio::time::{sleep, timeout};
 
-async fn rpc(home: &Path, req: Value, start: bool) -> Result<Value> {
+pub(crate) async fn rpc(home: &Path, req: Value, start: bool) -> Result<Value> {
     let mut payload = serde_json::to_vec(&req)?;
     payload.push(b'\n');
     timeout(Duration::from_secs(5), cli::call(home, &payload, start)).await?

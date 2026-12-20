@@ -170,6 +170,28 @@ fn finish(c: &Connection, id: &str, state: &str, result: &str) -> Result<Value> 
     task(c, id)
 }
 
+fn leave(c: &Connection, id: &str, runtime: bool) -> Result<()> {
+    if runtime {
+        for t in rows(
+            c,
+            "SELECT data FROM task_json WHERE dst=? AND state IN ('submitted','working')",
+            [id],
+        )? {
+            finish(
+                c,
+                field(&t, "id")?,
+                "failed",
+                "Managed agent stopped before completing the task",
+            )?;
+        }
+    }
+    c.execute(
+        "UPDATE agents SET active=0,profile=json_set(json_remove(profile,'$.unknown_at'),'$.offline_at',unixepoch()) WHERE id=?",
+        [id],
+    )?;
+    Ok(())
+}
+
 impl Store {
     pub fn open(home: &Path) -> Result<Self> {
         let mut db = Connection::open(home.join("mesh.sqlite3"))?;
@@ -291,11 +313,14 @@ impl Store {
                 } else {
                     r["skills"].clone()
                 };
-                let data = json!({"id":id,"provider":provider,"activity":"unknown","skills":declared,
+                let mut data = json!({"id":id,"provider":provider,"activity":"unknown","skills":declared,
                     "host_pid":r["host_pid"],"host_start":r["host_start"],
                     "discovered_skills":r["discovered_skills"],"wake":field(r,"wake")?,
                     "target":r["target"],"workspace":workspace,"repo":repo::root(&workspace),"managed":true,"status":"online",
                     "monitor":r["monitor"],"session":field(r,"session")?,"heartbeat_interval":r["heartbeat_interval"]});
+                if r["runtime"].is_string() {
+                    data["runtime"] = r["runtime"].clone();
+                }
                 let hook = r["automatic"] == true && r["notify_on_join"] == true;
                 let notify = hook
                     && (data["wake"] == "none"
@@ -307,6 +332,7 @@ impl Store {
                 let changed=c.execute("INSERT INTO agents(id,profile,remote) VALUES(?,?,0)
                     ON CONFLICT(id) DO UPDATE SET profile=excluded.profile,active=1
                     WHERE NOT agents.remote AND json_extract(agents.profile,'$.managed')=1
+                    AND agents.profile->>'runtime' IS NULL AND excluded.profile->>'runtime' IS NULL
                     AND json_extract(agents.profile,'$.workspace')=json_extract(excluded.profile,'$.workspace')
                     AND json_extract(agents.profile,'$.provider')=json_extract(excluded.profile,'$.provider')
                     AND json_extract(agents.profile,'$.session')=json_extract(excluded.profile,'$.session')",
@@ -402,6 +428,24 @@ impl Store {
             "remote identities cannot act locally"
         );
         match op {
+            "runtime-next" => {
+                ensure!(own["runtime"].is_string(), "not a managed runtime");
+                let Some(item) = rows(
+                    c,
+                    "SELECT data FROM message_json WHERE dst=? AND seen=0 ORDER BY seq LIMIT 1",
+                    [me],
+                )?
+                .pop() else {
+                    return Ok(Value::Null);
+                };
+                let mid = field(&item, "id")?;
+                c.execute("UPDATE messages SET seen=1,pending=0 WHERE id=?", [mid])?;
+                c.execute(
+                    "UPDATE tasks SET state='working' WHERE id=? AND dst=? AND state='submitted'",
+                    [mid, me],
+                )?;
+                Ok(item)
+            }
             "notice" => {
                 if r["monitor"] == true && own["monitor"] != true {
                     return Ok(json!({"disabled":true}));
@@ -425,7 +469,7 @@ impl Store {
                     own["managed"] == true,
                     "use unregister for a manual registration"
                 );
-                c.execute("UPDATE agents SET active=0,profile=json_set(profile,'$.offline_at',unixepoch()) WHERE id=?", [me])?;
+                leave(c, me, own["runtime"].is_string())?;
                 Ok(json!({"id":me,"status":"offline"}))
             }
             "unregister" => {
@@ -451,6 +495,10 @@ impl Store {
                     ensure!(visible(&dst), "outside workspace");
                     (op, dst)
                 };
+                ensure!(
+                    dst["runtime"].is_null() || dst["status"] == "online",
+                    "managed runtime is not running"
+                );
                 let to = field(&dst, "id")?;
                 ensure!(to != me, "cannot send to self");
                 let remote = dst["provider"] == "remote";
@@ -604,6 +652,13 @@ impl Store {
 
     pub fn jobs(&self) -> Result<Vec<Value>> {
         self.tx(|c| {
+            // A foreground runtime checks in every second, even during a model turn.
+            // An abandoned instance cannot resume its private provider conversation.
+            for runtime in rows(c,
+                "SELECT json_quote(id) FROM agents WHERE (active OR profile->>'unknown_at' IS NOT NULL)
+                 AND profile->>'runtime' IS NOT NULL AND profile->>'last_seen' <= unixepoch()-15", [])? {
+                leave(c, runtime.as_str().context("missing runtime id")?, true)?;
+            }
             presence::expire(c)?;
             let mut jobs = rows(
                 c,
@@ -758,6 +813,29 @@ mod tests {
             .as_str()
             .unwrap()
             .to_string()
+    }
+
+    #[test]
+    fn a_dropped_runtime_expires_even_without_ordinary_session_cleanup() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store::open(dir.path()).unwrap();
+        db.query(&json!({"op":"join","id":"agy-a","session":"a","provider":"agy","workspace":dir.path(),"wake":"none","runtime":"acp"})).unwrap();
+        db.query(&json!({"op":"register","id":"alice","provider":"manual","workspace":dir.path(),"wake":"none"})).unwrap();
+        let request = json!({"op":"delegate","agent":"alice","to":"agy-a","text":"first"});
+        let task = db.query(&request).unwrap();
+        db.query(&json!({"op":"runtime-next","agent":"agy-a"}))
+            .unwrap();
+        db.tx(|c| {
+            c.execute("UPDATE agents SET profile=json_set(profile,'$.last_seen',unixepoch()-20) WHERE id='agy-a'", [])?;
+            Ok(())
+        }).unwrap();
+        db.jobs().unwrap();
+        assert!(db.query(&request).is_err());
+        assert_eq!(
+            db.query(&json!({"op":"status","agent":"alice","id":task["id"]}))
+                .unwrap()["state"],
+            "failed"
+        );
     }
 
     #[test]

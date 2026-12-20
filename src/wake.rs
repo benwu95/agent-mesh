@@ -193,6 +193,21 @@ pub struct Providers {
     presets: Config,
 }
 
+pub(crate) fn agent_environment(cmd: &mut Command, home: &Path, workspace: &Path, id: &str) {
+    for (key, _) in env::vars_os() {
+        let name = key.to_string_lossy();
+        #[cfg(windows)]
+        let name = name.to_ascii_uppercase();
+        if name.starts_with("AGENT_") || name.ends_with("_TOKEN") {
+            cmd.env_remove(key);
+        }
+    }
+    cmd.current_dir(workspace)
+        .env("AGENT_HOME", home)
+        .env("AGENT_ID", id)
+        .env("AGENT_MESH_WAKE", "1");
+}
+
 impl Providers {
     pub fn automatic(
         &self,
@@ -389,19 +404,8 @@ impl Providers {
                 (tmux(target.context("missing pane")?, foreground, id), 15)
             }
         };
-        for (key, _) in env::vars_os() {
-            let name = key.to_string_lossy();
-            #[cfg(windows)]
-            let name = name.to_ascii_uppercase();
-            if name.starts_with("AGENT_") || name.ends_with("_TOKEN") {
-                cmd.env_remove(key);
-            }
-        }
+        agent_environment(&mut cmd, home, Path::new(workspace), id);
         let child = cmd
-            .current_dir(workspace)
-            .env("AGENT_HOME", home)
-            .env("AGENT_ID", id)
-            .env("AGENT_MESH_WAKE", "1")
             .stdin(Stdio::null())
             .stderr(Stdio::null())
             .kill_on_drop(true)

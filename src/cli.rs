@@ -93,6 +93,17 @@ enum Command {
     Hook { provider: String, event: String },
     /// Watch the bound Claude Code session for new inbox notifications
     Monitor,
+    /// Start a foreground agent that automatically answers Mesh requests in this workspace
+    Start {
+        /// agy, copilot, claude, codex, or a custom provider with --acp
+        provider: String,
+        /// Explicitly allow a custom executable supporting PROVIDER acp
+        #[arg(long)]
+        acp: bool,
+        /// Ignore stdin and wait for Mesh requests until interrupted
+        #[arg(long)]
+        headless: bool,
+    },
     /// Stop the daemon for this home
     Stop,
     /// Print the shared agent-communication Skill without contacting a daemon
@@ -536,6 +547,21 @@ pub async fn run() -> Result<()> {
         return Ok(());
     }
     match &cli.command {
+        Command::Start {
+            provider,
+            headless,
+            acp,
+        } => {
+            match (provider.as_str(), acp) {
+                ("claude" | "codex" | "copilot", true) => {
+                    bail!("omit --acp to use the built-in adapter")
+                }
+                ("agy" | "claude" | "codex" | "copilot", _) | (_, true) => {}
+                _ => bail!("unknown provider. Use --acp only for a trusted custom ACP executable"),
+            }
+            return crate::runtime::start(&home, provider, *headless, cli.json, !cli.no_start)
+                .await;
+        }
         Command::Hook { provider, event } => {
             return crate::hooks::run(&home, provider, event, !cli.no_start).await;
         }

@@ -15,6 +15,7 @@ mod presence;
 mod processes;
 mod remote;
 mod repo;
+mod runtime;
 mod skills;
 mod store;
 mod wake;
@@ -155,6 +156,15 @@ async fn dispatch(db: &Store, providers: &wake::Providers, mut req: Value) -> Re
     req["remote_scope"] = json!(providers.scope_remote());
     req["local_scope"] = json!(providers.scope_local());
     req["ttl"] = json!(providers.session_ttl());
+    if req["op"] == "runtime-start" {
+        req["op"] = json!("join");
+        req["runtime"] = json!(match field(&req, "provider")? {
+            "claude" | "codex" => "cli",
+            _ => "acp",
+        });
+        req["wake"] = json!("none");
+        req["activity"] = json!("idle");
+    }
     if req["op"] == "join" {
         ensure!(
             providers.auto_register() || req["automatic"] != true,
