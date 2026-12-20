@@ -137,6 +137,9 @@ enum Command {
         /// Target a local Git worktree by path or exact directory name
         #[arg(long)]
         repo: Option<String>,
+        /// Match an exact declared or locally discovered Skill name
+        #[arg(long)]
+        skill: Option<String>,
         /// Only list sessions with this activity
         #[arg(long, value_parser = ["working", "idle", "unknown"], conflicts_with = "offline")]
         activity: Option<String>,
@@ -256,8 +259,13 @@ fn request(command: &Command, agent: Option<String>) -> Result<Value> {
         // Older daemons must reject a scoped delivery rather than ignoring its selector.
         data["op"] = Value::String(format!("repo-{}", data["op"].as_str().unwrap()));
     }
-    if matches!(command, Command::Register { .. } | Command::Join { .. }) {
-        data["workspace"] = serde_json::to_value(env::current_dir()?)?;
+    if let Command::Register { provider, .. } | Command::Join { provider, .. } = command {
+        let cwd = env::current_dir()?;
+        data["discovered_skills"] = serde_json::to_value(crate::skills::discover(
+            provider,
+            cwd.to_str().context("non-UTF-8 workspace")?,
+        ))?;
+        data["workspace"] = serde_json::to_value(cwd)?;
     }
     if let Some(agent) = agent {
         data["agent"] = Value::String(agent);
@@ -511,6 +519,19 @@ pub async fn run() -> Result<()> {
                 a["provider"] != "remote"
                     && a["status"] != "offline"
                     && a["activity"].as_str().unwrap_or("unknown") == state
+            });
+        }
+        if let Command::List {
+            skill: Some(name), ..
+        } = &cli.command
+            && let Some(rows) = data.as_array_mut()
+        {
+            rows.retain(|a| {
+                ["skills", "discovered_skills"].iter().any(|key| {
+                    a[key]
+                        .as_array()
+                        .is_some_and(|names| names.iter().any(|s| s == name))
+                })
             });
         }
         if cli.json {

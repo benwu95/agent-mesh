@@ -37,6 +37,10 @@ sh install-local.sh
 
 查詢工作內容可用 `agent-mesh inspect ID`、`list` 或 `watch`。`agent-mesh --as ID activity working '檢查登入流程'` 提供最多 160 字的公開 summary。PreToolUse 只回報最近的工具名稱 tool，下一輪 prompt、Stop 或離線清除該輪摘要與工具。mesh_tasks 列出已讀且尚未結束的委派與前 160 字，包含 A2A 入站任務。可能同時有多個待辦，已讀不代表正在執行。這些資訊供同一 Unix 帳號使用，避免在摘要和委派內放機密。Hook 不會把使用者 prompt、工具參數或私人對話送給 daemon。
 
+用 `agent-mesh list --all --skill code-review` 比對完整 Skill 名稱。register、join 和原生啟動或 prompt Hook 會更新 discovered_skills。CLI 依 provider 讀取啟動目錄到 repo 根目錄、使用者 Skill 目錄和可確認啟用的 Plugin。Claude 使用 .claude/skills，Codex 和通用 agent 使用 .agents/skills，agy 也讀 .agent/skills，Copilot 也讀 .github/skills 和 .claude/skills。只傳名稱，最多 512 個。`--skill` 明確宣告的 skills 另列，唯有明確宣告的名稱會加入 A2A Agent Card。
+
+這是檔案與設定快照，無法保證執行階段權限。巢狀 Skill、自訂位置、多版本 Codex Plugin cache 或尚未同步的設定可能造成遺漏。需核對時請對方確認該 session 可用的 Skill。
+
 ### 直接和指定 repo 的 agent 對話
 
 先在目標 Git repo 啟動需要的 agent 並啟用 Plugin。在另一個 repo 的對話裡直接說「請 api 的 Codex 幫我查分頁上限」或「跟 api 的 agent 討論是否改用游標分頁」。Shared Skill 會辨識 repo、provider 和工作類型。使用者不用切換目錄或輸入 session ID。

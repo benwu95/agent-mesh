@@ -42,6 +42,10 @@ git init -q "$tmp/service"
 printf '{"session_id":"one","cwd":"%s"}' "$tmp" | sh "$claude/bin/agent-mesh" hook claude start | grep -F -- '--as claude-one'
 printf '{"session_id":"two","cwd":"%s"}' "$tmp/service" | sh "$codex/bin/agent-mesh" hook codex start | grep -F -- '--as codex-two'
 printf '{"conversationId":"three","cwd":"%s"}' "$tmp" | sh "$agy/bin/agent-mesh" hook agy start | grep -F -- '--as agy-three'
+for id in claude-one codex-two agy-three; do
+    "$cli" --json list --all --skill agent-communication | grep -F "\"id\":\"$id\"" >/dev/null
+done
+echo 'Three native plugin Skills discovered'
 task=$("$cli" --as claude-one --json delegate --repo service --provider codex 'Review this change')
 id=$(printf '%s\n' "$task" | sed -E 's/.*"id":"([^"]+)".*/\1/')
 "$cli" --as codex-two inbox | grep -F 'Review this change'

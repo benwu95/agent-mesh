@@ -25,6 +25,9 @@ impl Home {
     fn command(&self) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_agent-mesh"));
         command
+            .env("HOME", self.0.path())
+            .env_remove("CODEX_HOME")
+            .env_remove("CLAUDE_CONFIG_DIR")
             .env_remove("AGENT_ID")
             .env("AGENT_HOME", self.0.path().join("state"))
             .current_dir(self.0.path());

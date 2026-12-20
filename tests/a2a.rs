@@ -29,6 +29,9 @@ fn command(dir: &TempDir) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_agent-mesh"));
     cmd.current_dir(dir.path())
         .env("AGENT_HOME", dir.path().join("state"))
+        .env("HOME", dir.path())
+        .env_remove("CODEX_HOME")
+        .env_remove("CLAUDE_CONFIG_DIR")
         .env_remove("AGENT_ID");
     cmd
 }
@@ -351,4 +354,32 @@ async fn sdk_rejects_unsupported_operations_without_creating_work() {
         assert_eq!(response["error"]["code"], code, "{method}: {response}");
     }
     assert_eq!(node.ok(&["inbox"]), json!([]));
+}
+
+#[tokio::test]
+async fn local_skill_discovery_is_private_to_the_mesh() {
+    let node = Node::start("worker");
+    let folder = node.dir.path().join(".agents/skills/private");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("SKILL.md"), "---\nname: internal-skill\n---").unwrap();
+    node.ok(&["register", "other", "--skill", "published"]);
+    assert_eq!(
+        node.ok(&["list", "--skill", "internal-skill"])[0]["id"],
+        "other"
+    );
+    let url = format!(
+        "{}/.well-known/agent-card.json",
+        node.base.replace("/worker", "/other")
+    );
+    let card = Client::new()
+        .get(url)
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(card.contains("published"));
+    assert!(!card.contains("internal-skill"));
 }

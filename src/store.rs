@@ -259,7 +259,14 @@ impl Store {
                 ensure!(provider != "remote", "reserved provider");
                 let workspace = Path::new(field(r, "workspace")?).canonicalize()?;
                 ensure!(workspace.is_dir(), "invalid workspace");
-                let data = json!({"id":id,"provider":provider,"activity":"unknown","skills":r["skills"],"wake":field(r,"wake")?,
+                let declared = if r["automatic"] == true {
+                    rows(c, "SELECT json_extract(profile,'$.skills') FROM agents WHERE id=? AND NOT remote AND json_type(profile,'$.skills')='array'", [id])?
+                        .pop().unwrap_or_else(||json!([]))
+                } else {
+                    r["skills"].clone()
+                };
+                let data = json!({"id":id,"provider":provider,"activity":"unknown","skills":declared,
+                    "discovered_skills":r["discovered_skills"],"wake":field(r,"wake")?,
                     "target":r["target"],"workspace":workspace,"repo":repo::root(&workspace),"managed":true,"status":"online",
                     "monitor":r["monitor"],"session":field(r,"session")?,"heartbeat_interval":r["heartbeat_interval"]});
                 let changed=c.execute("INSERT INTO agents(id,profile,remote) VALUES(?,json_set(?,'$.last_seen',unixepoch()),0)
@@ -291,7 +298,8 @@ impl Store {
                 ensure!(workspace.is_dir(), "invalid workspace");
                 return register(
                     c,
-                    json!({"id":id()?,"provider":provider,"status":"registered","activity":"unknown","skills":r["skills"],"wake":wake,
+                    json!({"id":id()?,"provider":provider,"status":"registered","activity":"unknown","skills":r["skills"],
+                        "discovered_skills":r["discovered_skills"],"wake":wake,
                         "target":r["target"],"workspace":workspace,"repo":repo::root(&workspace)}),
                     false,
                 );

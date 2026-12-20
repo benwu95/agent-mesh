@@ -82,7 +82,7 @@ pub async fn run(home: &Path, provider: &str, event: &str, start: bool) -> Resul
     let joined = rpc(
         home,
         json!({"op":"join","provider":provider,"session":session,
-        "workspace":workspace,"automatic":true,"skills":[],"activity":activity}),
+        "workspace":workspace,"automatic":true,"discovered_skills":crate::skills::discover(provider,workspace),"activity":activity}),
         start,
     )
     .await?;

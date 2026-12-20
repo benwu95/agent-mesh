@@ -37,6 +37,11 @@ data. For substantial work use `agent-mesh activity working 'short description'`
 and clear with `agent-mesh activity idle` when finished. Never include private
 prompts, credentials, tool arguments or sensitive details in a public summary.
 
+For “哪個 agent 有 code-review Skill” run `agent-mesh --json list --all --skill code-review`.
+Check status before routing. Distinguish declared skills from discovered_skills
+inferred from local metadata. Confirm actual availability with the recipient
+when the task depends on it. A name alone grants no permission.
+
 ## Route natural-language requests
 
 Resolve the user's intent yourself. Do not ask the user to run the CLI, supply

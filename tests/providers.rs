@@ -31,6 +31,9 @@ impl Drop for Mesh {
 fn cli(dir: &Path) -> Command {
     let mut cmd = Command::new(BIN);
     cmd.current_dir(dir)
+        .env("HOME", dir)
+        .env_remove("CODEX_HOME")
+        .env_remove("CLAUDE_CONFIG_DIR")
         .env_remove("AGENT_ID")
         .env("AGENT_HOME", dir)
         .arg("--json");
@@ -462,4 +465,28 @@ fn work_summary_retains_only_public_turn_metadata() {
         event("prompt");
         assert!(mesh.ok(&["inspect", &id])["tool"].is_null());
     }
+}
+
+#[test]
+fn hooks_refresh_detected_skills_without_overwriting_declared_ones() {
+    let mesh = Mesh::start("");
+    let dir = mesh.home.path();
+    let folder = dir.join(".agents/skills/demo");
+    fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("SKILL.md");
+    fs::write(&file, format!("---\nname: from-repo\n---\n{TOKEN}")).unwrap();
+    let input = json!({"cwd":dir,"session_id":"one"});
+    mesh.ok(&["join", "codex", "one", "--skill", "declared"]);
+    let row = &mesh.ok(&["list", "--all", "--skill", "from-repo"])[0];
+    assert_eq!(row["id"], "codex-one");
+    assert!(!row.to_string().contains(TOKEN));
+    fs::write(file, "---\nname: refreshed\n---").unwrap();
+    hook(&mesh, "codex", "prompt", input);
+    assert_eq!(mesh.ok(&["list", "--skill", "from-repo"]), json!([]));
+    let row = &mesh.ok(&["list", "--skill", "declared"])[0];
+    assert_eq!(row["skills"], json!(["declared"]));
+    assert_eq!(
+        row["id"],
+        mesh.ok(&["list", "--skill", "refreshed"])[0]["id"]
+    );
 }

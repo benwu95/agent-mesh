@@ -7,6 +7,7 @@ mod login;
 mod manage;
 mod remote;
 mod repo;
+mod skills;
 mod store;
 mod wake;
 
