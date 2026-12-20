@@ -161,14 +161,14 @@ impl Store {
             "register" => {
                 let provider = field(r, "provider")?;
                 ensure!(provider != "remote", "reserved provider");
-                crate::wake::validate(field(r, "wake")?, r["target"].as_str())?;
+                let wake = field(r, "wake")?;
                 ensure!(
                     Path::new(field(r, "workspace")?).is_dir(),
                     "invalid workspace"
                 );
                 return register(
                     c,
-                    json!({"id":id()?,"provider":provider,"skills":r["skills"],"wake":r["wake"],
+                    json!({"id":id()?,"provider":provider,"skills":r["skills"],"wake":wake,
                         "target":r["target"],"workspace":r["workspace"]}),
                     false,
                 );

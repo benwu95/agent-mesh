@@ -1,5 +1,6 @@
 mod a2a;
 mod cli;
+mod http;
 mod remote;
 mod store;
 mod wake;
@@ -12,6 +13,7 @@ use std::{
     net::SocketAddr,
     os::unix::fs::{DirBuilderExt, FileTypeExt, PermissionsExt},
     path::{Path, PathBuf},
+    sync::Arc,
     time::Duration,
 };
 use store::{Store, field};
@@ -47,6 +49,7 @@ async fn serve(
         ensure!(m.file_type().is_socket(), "unexpected file at socket path");
         fs::remove_file(&path)?;
     }
+    let providers = Arc::new(wake::Providers::load(&home)?);
     let db = Store::open(&home)?;
     let listener = UnixListener::bind(&path)?;
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
@@ -62,13 +65,13 @@ async fn serve(
     let local = async {
         loop {
             let (stream, _) = listener.accept().await?;
-            tokio::spawn(handle(stream, db.clone()));
+            tokio::spawn(handle(stream, db.clone(), providers.clone()));
         }
     };
     let result = tokio::select! {
         result = local => result,
         result = http => result,
-        result = background(&db, &home) => result,
+        result = background(&db, &home, &providers) => result,
         _ = term.recv() => Ok(()),
         _ = tokio::signal::ctrl_c() => Ok(()),
     };
@@ -76,13 +79,13 @@ async fn serve(
     result
 }
 
-async fn handle(mut stream: UnixStream, db: Store) {
+async fn handle(mut stream: UnixStream, db: Store, providers: Arc<wake::Providers>) {
     let req = async {
         let mut line = String::new();
         let mut reader = BufReader::new((&mut stream).take(131072));
         timeout(Duration::from_secs(5), reader.read_line(&mut line)).await??;
         ensure!(line.ends_with('\n'), "incomplete or oversized request");
-        dispatch(&db, serde_json::from_str(&line)?).await
+        dispatch(&db, &providers, serde_json::from_str(&line)?).await
     };
     let reply = match req.await {
         Ok(data) => json!({"ok":true,"data":data}),
@@ -91,7 +94,15 @@ async fn handle(mut stream: UnixStream, db: Store) {
     let _ = stream.write_all(format!("{reply}\n").as_bytes()).await;
 }
 
-async fn dispatch(db: &Store, req: Value) -> Result<Value> {
+async fn dispatch(db: &Store, providers: &wake::Providers, mut req: Value) -> Result<Value> {
+    if req["op"] == "register" {
+        let wake = providers.resolve(
+            field(&req, "provider")?,
+            req["wake"].as_str(),
+            req["target"].as_str(),
+        )?;
+        req["wake"] = json!(wake);
+    }
     let op = field(&req, "op")?;
     if op == "peer-add" {
         let token = req["token_env"].as_str();
@@ -145,7 +156,7 @@ async fn exchange(db: &Store, t: &Value, operation: Operation<'_>) -> Result<Val
     db.update_remote(field(t, "id")?, rid.as_deref(), &state, &body)
 }
 
-async fn job(db: Store, home: PathBuf, item: Value) -> Result<()> {
+async fn job(db: Store, home: PathBuf, providers: Arc<wake::Providers>, item: Value) -> Result<()> {
     let id = field(&item, "id")?;
     let poll = item["route"] == "out";
     let res = if poll {
@@ -153,21 +164,22 @@ async fn job(db: Store, home: PathBuf, item: Value) -> Result<()> {
             .await
             .map(|_| ())
     } else if db.claim(id)? {
-        wake::notify(
-            &home,
-            id,
-            field(&item, "workspace")?,
-            field(&item, "wake")?,
-            item["target"].as_str(),
-        )
-        .await
+        providers
+            .notify(
+                &home,
+                id,
+                field(&item, "workspace")?,
+                field(&item, "wake")?,
+                item["target"].as_str(),
+            )
+            .await
     } else {
         return Ok(());
     };
     db.record(id, poll, res.err().map(|e| e.to_string()))
 }
 
-async fn background(db: &Store, home: &Path) -> Result<()> {
+async fn background(db: &Store, home: &Path, providers: &Arc<wake::Providers>) -> Result<()> {
     let mut running = std::collections::HashMap::<String, tokio::task::JoinHandle<()>>::new();
     loop {
         sleep(Duration::from_millis(500)).await;
@@ -175,7 +187,7 @@ async fn background(db: &Store, home: &Path) -> Result<()> {
         for item in db.jobs()? {
             let key = format!("{}:{}", item["route"], field(&item, "id")?);
             running.entry(key).or_insert_with(|| {
-                let work = job(db.clone(), home.to_path_buf(), item);
+                let work = job(db.clone(), home.to_path_buf(), providers.clone(), item);
                 tokio::spawn(async move {
                     if let Err(e) = work.await {
                         eprintln!("background job: {e}");

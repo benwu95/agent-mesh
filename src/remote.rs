@@ -1,75 +1,20 @@
-use std::{env, net::Ipv4Addr, time::Duration};
-
+use crate::http::{checked_url, http_client};
 use ::a2a::{
     AgentCard, CancelTaskRequest, GetTaskRequest, Message, Part, Role, SendMessageConfiguration,
     SendMessageRequest, SendMessageResponse, TRANSPORT_PROTOCOL_JSONRPC, TaskState, VERSION,
 };
 use a2a_client::{A2AClient, jsonrpc::JsonRpcTransport};
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use reqwest::{
-    Client, Url,
-    header::{AUTHORIZATION, HeaderMap, HeaderValue},
-    redirect,
-};
 use serde_json::{Value, json};
 
 const MAX_CARD_SIZE: usize = 1024 * 1024;
-
-fn checked_url(raw: &str) -> Result<Url> {
-    let url = Url::parse(raw).context("invalid A2A URL")?;
-    let host = url.host_str().context("A2A URL needs a host")?;
-    let local = matches!(host, "localhost" | "[::1]")
-        || host.parse::<Ipv4Addr>().is_ok_and(|ip| ip.is_loopback());
-    ensure!(
-        url.scheme() == "https" || (url.scheme() == "http" && local),
-        "A2A requires HTTPS outside loopback"
-    );
-    ensure!(
-        url.username().is_empty()
-            && url.password().is_none()
-            && url.fragment().is_none()
-            && url.query().is_none(),
-        "A2A URLs cannot include credentials, queries, or fragments"
-    );
-    Ok(url)
-}
-
-fn token(name: &str) -> Result<String> {
-    ensure!(
-        name.starts_with("AGENT_PEER_")
-            && name.ends_with("_TOKEN")
-            && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_'),
-        "A2A token variable name must match AGENT_PEER_*_TOKEN"
-    );
-    let value = env::var(name).with_context(|| format!("missing {name} in daemon environment"))?;
-    ensure!(
-        !value.is_empty() && value.bytes().all(|c| c.is_ascii_graphic()),
-        "invalid bearer token in {name}"
-    );
-    Ok(value)
-}
-
-fn http_client(token_env: Option<&str>) -> Result<Client> {
-    let mut headers = HeaderMap::new();
-    if let Some(name) = token_env {
-        let mut bearer = HeaderValue::from_str(&format!("Bearer {}", token(name)?))?;
-        bearer.set_sensitive(true);
-        headers.insert(AUTHORIZATION, bearer);
-    }
-    Ok(Client::builder()
-        .default_headers(headers)
-        .redirect(redirect::Policy::none())
-        .no_proxy()
-        .timeout(Duration::from_secs(10))
-        .build()?)
-}
 
 pub async fn discover(url: &str, token_env: Option<&str>) -> Result<Value> {
     let mut url = checked_url(url)?;
     if url.path() == "/" {
         url.set_path("/.well-known/agent-card.json");
     }
-    let mut response = http_client(token_env)?
+    let mut response = http_client(token_env, "AGENT_PEER_")?
         .get(url.clone())
         .header(::a2a::SVC_PARAM_VERSION, VERSION)
         .send()
@@ -115,7 +60,10 @@ pub async fn call(
     operation: Operation<'_>,
 ) -> Result<(Option<String>, String, String)> {
     let url = checked_url(endpoint)?;
-    let client = A2AClient::new(JsonRpcTransport::new(http_client(token_env)?, url.into()));
+    let client = A2AClient::new(JsonRpcTransport::new(
+        http_client(token_env, "AGENT_PEER_")?,
+        url.into(),
+    ));
     let response = match operation {
         Operation::Send { id, text } => {
             let mut message = Message::new(Role::User, vec![Part::text(text)]);
@@ -226,7 +174,7 @@ mod tests {
         ] {
             assert!(checked_url(url).is_err());
         }
-        assert!(token("PATH").is_err());
+        assert!(crate::http::token("PATH", "AGENT_PEER_").is_err());
     }
 
     #[tokio::test]

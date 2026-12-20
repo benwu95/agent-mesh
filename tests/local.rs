@@ -23,7 +23,7 @@ impl Home {
     }
 
     fn command(&self) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_agent"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_agent-mesh"));
         command
             .env_remove("AGENT_ID")
             .env("AGENT_HOME", self.0.path().join("state"))
@@ -195,7 +195,7 @@ fn provider_process_gets_a_notification_and_can_reply_via_its_identity() {
     use std::os::unix::fs::PermissionsExt;
     let home = Home::new();
     let dir = home.0.path();
-    let bin = std::path::Path::new(env!("CARGO_BIN_EXE_agent"));
+    let bin = std::path::Path::new(env!("CARGO_BIN_EXE_agent-mesh"));
     let path = std::env::join_paths([dir, bin.parent().unwrap(), std::path::Path::new("/usr/bin")])
         .unwrap();
     for provider in ["claude", "agy", "copilot"] {
@@ -207,8 +207,8 @@ set -eu
 test "$1" = "-p"
 test -z "${AGENT_TOKEN:-}"
 case "$2" in *UNTRUSTED*) exit 2;; esac
-message=$(agent --json inbox | sed -E 's/.*"id":"([^"]+)".*/\1/')
-agent reply "$message" "ok $AGENT_ID"
+message=$(agent-mesh --json inbox | sed -E 's/.*"id":"([^"]+)".*/\1/')
+agent-mesh reply "$message" "ok $AGENT_ID"
 "#,
         )
         .unwrap();

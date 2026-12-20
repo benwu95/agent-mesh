@@ -26,7 +26,7 @@ impl Drop for Node {
 }
 
 fn command(dir: &TempDir) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_agent"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_agent-mesh"));
     cmd.current_dir(dir.path())
         .env("AGENT_HOME", dir.path().join("state"))
         .env_remove("AGENT_ID");

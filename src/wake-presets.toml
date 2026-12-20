@@ -1,0 +1,24 @@
+[providers.claude]
+wake = "command"
+command = "claude"
+args = ["-p", "{notification}"]
+
+[providers.agy]
+wake = "command"
+command = "agy"
+args = ["-p", "{notification}"]
+
+[providers.copilot]
+wake = "command"
+command = "copilot"
+args = ["-p", "{notification}"]
+
+[providers.codex]
+wake = "command"
+command = "codex"
+args = ["queue", "--thread", "{session_id}", "--message", "{notification}"]
+timeout_secs = 15
+
+[providers.tmux]
+wake = "tmux"
+foreground = ["claude", "codex", "agy", "copilot"]

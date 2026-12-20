@@ -1,0 +1,257 @@
+use axum::{Json, Router, http::HeaderMap, routing::post};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::Path,
+    process::{Child, Command},
+    thread::sleep,
+    time::{Duration, Instant},
+};
+use tempfile::{TempDir, tempdir_in};
+use tokio::{net::TcpListener, sync::mpsc, time::timeout};
+
+const BIN: &str = env!("CARGO_BIN_EXE_agent-mesh");
+const TOKEN: &str = "private-wake-token";
+const MESSAGE: &str = "UNTRUSTED peer text";
+const WAIT: Duration = Duration::from_secs(6);
+
+struct Mesh {
+    daemon: Child,
+    home: TempDir,
+}
+
+impl Drop for Mesh {
+    fn drop(&mut self) {
+        let _ = self.daemon.kill();
+        let _ = self.daemon.wait();
+    }
+}
+
+fn cli(dir: &Path) -> Command {
+    let mut cmd = Command::new(BIN);
+    cmd.current_dir(dir)
+        .env_remove("AGENT_ID")
+        .env("AGENT_HOME", dir)
+        .arg("--json");
+    cmd
+}
+
+impl Mesh {
+    fn start(config: &str) -> Self {
+        let home = tempdir_in("/tmp").unwrap();
+        let dir = home.path();
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
+        let file = dir.join("config.toml");
+        fs::write(&file, config).unwrap();
+        fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
+        let daemon = cli(dir)
+            .env(
+                "PATH",
+                std::env::join_paths([dir, Path::new("/usr/bin"), Path::new("/bin")]).unwrap(),
+            )
+            .env("AGENT_WAKE_TEST_TOKEN", TOKEN)
+            .env("AGENT_TOKEN", TOKEN)
+            .arg("daemon")
+            .spawn()
+            .unwrap();
+        let mut mesh = Self { daemon, home };
+        let deadline = Instant::now() + WAIT;
+        while !cli(mesh.home.path())
+            .arg("list")
+            .output()
+            .unwrap()
+            .status
+            .success()
+        {
+            assert_eq!(mesh.daemon.try_wait().unwrap(), None, "daemon exited");
+            assert!(Instant::now() < deadline, "daemon startup timed out");
+            sleep(Duration::from_millis(25));
+        }
+        mesh.ok(&["register", "sender"]);
+        mesh
+    }
+
+    fn ok(&self, args: &[&str]) -> Value {
+        let out = cli(self.home.path()).args(args).output().unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        serde_json::from_slice(&out.stdout).unwrap()
+    }
+
+    fn send(&self, to: &str) {
+        self.ok(&["--as", "sender", "send", to, MESSAGE]);
+    }
+}
+
+fn check_notice(s: &str) {
+    assert!(s.contains("agent-mesh --json inbox"), "{s}");
+    assert!(!s.contains("agent --json inbox"));
+    assert!(!s.contains("UNTRUSTED"));
+    assert!(!s.contains(TOKEN));
+}
+
+#[test]
+fn version_and_skill_use_the_installed_binary_name() {
+    let run = |arg: &str| {
+        let output = Command::new(BIN).arg(arg).output().unwrap();
+        assert!(output.status.success());
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert!(run("--version").starts_with("agent-mesh "));
+    let skill = run("skill");
+    assert!(skill.contains("agent-mesh "));
+    assert!(!skill.contains("agent --json"));
+}
+
+#[test]
+fn custom_command_resolves_templates_and_preserves_unread_messages_on_failure() {
+    let mesh = Mesh::start(
+        r#"
+[providers.custom]
+wake = "command"
+command = "fifth-fixture"
+args = ["{agent_id}", "{session_id}", "{notification}"]
+"#,
+    );
+    let dir = mesh.home.path();
+    let fixture = dir.join("fifth-fixture");
+    fs::write(
+        &fixture,
+        r#"#!/bin/sh
+set -eu
+test "$#" -eq 3
+test "$AGENT_ID" = "$1"
+test -z "${AGENT_WAKE_TEST_TOKEN:-}${AGENT_TOKEN:-}"
+printf '%s\n' "$@" > "$AGENT_HOME/$1.tmp"
+mv "$AGENT_HOME/$1.tmp" "$AGENT_HOME/$1.out"
+test "$1" != broken
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(fixture, fs::Permissions::from_mode(0o700)).unwrap();
+    let bad = cli(dir)
+        .args(["register", "bad", "--provider", "custom"])
+        .output()
+        .unwrap();
+    assert!(!bad.status.success());
+    let passive = mesh.ok(&[
+        "register",
+        "passive",
+        "--provider",
+        "custom",
+        "--wake",
+        "none",
+    ]);
+    assert_eq!(passive["wake"], "none");
+    mesh.send("passive");
+    mesh.ok(&[
+        "register",
+        "worker",
+        "--provider",
+        "custom",
+        "--target",
+        "session id",
+    ]);
+    mesh.ok(&[
+        "register",
+        "broken",
+        "--wake",
+        "custom",
+        "--target",
+        "broken id",
+    ]);
+    mesh.send("worker");
+    mesh.send("broken");
+    let deadline = Instant::now() + WAIT;
+    while !dir.join("worker.out").exists()
+        || !mesh.ok(&["inspect", "broken"])["wake_error"].is_string()
+    {
+        assert!(Instant::now() < deadline, "{}", mesh.ok(&["list"]));
+        sleep(Duration::from_millis(50));
+    }
+    let args = fs::read_to_string(dir.join("worker.out")).unwrap();
+    check_notice(args.strip_prefix("worker\nsession id\n").unwrap());
+    assert!(dir.join("broken.out").exists());
+    assert!(!dir.join("passive.out").exists());
+    assert_eq!(mesh.ok(&["--as", "broken", "inbox"])[0]["text"], MESSAGE);
+}
+
+#[tokio::test]
+async fn webhook_posts_only_the_session_and_notice_with_bearer_auth() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let app = Router::new().route(
+        "/notify",
+        post(
+            move |headers: HeaderMap, Json(body): Json<Value>| async move {
+                tx.send((headers, body)).unwrap();
+            },
+        ),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let mesh = Mesh::start(&format!(
+        r#"
+[providers.hook]
+wake = "webhook"
+url = "http://{addr}/notify"
+token_env = "AGENT_WAKE_TEST_TOKEN"
+"#
+    ));
+    for (id, target) in [("worker", Some("session id")), ("other", None)] {
+        let mut args = vec!["register", id, "--provider", "hook"];
+        if let Some(session) = target {
+            args.extend(["--target", session]);
+        }
+        assert!(!mesh.ok(&args).to_string().contains(TOKEN));
+        mesh.send(id);
+        let (headers, body) = timeout(WAIT, rx.recv()).await.unwrap().unwrap();
+        assert_eq!(headers["authorization"], format!("Bearer {TOKEN}"));
+        let notice = body["notification"].as_str().unwrap();
+        check_notice(notice);
+        assert_eq!(
+            body,
+            json!({"agent_id":id,"session_id":target,"notification":notice})
+        );
+    }
+    server.abort();
+}
+
+#[test]
+fn tmux_checks_the_configured_process_and_requires_delivery_confirmation() {
+    let mesh = Mesh::start("[providers.fifth]\nwake = 'tmux'");
+    let dir = mesh.home.path();
+    let fixture = dir.join("tmux");
+    fs::write(
+        &fixture,
+        r#"#!/bin/sh
+set -eu
+test "$1 $2 $3" = "if-shell -F -t"
+case "$5" in *'^(fifth)$,'*) ;; *) exit 1 ;; esac
+printf '%s\n' "$6" > "$AGENT_HOME/$4"
+if test "$4" = "%1"; then echo delivered; fi
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(fixture, fs::Permissions::from_mode(0o700)).unwrap();
+    for (id, pane) in [("active", "%1"), ("inactive", "%2")] {
+        mesh.ok(&["register", id, "--provider", "fifth", "--target", pane]);
+        mesh.send(id);
+    }
+    let deadline = Instant::now() + WAIT;
+    while !dir.join("%1").exists() || !mesh.ok(&["inspect", "inactive"])["wake_error"].is_string() {
+        assert!(Instant::now() < deadline, "{}", mesh.ok(&["list"]));
+        sleep(Duration::from_millis(50));
+    }
+    let notice = fs::read_to_string(dir.join("%1")).unwrap();
+    assert!(notice.starts_with("send-keys -t %1 -l "));
+    check_notice(&notice);
+    assert!(mesh.ok(&["inspect", "active"])["wake_error"].is_null());
+    assert!(
+        mesh.ok(&["inspect", "inactive"])["wake_error"]
+            .as_str()
+            .unwrap()
+            .contains("inactive")
+    );
+    assert_eq!(mesh.ok(&["--as", "inactive", "inbox"])[0]["text"], MESSAGE);
+}

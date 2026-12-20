@@ -1,0 +1,19 @@
+[providers.codex]
+wake = "command"
+command = "codex"
+args = ["queue", "--thread", "{session_id}", "--message", "{notification}"]
+timeout_secs = 15
+
+[providers.custom-agent]
+wake = "command"
+command = "my-agent"
+args = ["--id", "{agent_id}", "--prompt", "{notification}"]
+
+[providers.opencode]
+wake = "tmux"
+foreground = ["opencode"]
+
+[providers.bridge]
+wake = "webhook"
+url = "http://127.0.0.1:9000/notify"
+# token_env = "AGENT_WAKE_BRIDGE_TOKEN"

@@ -5,9 +5,9 @@
 ```text
 Claude Code    Codex    agy    Copilot    其他能執行 shell 的 agent
       └──────────┴───────┴────────┴───────────┘
-                    agent CLI
+                    agent-mesh CLI
                         │ Unix socket
-                 agent daemon ───── SQLite
+                 agent-mesh daemon ───── SQLite
                     │       └────── Wake adapter
                     │ A2A 1.0 JSON-RPC
               遠端 daemon 或外部 A2A agent
@@ -24,6 +24,8 @@ cargo build --release --locked
 
 範例建立暫時的 daemon、writer、reviewer，印出收件匣、任務結果與 TUI 快照，結束後清掉暫存狀態。預期看到 `completed` 和 `Review complete`。範例由 shell 扮演兩個 session，不用模型帳號。
 
+從舊版升級時，停止舊 daemon，重新建置並用 `agent-mesh daemon` 搭配原本的參數和環境變數啟動。唯一的 CLI 名稱為 `agent-mesh`，沒有 `agent` alias。同步更新自己的 scripts 和已複製的 Skill。沿用 `AGENT_HOME`、`AGENT_ID`、`agent.sock` 和 SQLite，既有註冊及 inbox 會保留。
+
 ## 連接兩個 terminal
 
 在每個 terminal 將 binary 放到 PATH。以下從 repo 根目錄開始，僅影響目前 shell。也可使用 `cargo install --path . --locked` 安裝到 Cargo 的 bin 目錄。
@@ -32,30 +34,30 @@ cargo build --release --locked
 export PATH="$PWD/target/release:$PATH"
 ```
 
-在 terminal A 執行 `agent daemon`。它會在前景執行，Ctrl-C 停止。預設只開啟本機 Unix socket。在 terminal B 和 C 分別進入各自的工作目錄，指定不同的 ID。
+在 terminal A 執行 `agent-mesh daemon`。它會在前景執行，Ctrl-C 停止。預設只開啟本機 Unix socket。在 terminal B 和 C 分別進入各自的工作目錄，指定不同的 ID。
 
 ```sh
 # B
 export AGENT_ID=writer
-agent register "$AGENT_ID" --provider claude --skill implementation
-agent list
+agent-mesh register "$AGENT_ID" --provider claude --skill implementation
+agent-mesh list
 claude
 ```
 
 ```sh
 # C
 export AGENT_ID=reviewer
-agent register "$AGENT_ID" --provider codex --skill review
+agent-mesh register "$AGENT_ID" --provider codex --skill review
 codex
 ```
 
-請 writer 執行 `agent delegate reviewer 'Review the diff in src/main.rs'`。在 reviewer 的 session 讀取 `agent --json inbox`，以收到的完整 ID 執行 `agent reply ID 'Review completed'`。writer 用 `agent inbox` 或 `agent status ID` 收結果。可在另一個 terminal 執行 `agent watch`，用 `--once` 印單次快照。
+請 writer 執行 `agent-mesh delegate reviewer 'Review the diff in src/main.rs'`。在 reviewer 的 session 讀取 `agent-mesh --json inbox`，以收到的完整 ID 執行 `agent-mesh reply ID 'Review completed'`。writer 用 `agent-mesh inbox` 或 `agent-mesh status ID` 收結果。可在另一個 terminal 執行 `agent-mesh watch`，用 `--once` 印單次快照。
 
-預設由 session 主動讀取 inbox。要讓收到訊息時自動啟動工作，請在註冊時選擇下方的 wake adapter。註冊會持久化，`agent list` 表示可投遞的身分，不保證對應的 CLI 正在執行。用 `agent unregister` 取消註冊。再次註冊相同 ID 會繼承原本的歷史，獨立 session 請用新 ID。
+未設定喚醒時，由 session 主動讀取 inbox。註冊會持久化，`agent-mesh list` 表示可投遞的身分，不保證對應的 CLI 正在執行。用 `agent-mesh unregister` 取消註冊。再次註冊相同 ID 會繼承原本的歷史，獨立 session 請用新 ID。
 
 ### Shared Skill
 
-`agent skill` 印出內建的 [SKILL.md](skills/agent-communication/SKILL.md)，也可以讓 agent 直接讀這個檔案。若環境已共用 `~/.ai-assistant/skills`，可選擇建立連結。請在 repo 根目錄執行，既有同名路徑會保留。
+`agent-mesh skill` 印出內建的 [SKILL.md](skills/agent-communication/SKILL.md)，也可以讓 agent 直接讀這個檔案。若環境已共用 `~/.ai-assistant/skills`，可選擇建立連結。請在 repo 根目錄執行，既有同名路徑會保留。
 
 ```sh
 skills="$HOME/.ai-assistant/skills"
@@ -66,18 +68,37 @@ fi
 
 ### 自動喚醒
 
-`--provider` 只是標籤。下列 `--wake` 需在 `agent register ID` 時明確加上。已註冊者可先用 `agent --as ID unregister`，再從對應工作目錄註冊。接收中的任務須先完成或由發送端取消。
+任何能執行 `agent-mesh` 的 agent 都可以用 CLI 收發訊息。Skill 提供操作指引。需要主動通知時，在 `$AGENT_HOME/config.toml`（預設 `~/.agent-mesh/config.toml`）加入信任的 provider，重新啟動 daemon 後註冊。只加入自己要啟用的區塊，完整範例見 [examples/config.toml](examples/config.toml)。
 
-| 參數 | 收到訊息時的動作 |
+```toml
+[providers.custom-agent]
+wake = "command"
+command = "my-agent"
+args = ["--id", "{agent_id}", "--prompt", "{notification}"]
+```
+
+將 `my-agent` 和參數換成實際 CLI 的用法。在對應的工作目錄執行以下指令。
+
+```sh
+agent-mesh register reviewer --provider custom-agent --skill review
+agent-mesh inspect reviewer
+```
+
+註冊時，`--wake none` 停用喚醒，`--wake NAME` 依序查找自訂設定與[內建 preset](src/wake-presets.toml)。省略 `--wake` 時，只查找與 `--provider` 同名的自訂設定，找不到就手動收件。設定檔有誤或缺少指定的 token 時，daemon 會拒絕啟動。
+
+已註冊的身分會保留選定的來源及名稱。修改 `config:NAME` 對應的內容後，重啟 daemon 即生效。若刪除該設定，下次喚醒會記錄錯誤。切換來源或更新 target 時，先完成或取消進行中的任務，執行 `agent-mesh --as ID unregister`，再從原工作目錄重新註冊。
+
+| 自訂方式 | 設定及行為 |
 |---|---|
-| `--wake none` | 預設，手動讀取 inbox。 |
-| `--wake codex --target THREAD` | 用 `codex queue --thread` 通知既有 thread。可從該 session 註冊並使用其 `"$CODEX_THREAD_ID"`。 |
-| `--wake tmux --target %2` | 在指定 pane 的前景程式為 claude、codex、agy 或 copilot 時送出固定提示。用 `tmux list-panes` 查 ID。 |
-| `--wake claude`、`--wake agy`、`--wake copilot` | 在註冊的工作目錄用各家 CLI 的 `-p` 啟動新 turn。新行程不繼承舊對話。 |
+| `wake = "command"` | 指定 `command` 的執行檔名稱或絕對路徑，`args` 逐項傳入，不經 shell 展開。支援 `{agent_id}`、固定提示 `{notification}`。只有用到 `{session_id}` 時才需加上 `--target SESSION`。預設逾時 300 秒，`timeout_secs` 可設為 1 到 3600。 |
+| `wake = "tmux"` | 用 `tmux list-panes -F '#{pane_id} #{pane_current_command}'` 查詢 pane，註冊時加上 `--target %2`。前景程式須符合 `foreground` 陣列內的名稱，省略時用 provider 名稱。pane 已結束或處於 copy mode 時不送出。 |
+| `wake = "webhook"` | 向 `url` POST JSON，包含 `agent_id`、`session_id`（省略 `--target` 時為 null）和固定的 `notification`。只接受 HTTPS 或 loopback HTTP，不跟隨重新導向，10 秒內需回傳 2xx。選填 `token_env` 指定 daemon 的 `AGENT_WAKE_*_TOKEN` 環境變數名稱。接收端需自行安排 agent 讀取 inbox。 |
 
-既有 session 需要先設定對應的 AGENT_ID、AGENT_HOME 和 PATH。tmux 會送出 Enter，請只指定專用 pane，避免尚未送出的輸入或核准畫面。無法確認前景程式時會停止投遞。自動喚醒可能產生費用，請僅在信任的 workspace 使用。daemon 的 PATH 需要含 provider 和 agent。子行程會移除繼承的 `*_TOKEN`、`AGENT_*`，再設定自己的 AGENT_HOME 和 AGENT_ID。需有其他可用的登入方式與 CLI 操作權限，daemon 不會自動核准工具。
+不使用設定檔時，可明確選擇 `--wake codex --target THREAD` 通知既有 Codex thread，或用 `--wake claude`、`--wake agy`、`--wake copilot` 在工作目錄執行對應 CLI 的 `-p`，啟動獨立 turn。內建 `--wake tmux --target %2` 只接受這四個前景程式名稱。其他程式可參考範例中的 `[providers.opencode]`，使用 `--provider opencode --target %2`。
 
-喚醒只送固定提示，請 agent 自行讀 inbox。每個身分一次只執行一個喚醒行程，並合併期間的待通知訊息。通知失敗不自動重試。用 `agent inspect ID` 查看 wake_error，並以 `agent inbox --all` 回查。CLI 成功退出也不代表模型已處理訊息。
+既有 session 需要先設定對應的 AGENT_ID、AGENT_HOME 和 PATH。tmux 會送出 Enter，請只指定專用 pane，避免尚未送出的輸入或核准畫面。自動喚醒可能產生費用，請僅在信任的 workspace 使用。daemon 的 PATH 需要含 provider 和 `agent-mesh`。子行程會移除繼承的 `*_TOKEN`、`AGENT_*`，再設定自己的 AGENT_HOME 和 AGENT_ID。需有其他可用的登入方式與 CLI 操作權限，daemon 不會自動核准工具。
+
+喚醒不傳送原始訊息。每個身分一次只執行一個喚醒動作，並合併期間的待通知訊息。通知失敗不自動重試。用 `agent-mesh inspect ID` 查看 `wake_error`，以 `agent-mesh inbox --all` 回查。喚醒成功只表示已送出通知。
 
 ## CLI 與任務語意
 
@@ -107,24 +128,24 @@ a="$(openssl rand -hex 32)"
 b="$(openssl rand -hex 32)"
 left="$(mktemp -d /tmp/left.XXXXXXXX)"
 right="$(mktemp -d /tmp/right.XXXXXXXX)"
-AGENT_TOKEN="$a" AGENT_PEER_RIGHT_TOKEN="$b" agent --home "$left" daemon --listen 127.0.0.1:8101 &
+AGENT_TOKEN="$a" AGENT_PEER_RIGHT_TOKEN="$b" agent-mesh --home "$left" daemon --listen 127.0.0.1:8101 &
 left_pid=$!
-AGENT_TOKEN="$b" AGENT_PEER_LEFT_TOKEN="$a" agent --home "$right" daemon --listen 127.0.0.1:8102 &
+AGENT_TOKEN="$b" AGENT_PEER_LEFT_TOKEN="$a" agent-mesh --home "$right" daemon --listen 127.0.0.1:8102 &
 right_pid=$!
 ```
 
 待兩邊印出 listening 後，在同一 shell 執行以下指令。每個 peer 都由本機指定 alias，雙向主動發起需要在兩側各註冊一次。
 
 ```sh
-agent --home "$left" register alice
-agent --home "$right" register bob
-agent --home "$left" peer add bob http://127.0.0.1:8102/agents/bob/.well-known/agent-card.json --token-env AGENT_PEER_RIGHT_TOKEN
-agent --home "$right" peer add alice http://127.0.0.1:8101/agents/alice/.well-known/agent-card.json --token-env AGENT_PEER_LEFT_TOKEN
-agent --home "$left" --as alice delegate bob 'Review the API'
-agent --home "$right" --as bob inbox
+agent-mesh --home "$left" register alice
+agent-mesh --home "$right" register bob
+agent-mesh --home "$left" peer add bob http://127.0.0.1:8102/agents/bob/.well-known/agent-card.json --token-env AGENT_PEER_RIGHT_TOKEN
+agent-mesh --home "$right" peer add alice http://127.0.0.1:8101/agents/alice/.well-known/agent-card.json --token-env AGENT_PEER_LEFT_TOKEN
+agent-mesh --home "$left" --as alice delegate bob 'Review the API'
+agent-mesh --home "$right" --as bob inbox
 ```
 
-用 bob 收到的 ID 執行 `agent --home "$right" --as bob reply ID 'Done'`，稍後用 `agent --home "$left" --as alice inbox` 取回結果。`peer remove ID` 移除沒有待處理任務的 peer。示範結束後執行 `kill "$left_pid" "$right_pid"` 與 `unset a b`。兩個暫存目錄保留各自的 SQLite 記錄。
+用 bob 收到的 ID 執行 `agent-mesh --home "$right" --as bob reply ID 'Done'`，稍後用 `agent-mesh --home "$left" --as alice inbox` 取回結果。`peer remove ID` 移除沒有待處理任務的 peer。示範結束後執行 `kill "$left_pid" "$right_pid"` 與 `unset a b`。兩個暫存目錄保留各自的 SQLite 記錄。
 
 - 對外服務只綁定 loopback。跨機器請在前方配置 HTTPS reverse proxy，轉送 Authorization 和 A2A-Version，並以 `--public-url https://your-host.example` 設定公開 origin。
 - 使用 [A2A 1.0](https://a2a-protocol.org/v1.0.0/specification/) 的文字子集。Agent Card 路徑如上，POST `/agents/ID/a2a` 支援 SendMessage、GetTask、CancelTask。送出時指定 `A2A-Version: 1.0` 及 `configuration.returnImmediately=true` 進行非同步處理。相同目標與 messageId 會回傳原 task。遠端請求在收件匣顯示為 @a2a。

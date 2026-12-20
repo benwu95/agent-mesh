@@ -17,11 +17,7 @@ use tokio::{
 };
 
 #[derive(Parser)]
-#[command(
-    name = "agent",
-    version,
-    about = "Connect local sessions and remote A2A agents"
-)]
+#[command(version, about = "Connect local sessions and remote A2A agents")]
 struct Cli {
     /// Private daemon state directory (default ~/.agent-mesh)
     #[arg(long, global = true, env = "AGENT_HOME")]
@@ -55,8 +51,10 @@ enum Command {
         provider: String,
         #[arg(long = "skill")]
         skills: Vec<String>,
-        #[arg(long, default_value = "none")]
-        wake: String,
+        /// Override the provider's config.toml wake setting with a preset, profile or none
+        #[arg(long)]
+        wake: Option<String>,
+        /// Session identifier for a command or webhook, or %pane for tmux
         #[arg(long)]
         target: Option<String>,
     },
@@ -140,7 +138,7 @@ async fn call(home: &Path, payload: &[u8]) -> Result<Value> {
     let path = home.join("agent.sock");
     let mut stream = UnixStream::connect(&path).await.with_context(|| {
         format!(
-            "Cannot connect to {}. Start `agent daemon` with the same home",
+            "Cannot connect to {}. Start `agent-mesh daemon` with the same home",
             path.display()
         )
     })?;
@@ -276,14 +274,14 @@ mod tests {
     #[test]
     fn cli_contract() {
         Cli::command().debug_assert();
-        let cli = Cli::parse_from(["agent", "inbox", "--as", "alice", "--peek"]);
+        let cli = Cli::parse_from(["agent-mesh", "inbox", "--as", "alice", "--peek"]);
         assert_eq!(
             request(&cli.command, cli.agent).unwrap(),
             json!({
                 "op":"inbox","all":false,"peek":true,"agent":"alice"
             })
         );
-        let cli = Cli::parse_from(["agent", "peer", "remove", "bob"]);
+        let cli = Cli::parse_from(["agent-mesh", "peer", "remove", "bob"]);
         assert_eq!(
             request(&cli.command, None).unwrap(),
             json!({"op":"peer-remove","id":"bob"})
