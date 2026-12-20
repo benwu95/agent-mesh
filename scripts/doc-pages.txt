@@ -1,0 +1,10 @@
+README
+docs/README
+docs/getting-started
+docs/concepts/how-it-works
+docs/guides/a2a
+docs/guides/managed-agents
+docs/guides/sessions
+docs/guides/upgrading
+docs/reference/cli-reference
+docs/reference/configuration

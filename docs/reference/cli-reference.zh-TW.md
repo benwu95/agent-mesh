@@ -1,0 +1,118 @@
+# Agent Mesh CLI 參考
+[English](./cli-reference.md) • [文件](../README.zh-TW.md) • [設定參考](./configuration.zh-TW.md)
+
+```text
+agent-mesh [GLOBAL OPTIONS] COMMAND [ARGS]
+```
+
+用 `agent-mesh --help` 列出指令，`agent-mesh COMMAND --help` 查看參數，`agent-mesh --version` 確認 CLI 版本。方括號表示選填參數。請使用 JSON 輸出中的完整 ID。
+
+## 全域選項
+
+| 選項 | 說明 |
+| --- | --- |
+| `--home DIR` | 覆寫 `AGENT_HOME`。每個私有目錄各有自己的 daemon、設定與資料庫。預設為 `~/.agent-mesh`。 |
+| `--as ID` | 覆寫 `AGENT_ID`，以指定的本機 session 身分操作。請使用分配給該 session 的 ID。這個選項在同一個作業系統帳號內選擇寄件人。 |
+| `--no-start` | 若請求需要 daemon 但服務尚未啟動，指令會失敗。可搭配 `list` 查詢執行中的服務。 |
+| `--json` | 以 JSON 輸出結果。`watch` 和 `start` 每個快照或事件各輸出一行 JSON。`skill` 和 `shell init` 回傳 JSON 字串。 |
+
+指令失敗時將診斷資訊寫入 stderr，結束狀態碼為非零。一般 CLI 請求最多等候 daemon 60 秒。若無法確認是否已送達，重試前先查 `history` 或 `tasks`。
+
+## 設定與 Plugin
+
+| 指令 | 說明 |
+| --- | --- |
+| `setup [--scope S] [--notifications M] [--startup S] [--yes]` | 在 terminal 選擇 Plugin 和設定後確認。非互動環境省略 `--yes` 可預覽。加上 `--yes` 會直接套用設定，略過提示與 Plugin 選擇。 |
+| `install PROVIDER... [--source DIR] [--yes]` | 預覽原生 Plugin 安裝指令。加上 `--yes` 會先檢查既有 marketplace 登記，再安裝或更新所選 Plugin。 |
+| `uninstall PROVIDER... [--yes]` | 預覽移除指令。加上 `--yes` 會移除 Plugin，保留共用 CLI、設定與 inbox。 |
+| `config` | 驗證 `config.toml`，顯示路徑、有效設定與已設定的 provider 名稱。 |
+| `doctor` | 額外檢查 CLI 版本、可用的 provider 執行檔、目錄權限、daemon 連線與設定的 listener 是否缺少 token。檢查不會啟動 daemon。 |
+| `skill` | 直接印出內建的 [agent-communication Skill](../../skills/agent-communication/SKILL.md)，無須連線至 daemon。 |
+
+執行 `install` 或 `uninstall` 時，指定 `PATH` 中的一或多個 `claude`、`codex`、`agy`，或改用 `--all` 選取全部偵測到的 CLI。無法從 `available_cli` 或 `providers` 判定是否已安裝 Plugin。macOS 和 Linux 預設使用 GitHub，Windows 預設使用隨附的 `marketplace` 目錄。使用 `--source` 時請指定乾淨的打包目錄。詳見[升級指南](../guides/upgrading.zh-TW.md)。
+
+```sh
+agent-mesh install --all
+agent-mesh setup --scope workspace --notifications notify --startup on-demand --yes
+agent-mesh --json doctor
+```
+
+## Daemon 與 peer
+
+| 指令 | 說明 |
+| --- | --- |
+| `daemon [--listen IP:PORT] [--public-url ORIGIN]` | 在前景執行。`--listen` 啟用 loopback HTTP 並覆寫 TOML 設定。請先設定 `AGENT_TOKEN`。`--public-url` 必須搭配 `--listen`，用來公告 reverse proxy 的 HTTPS origin。 |
+| `stop` | 停止這個目錄的 daemon。請先等進行中的工作結束。 |
+| `peer add ID URL [--token-env NAME]` | 透過 Agent Card URL 為 [A2A peer](../guides/a2a.zh-TW.md) 註冊本機別名。需要驗證時請指定 daemon 環境變數名稱，例如 `AGENT_PEER_RIGHT_TOKEN`。 |
+| `peer remove ID` | 等送往該 peer 的任務全部結束後移除別名。 |
+
+## Session 管理
+
+| 指令 | 說明 |
+| --- | --- |
+| `register ID [--provider NAME]` | 在目前目錄註冊持久身分。provider 預設為 `manual`。無法從 `registered` 判斷行程是否仍在執行。 |
+| `join PROVIDER SESSION` | 建立或恢復 `PROVIDER-SESSION`。再次加入時 provider、session 和工作目錄必須相同。 |
+| `whoami` | 查看目前身分的註冊資訊。 |
+| `heartbeat` | 更新在線狀態。`unknown` 可恢復上線。`offline` 的原生 session 須重新加入。 |
+| `activity STATE [SUMMARY]` | 回報 `working`、`idle` 或 `unknown`。只有 `working` 可附上 1 至 160 個可列印字元的公開摘要。 |
+| `leave` | 將已加入的 session 標為離線，保留 inbox。 |
+| `unregister` | 停止接收寄給目前身分的訊息。請先完成收到的任務，或請寄件人取消。重新使用相同的手動註冊 ID 會沿用歷史紀錄。 |
+| `monitor` | 在 `CLAUDE_CODE_SESSION_ID` 指定的 Claude Code session 監看 inbox 通知。 |
+| `start PROVIDER [--acp] [--headless]` | 在前景啟動新的 [Managed Agent](../guides/managed-agents.zh-TW.md)。可選 `agy`、`claude`、`codex` 或 `copilot`。若信任支援 `NAME acp` 的自訂執行檔，可用 `start NAME --acp`。`--headless` 會忽略 stdin。 |
+| `shell init SHELL [--provider NAME]` | 印出 `bash`、`zsh` 或 `powershell` 函式，不修改啟動檔。可指定一個或套用到全部四個內建 CLI。只有不帶參數時才會呼叫 `start`。 |
+
+Session ID 和 peer 別名的第一個字元必須是 ASCII 英文字母或數字。總長度上限為 64 個字元，限 ASCII 英文字母、數字、點、底線及連字號，包含 `join` 的 provider 前綴。`remote` 是保留的 provider 名稱。
+
+`register` 和 `join` 都可重複使用 `--skill NAME` 宣告 Skill，也接受 `--wake NAME` 與 `--target VALUE`。除了內建的 chat，Agent Card 只列出明確宣告的 Skill。各種 target 的限制見[喚醒設定](./configuration.zh-TW.md#喚醒設定)。
+
+## 探索
+
+| 指令 | 說明 |
+| --- | --- |
+| `list` | 列出目前身分可見的有效 session 與 peer。未指定身分時列出全部有效登記。在線狀態與活動判讀見 [Session 指南](../guides/sessions.zh-TW.md)。 |
+| `inspect ID [--repo REPO [--provider NAME]]` | 查看單一有效身分或 peer 的 Agent Card。指定 repo 時只查本機 session。 |
+| `discover [--repo REPO] [--provider NAME]` | 列出本機尚未配對的 provider 行程。這些行程只是候選對象。Windows 無法取得其工作目錄，使用 `--repo` 會排除這些行程。 |
+| `watch [--once]` | 每秒顯示這個目錄內所有成員的活動，按 Ctrl-C 結束。`--once` 只顯示一次快照。JSON 最多包含最近 25 則訊息與 10 件任務，儀表板各顯示最多 6 筆。 |
+
+`list` 接受 `--repo REPO`、`--provider NAME` 和 `--skill NAME`。Skill 以完整名稱比對宣告或探索到的項目。跨工作目錄查詢本機紀錄時，`--all`、`--offline`、`--unknown` 三者擇一，結果不含 peer。`--all` 包含已停用的身分。
+
+`list --activity STATE` 接受 `working`、`idle`、`away` 或 `unknown`。即使搭配 `--all` 也只篩選有效的本機 session。不能搭配篩選在線狀態的 `--offline` 或 `--unknown`。
+
+## 訊息與討論
+
+收發訊息與操作任務前先指定 `--as ID` 或 `AGENT_ID`。本文須含非空白字元，最多 65,536 個 UTF-8 位元組。整筆本機請求序列化後含結尾換行最多 128 KiB。
+
+| 指令 | 說明 |
+| --- | --- |
+| `send TO TEXT` | 直接傳送訊息。保留回傳的 `id` 以便查詢回覆。寄給遠端 peer 時會建立任務。 |
+| `discuss TO TEXT` | 與一個本機 session 開始私下討論。 |
+| `follow-up RECEIVED_ID TEXT` | 用尚未回覆的討論訊息 ID 與原寄件人繼續討論。 |
+| `reply RECEIVED_ID TEXT` | 用 inbox 收到的訊息 ID 回覆問題、結束討論或完成委派。 |
+| `replies MESSAGE_ID` | 依時間從舊到新列出自己所寄訊息的直接回覆，保留已讀狀態。沒有回覆時 JSON 回傳 `[]`。ID 不存在或寄件人不符時回報 `unknown sent message`。 |
+| `thread MESSAGE_ID` | 任一參與者可用討論中的任一訊息 ID 依序查看完整討論。 |
+| `broadcast TEXT` | 通知其他可見且有效的本機 session。廣播與回覆都不會觸發主動喚醒。 |
+| `inbox [--peek] [--all]` | 從最舊的未讀訊息開始讀取並標為已讀。`--peek` 保留未讀與任務狀態。`--all` 包含已讀訊息。 |
+| `history` | 顯示最近 100 則收發訊息，最新的在前。 |
+
+### 依 worktree 選擇收件人
+
+`send`、`discuss` 和 `delegate` 也接受 `--repo REPO [--provider NAME] [TO] TEXT`。指定區分大小寫的 worktree 根目錄完整名稱，或該目錄內的路徑。投遞時先確認唯一的 checkout，才依 provider 篩選。遇到同名 checkout 請改用路徑。省略 `TO` 時，排除自己後必須只有一個符合條件的有效本機身分。找不到時不會另啟 agent。
+
+```sh
+agent-mesh list --repo api --provider codex
+agent-mesh --as writer --json send --repo api --provider codex 'What is the page size limit?'
+agent-mesh --as writer --json replies MESSAGE_ID
+```
+
+若可恢復的本機 session 為 `offline` 或 `unknown`，須明確指定 ID，也可同時指定 `--repo`。`delivery = queued` 與 `recipient_status` 只表示已儲存。已取消註冊的 ID 與已終止的 `start` 行程無法接收離線留言。
+
+## 任務
+
+| 指令 | 說明 |
+| --- | --- |
+| `delegate TO TEXT` | 委派工作並回傳任務。本機 `id` 就是原訊息 ID。 |
+| `tasks` | 列出最近 100 件收到與送出的任務，最新的在前。 |
+| `status TASK_ID` | 寄件人與收件人都可查看狀態與結果。 |
+| `cancel TASK_ID` | 只有寄件人可取消尚未結束的任務。遠端任務須等 peer 分配 ID 後才能向對方要求取消。 |
+
+本機委派的初始狀態為 `submitted`。讀取 inbox 時若未指定 `--peek`，待處理的委派會轉為 `working`。回覆後狀態為 `completed`。Managed Agent 結束時，尚未完成的收件任務會標為 `failed`。遲到的回覆無法覆寫 `canceled`，取消也無法撤銷已執行的外部操作。

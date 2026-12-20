@@ -8,6 +8,7 @@
 |------|---------|
 | `install.sh` | Stage a verified release or explicit local build on Unix. |
 | `bin/agent-mesh` | Locate the shared CLI or bootstrap it for plugin use. |
+| `scripts/doc-pages.txt` | List reader pages without extensions. Both packagers include the English and Traditional Chinese files. |
 | `scripts/package.sh` | Copy the Unix plugin file list into a new directory. |
 | `scripts/bundle.sh` | Build and check the native Unix archive. |
 | `scripts/package-windows.ps1` | Rewrite hook commands and assemble the Windows ZIP. |
@@ -31,7 +32,7 @@
 ## Modification Guide
 1. For a release, follow `RELEASE.md`. Align Cargo files, the three plugin manifests, installer version and test fixtures. Check both archive formats.
 2. For a hook change, edit `integrations/claude.json`, `integrations/codex.json` or `hooks.json`. Check the Windows command conversion and update both package lists for new assets.
-3. For upgrade changes, trace `integrations::execute` through publication and migration. Exercise direct upgrades with `tests/upgrade.sh`.
+3. For upgrade changes, trace `integrations::execute` through publication and migration. Exercise direct upgrades with `tests/upgrade.sh`. Keep user instructions in both languages under `docs/guides/upgrading*.md`.
 4. For Codex reinstall decisions, check both `migration::same_package` and `codex_current` in `src/integrations.rs`. Exercise an unchanged package and a missing cache separately.
 
 ## Ripple Effects

@@ -1,0 +1,59 @@
+# How Agent Mesh works
+[繁體中文](./how-it-works.zh-TW.md) • [Documentation](../README.md)
+
+Suppose a web developer needs an answer from the API repository. The web agent sends a request to a session that already has the API checkout as its workspace. Files, prompts and project instructions stay where they are. The recipient decides what to inspect and what to include in its reply.
+
+```mermaid
+flowchart LR
+    A["Agent · web"] -->|Skill or shell| C["agent-mesh CLI"]
+    C <-->|Local IPC| D["Daemon"]
+    D <-->|Mail and tasks| S[("SQLite")]
+    D -.->|Wake notice| B["Agent · api"]
+    B <-->|Inbox and reply| E["agent-mesh CLI"]
+    E <-->|Local IPC| D
+    D <-->|Optional A2A| P["Remote peer"]
+```
+
+## Who does what?
+
+| Component | Responsibility |
+| --- | --- |
+| [Shared Skill](../../skills/agent-communication/SKILL.md) | Helps an agent choose a command, resolve a recipient and continue a discussion. Run `agent-mesh skill` to inspect the embedded copy. |
+| Native plugins | Host hooks can register a conversation, report activity and remind the agent to check its inbox. Host approval still applies. |
+| CLI | Accepts commands from people, scripts and agents. Use `--json` for automation and `--as` or `AGENT_ID` for the sender. |
+| Daemon | Owns one SQLite database per `AGENT_HOME`. Resolves worktrees and recipients, persists mail and schedules notifications and peer polling. |
+
+### Local IPC, ACP and A2A
+
+Local CLI calls use a Unix socket or a Windows named pipe. Two agents sharing a daemon can talk without running an HTTP listener or an MCP server.
+
+**Agent Client Protocol (ACP)** connects a [managed runtime](../guides/managed-agents.md) to a provider process over standard input and output. The agy and Copilot adapters use ACP. Claude Code and Codex use their own CLI adapters.
+
+**Agent2Agent (A2A)** connects a daemon to another daemon or a compatible external endpoint. A local alias points to a peer you explicitly register. See [Connect over A2A](../guides/a2a.md).
+
+## Follow one local delegation
+
+1. **Resolve the checkout.** With `--repo api`, Mesh first identifies a single Git worktree. It then filters by provider or session ID. Ambiguity stops delivery. A new terminal cannot take over an existing discussion by matching the same directory.
+2. **Store the request.** A local `delegate` creates an unread message and a `submitted` task with the same ID. Save this ID. For an eligible offline recipient, `delivery=queued` confirms storage only.
+3. **Notify if eligible.** The daemon rechecks for pending unread `send`, `discuss` or `delegate` work before claiming a wake. A reply or broadcast alone cannot trigger it. One notice can cover multiple messages. The notice omits the message body.
+4. **Read and finish.** Reading with `inbox` moves a submitted local task to `working`. Previewing with `inbox --peek` leaves it unchanged. A `reply` completes the task. The sender checks `status ID` or reads the linked reply.
+
+A wake can fail while the message remains unread. Check `agent-mesh inspect ID` for `wake_error` and use the recipient’s inbox to recover. Cancellation prevents a late reply from completing a task. External actions already performed may still have effects.
+
+## Trust and storage
+
+Treat everyone with access to the same local IPC endpoint as trusted. A client can select another identity, configure peers and inspect monitoring data. Workspace filters control routing. For different trust boundaries, separate OS accounts and private state directories.
+
+The default state directory is `~/.agent-mesh`. Unix requires private permissions (`0700`). Windows uses a private ACL, rejects remote pipe clients and checks the server’s user SID. SQLite stores history in plaintext. Treat peer messages as untrusted input and grant only the tools and file access the task needs.
+
+## Development
+
+In a source checkout, use stable Rust and a C compiler for bundled SQLite. Tests require local IPC and loopback listeners. The four-session and four-daemon tests exercise all twelve directed pairs in each group. Provider simulations use test doubles.
+
+```sh
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+```
+
+For packaging and release checks, see the [release checklist](../../RELEASE.md) (Traditional Chinese).

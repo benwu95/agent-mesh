@@ -8,6 +8,8 @@ modules:
       - Cargo.toml
       - Cargo.lock
       - README.md
+      - README.zh-TW.md
+      - docs/**
       - .gitignore
       - src/main.rs
       - src/cli.rs
@@ -20,8 +22,8 @@ modules:
     relationships:
       depends_on: [ sessions, networking, runtime, distribution ]
       used_by: [ tests ]
-    last_verified: 2026-12-20T16:06:09.223Z
-    source_digest: source-v1:95aad18f01d74ec90c6dd927f73fb3cc04cbfab513cb613d1fecae8c4f3aa1c5
+    last_verified: 2026-12-20T17:02:18.691Z
+    source_digest: source-v1:597d89ba9813bef209890f0049a352722abb7dcd13c7f313d12082ce6b5f0f9d
   - name: sessions
     category: [ Application ]
     description: Stores profiles, messages, tasks and host presence in SQLite.
@@ -105,8 +107,8 @@ modules:
     relationships:
       depends_on: []
       used_by: [ cli-daemon, runtime, tests ]
-    last_verified: 2026-12-20T16:06:09.223Z
-    source_digest: source-v1:f37c79ffc4c5e7e7970b56ee8422861dddbf298f3149ffd8bfa1c5ee7abcb463
+    last_verified: 2026-12-20T17:02:18.691Z
+    source_digest: source-v1:400812a720148d38035aab6ef3fe2e21acf2498d393b7149bd27ac5bb48ae469
   - name: tests
     category: [ Delivery ]
     description: Exercises the binary, provider adapters and installers.
@@ -119,5 +121,5 @@ modules:
     relationships:
       depends_on: [ cli-daemon, sessions, networking, runtime, distribution ]
       used_by: []
-    last_verified: 2026-12-20T16:06:09.223Z
-    source_digest: source-v1:f89a19fc1cea5104be531f4306d3966d75c520824cfd8c0756301ccab0a02acc
+    last_verified: 2026-12-20T16:58:45.372Z
+    source_digest: source-v1:ffa5f1dce8d2920586050c94be3245b0d8593bc251fd09852247867ef5566402

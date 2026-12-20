@@ -17,10 +17,13 @@ $version = $Matches[1]
 $files = @(
     '.agents/plugins/marketplace.json', '.claude-plugin/marketplace.json',
     '.claude-plugin/plugin.json', '.codex-plugin/plugin.json', '.antigravity-plugin/plugin.json',
-    'skills/agent-communication/SKILL.md', 'README.md', 'RELEASE.md',
+    'skills/agent-communication/SKILL.md', 'RELEASE.md',
     'integrations/claude.json', 'integrations/codex.json', 'hooks.json',
     'examples/config.toml', 'examples/advanced.toml', 'src/wake-presets.toml'
 )
+foreach ($page in (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'doc-pages.txt'))) {
+    $files += "$page.md", "$page.zh-TW.md"
+}
 $stage = Join-Path $release ([guid]::NewGuid().ToString())
 $plugin = Join-Path $stage 'plugin'
 $utf8 = [Text.UTF8Encoding]::new($false)

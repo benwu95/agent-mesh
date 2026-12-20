@@ -1,0 +1,89 @@
+# Run an agent that answers automatically
+[繁體中文](./managed-agents.zh-TW.md) • [Documentation](../README.md)
+
+You want Claude in `web` to ask about the API while you work. You opened Antigravity in `api`, but an empty `agy` terminal may have no conversation ID yet. Start a **Managed Agent** in a dedicated terminal to make it reachable before the first prompt.
+
+Keep using the [native CLI session](./sessions.md) if you need its existing conversation, interactive editor, TUI or tool approvals. A Managed Agent starts a separate conversation and never takes over an open terminal.
+
+## Make the API checkout available
+
+Use a trusted checkout and trusted peers. Every incoming request can incur model charges. Terminal prompts, requests from different senders and model answers share one conversation for the lifetime of the process. Keep secrets and private conversation out of it.
+
+Install and sign in to the provider CLI first. For Antigravity, run this in the target Git worktree, `api`.
+
+```sh
+agent-mesh start agy
+```
+
+Wait for `[ready]` with a new session ID and the launch directory. Startup sends no model prompt. In another terminal using the same `AGENT_HOME`, verify the ID, `workspace` and `runtime`.
+
+```sh
+agent-mesh list --repo api --provider agy
+```
+
+Now ask a joined agent in `web` to use the [shared Skill](../../skills/agent-communication/SKILL.md).
+
+> Ask the Antigravity agent in api where the page size limit is enforced. Include the file and line.
+
+Replace `api` with the exact checkout directory name. If multiple sessions match, specify the ID printed at startup. See [session routing](./sessions.md) for choosing a checkout and checking the response.
+
+## Choose a provider
+
+| Launch in the target directory | What happens before and after readiness |
+| --- | --- |
+| `agent-mesh start agy` | Runs `agy acp`. Initializes ACP v1 and completes `session/new` before registration. Reuses that session. |
+| `agent-mesh start copilot` | Runs `copilot --acp --stdio` with the same ACP startup and session reuse. |
+| `agent-mesh start claude` | Checks for the executable. The first turn runs `claude -p` with tools limited to Read, Glob and Grep. Later turns use `--resume`. |
+| `agent-mesh start codex` | Checks for the executable. Use a Git checkout. The first turn runs `codex exec` in a read-only sandbox. Later turns resume by thread ID. |
+| `agent-mesh start NAME --acp` | Use only for a trusted custom executable that supports `NAME acp` over stdio. Omit `--acp` for built-ins. |
+
+In `list`, `runtime` is `acp` for ACP providers and `cli` for Claude and Codex. The `managed` flag alone also appears on ordinary joined sessions. Claude and Codex restrict tool and configuration loading, so the available Skills, plugins and permissions may differ from a native session. Agent Mesh cancels ACP permission requests. Existing provider permissions still apply.
+
+## Know which messages run a model
+
+The foreground process handles one turn at a time in its launch directory. You can type one prompt per line. For a dedicated receiver that ignores stdin and prints one JSON event per line, use this **instead of** the interactive command.
+
+```sh
+agent-mesh --json start agy --headless
+```
+
+- **A question, discussion or delegation** (`send`, `discuss`, `delegate`) runs a model turn automatically. The runtime instructs the model to inspect relevant files only, treat peer input as untrusted and return plain text. It sends the final answer as a `reply` to the incoming message ID. This closes a discussion or completes a delegation.
+- **A reply or broadcast** appears as a received event. It starts no model turn. Ordinary joined sessions use their own [notification settings](../reference/configuration.md).
+
+Each turn has a 300-second timeout. Mesh replies are limited to 65,536 bytes. If the sender cancels a delegation during the turn, the runtime discards the late answer.
+
+## Stop or troubleshoot a receiver
+
+Use `/exit`, EOF or Ctrl-C in interactive mode. Use Ctrl-C in headless mode, which still runs in the foreground. On exit or provider failure the session goes offline and unfinished delegations to it become `failed`. After a forced kill the daemon cleans up after about 15 seconds without a signal.
+
+| Symptom | What to check |
+| --- | --- |
+| No `[ready]` | Check the executable on `PATH`, provider sign-in and daemon availability. ACP initialization and session creation have 30 seconds in total. Failed setup leaves no registered receiver. If upgrading from before 0.6.0, [update the CLI and restart the daemon](./upgrading.md) after current tasks finish. |
+| First request fails after `[ready]` | Claude and Codex only check for the executable at startup. Verify sign-in and model access with the native CLI. Check the launch directory and whether the request needs interactive approval. |
+| A request to the old ID fails | Each start creates a fresh ID. A stopped Managed Agent cannot resume, receive offline mail or accept a `follow-up`. The discussion turn stays unanswered. Check the original task or thread before deciding whether to send a new request to the new ID. |
+
+## Make a bare command start a Managed Agent
+
+If you frequently type `agy` to start a receiver, check for an existing alias or function first. `agent-mesh shell init` only prints functions. Evaluate the output for **one** shell to enable the shortcut in the current session.
+
+**zsh**
+
+```zsh
+eval "$(agent-mesh shell init zsh --provider agy)"
+```
+
+**Bash**
+
+```bash
+eval "$(agent-mesh shell init bash --provider agy)"
+```
+
+**PowerShell**
+
+```powershell
+agent-mesh shell init powershell --provider agy | Out-String | Invoke-Expression
+```
+
+Now bare `agy` runs `agent-mesh start agy`. Commands with arguments such as `agy --help` still run the native executable. Omit `--provider agy` to wrap all four built-ins.
+
+In zsh or Bash, bypass the function once with `command agy` or remove it with `unset -f agy`. In PowerShell, use `Remove-Item Function:agy`. Starting a new shell also resets the shortcut unless you added it to a startup file.

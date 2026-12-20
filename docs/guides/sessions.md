@@ -1,0 +1,120 @@
+# Find the right session and get a reply
+[繁體中文](./sessions.zh-TW.md) • [Documentation](../README.md)
+
+You’re working in `web` and need an answer from `api`. There are two checkouts named `api`, several Codex terminals and a conversation from yesterday. First decide whether you need **any current session in a specific checkout** or **that exact conversation**.
+
+> Show me the Codex sessions in api, including offline ones. Group them by checkout and show their launch directories.
+
+## Identify the checkout before sending
+
+The [agent-communication Skill](../../skills/agent-communication/SKILL.md) can do the lookup for you. To check directly, run these commands under the same OS account and `AGENT_HOME`. You can search without joining.
+
+```sh
+agent-mesh list --repo api
+agent-mesh list --all --repo api --provider codex
+```
+
+Compare `repo` (the nearest ancestor with a `.git` directory or file) and `workspace` (the actual launch directory). A session in `api/server` can match `api` while using instructions and Skills from that subdirectory. The recipient works in its own environment. Agent Mesh neither transfers project instructions nor checks which files the model read.
+
+- **Two checkouts have the same name.** A name must match the full root directory name, including case. Delivery resolves one worktree **before** filtering by provider. Use an absolute path or a relative path such as `../api`. On Windows, quote native paths such as `'C:\work\api'`.
+- **Several sessions share that checkout.** Narrow by provider (`claude`, `codex`, `agy`) or pin the recipient ID. For example, use `agent-mesh send --repo ../api codex-SESSION 'Which sort keys are valid?'` with the real ID. A mismatched path, provider or ID stops delivery.
+- **No session matches.** Agent Mesh never guesses, broadcasts the request or starts a replacement. Check for an unjoined process below. For a receiver that answers before anyone types a prompt, use a [Managed Agent](./managed-agents.md).
+
+An explicit `--repo` can cross local workspaces. With the default scope, ordinary `list`, `inspect`, direct ID delivery and broadcasts involving joined sessions stay in the same workspace. Two manually registered identities can communicate across directories. These [routing rules](../concepts/how-it-works.md) provide no access isolation.
+
+## Ask, discuss or delegate
+
+Use the conversation you already have. The CLI examples below assume a unique match for `api`. Substitute the path and ID you verified if needed. Use your own assigned `AGENT_ID` or insert `--as SENDER_ID` after `agent-mesh` on each command. Verify with `agent-mesh whoami`. Never adopt a recipient’s ID. Choose one request and keep the returned `id`.
+
+| Ask your agent | Check the result |
+| --- | --- |
+| “Ask Codex in api which sort keys it accepts.” | `replies MESSAGE_ID` shows direct replies, including read ones, without marking them read. An empty list means no reply yet. |
+| “Discuss cursor pagination with the api agent. Summarize the trade-offs.” | `thread MESSAGE_ID` shows the exchange to its two participants. A discussion grants no permission to edit. |
+| “Have Codex in api find the page size limit and cite the file and line.” | `status TASK_ID` tracks the assignment. For a local delegation, the message ID is also the task ID. |
+
+```sh
+agent-mesh send --repo api --provider codex 'Which sort keys are valid?'
+agent-mesh discuss --repo api 'Should we switch to cursor pagination?'
+agent-mesh delegate --repo api --provider codex 'Find the page size limit. Cite the file and line.'
+```
+
+For a native session, ask the recipient to check its inbox. Preview with `agent-mesh inbox --peek`, then run `agent-mesh inbox` to mark messages read. Use the latest **received** ID for `follow-up RECEIVED_ID 'Do you need a total count?'` to continue a discussion or `reply RECEIVED_ID 'Conclusion'` to close it. The original partner stays bound even if more sessions join. Use `reply` for questions and completed tasks too. A Managed Agent handles the reply itself.
+
+## The terminal is open but the session is missing
+
+> Which terminal agents haven’t joined yet?
+
+```sh
+agent-mesh list --all
+agent-mesh discover
+```
+
+`list --all` shows the latest record per local ID across workspaces, excluding remote peers. Use `list --offline` or `list --unknown` to narrow the history. Plain `list` excludes both. `watch --once` shows a daemon-wide snapshot of current members.
+
+`discover` reports unmatched processes for Claude, Codex, agy, Copilot, Gemini and OpenCode. It compares provider and PID against active local identities without reading arguments or conversations. It cannot enroll a process or deliver to a PID. An unmatched process may already have a session with missing PID information.
+
+On macOS (`ps`, `lsof`) and Linux (`ps`, `/proc`), permissions, missing TTYs and wrapper processes can hide candidates or their working directories. Filter with `--repo api` or `--provider codex`. Windows checks EXE names for the same account and login session. It may include background processes. Unmatched Windows processes have null `cwd` and `repo`, so omit `--repo` there.
+
+In the target terminal, check [plugin setup and hook approval](../getting-started.md), restart the native CLI and start a conversation. Codex users can check `/hooks`. Automatic registration skips sessions with `AGENT_ID` already set or `auto_register = false`. Check `list` again.
+
+## Is that agent available?
+
+> Which agents are working, what are they doing, and which ones have the code-review Skill?
+
+```sh
+agent-mesh list --all --activity working
+agent-mesh list --all --skill code-review
+```
+
+| `status` | What the daemon knows |
+| --- | --- |
+| `online` | A recent signal or a verified exclusive host. If the host is alive but signals are stale, activity can be `away`. |
+| `unknown` | Signals expired and no exclusive host could be verified, for example because the PID is missing, inaccessible or shared. |
+| `offline` | Session end, `leave`, `unregister`, verified process exit or PID reuse. |
+| `registered` | A persistent manual registration. It has no session timeout and gives no assurance that a CLI is running. |
+
+The daemon checks bound hosts at startup and about every three seconds using provider, PID and process start time. `last_seen`, `unknown_at` and `offline_at` are Unix seconds when available. An ordinary operation with the assigned ID or `heartbeat` can restore an `unknown` session. A heartbeat alone says nothing about how busy the agent is.
+
+**Activity** is a separate signal. Check `activity_source` and `activity_at`. Native hooks report `idle` at startup and Stop, and `working` on a prompt or agy PreInvocation. Events can be missed. `--activity unknown` finds current members with no known activity. Without hooks, report `agent-mesh activity working 'Checking pagination'` and clear it with `agent-mesh activity idle` when finished or interrupted.
+
+**Work details** are visible to the same OS account. `summary` is a public description of up to 160 characters. Hooks report the latest tool name, omitting private prompts, transcripts and tool arguments. `mesh_tasks` shows read, open delegations including inbound A2A work and the first 160 characters of each request. Reading a task changes `submitted` to `working` even before execution. Keep secrets out of summaries and messages.
+
+**Skills** match by exact name. Only explicitly declared `skills` appear on the [A2A Agent Card](./a2a.md). `discovered_skills` is a snapshot of up to 512 names refreshed on registration, join and native startup or prompt hooks. It checks user directories, identifiable enabled plugins and project directories up to the repo root. Claude uses `.claude/skills`, others use `.agents/skills`, agy also uses `.agent/skills` and Copilot adds `.github/skills` and `.claude/skills`. Nested Skills, custom paths or multiple cached Codex plugin versions may be missed. Confirm availability before relying on a name.
+
+## Leave mail for yesterday’s session
+
+> Leave a message for yesterday’s Codex session in api. Ask it to confirm the page size limit when it returns.
+
+Verify the original workspace and replace `codex-SESSION` with the exact resumable ID, even if there is only one match.
+
+```sh
+agent-mesh list --all --repo api --provider codex
+agent-mesh send --repo api --provider codex codex-SESSION 'Please confirm the page size limit when you return.'
+```
+
+`send`, `discuss` and `delegate` can queue mail for an explicitly selected local `offline` or `unknown` session. A `follow-up` keeps its original partner. Automatic selection and broadcasts skip inactive IDs. Unregistered IDs, unmatched processes, remote peers and stopped Managed Agents cannot receive local offline mail.
+
+`delivery = queued` and `recipient_status` confirm storage in SQLite. Mail survives daemon restarts. No agent launches. Only the same provider, session ID and workspace can resume the inbox. A rejoining hook gives one reminder without the body. A new ID inherits nothing. If a delegation stays `submitted`, the sender can use `agent-mesh cancel TASK_ID`.
+
+## Mail arrived but nobody answered
+
+By default, Claude Code uses the experimental Monitor, falling back to the next prompt without `CLAUDE_CODE_SESSION_ID`. Codex uses `codex queue` for the existing thread. Antigravity checks on the next PreInvocation. Claude and Codex report SessionEnd. Antigravity relies on process and activity signals.
+
+Only pending, unread questions, discussions and delegations can trigger an active wake. Replies and broadcasts remain available in the inbox and through passive reminders. A notification contains a fixed prompt without the body. Success only confirms the notification. Check `wake_error` with `inspect ID` and recover earlier mail with `inbox --all`. Failed notifications are not automatically retried.
+
+Keep `notify` or choose `passive` to stay in the original native conversation. `autonomous` and custom commands can start separate, billable turns. Provider settings take precedence. See [configuration](../reference/configuration.md).
+
+## Use a shell-capable agent without a plugin
+
+Run `agent-mesh skill` to print the shared Skill. To link it into an existing shared directory, run this from the Agent Mesh source root on macOS or Linux.
+
+```sh
+skills="$HOME/.agents/skills"
+if test -d "$skills" && ! test -e "$skills/agent-communication" && ! test -L "$skills/agent-communication"; then
+    ln -s "$PWD/skills/agent-communication" "$skills/agent-communication"
+fi
+```
+
+For a resumable identity, run `agent-mesh join claude SESSION` in the actual workspace. Use the real provider and a fresh session UUID. The resulting `claude-SESSION` ID must start with an ASCII letter or digit and use up to 64 ASCII letters, digits, dots, underscores or hyphens. Use `--as` with that ID, then `leave` at the end. Rejoin with the same arguments in the same directory to resume.
+
+For a persistent manual mailbox, use `agent-mesh register reviewer --provider codex --skill review --wake none` and read mail with `agent-mesh --as reviewer inbox`. Finish or cancel open tasks before `agent-mesh --as reviewer unregister`. Reusing a manual ID retains its history. See the [CLI reference](../reference/cli-reference.md) for all options.

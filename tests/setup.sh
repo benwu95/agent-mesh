@@ -62,6 +62,10 @@ grep -F 'unsupported or missing CLI' "$tmp/transcript"
 grep -F 'Choose one of workspace, local, remote' "$tmp/transcript"
 cmp target/release/agent-mesh "$cli"
 cmp "$plugin/skills/agent-communication/SKILL.md" skills/agent-communication/SKILL.md
+while IFS= read -r page; do
+    cmp "$plugin/$page.md" "$page.md"
+    cmp "$plugin/$page.zh-TW.md" "$page.zh-TW.md"
+done < scripts/doc-pages.txt
 grep -F 'codex plugin add agent-mesh@agent-mesh' "$HOME/calls"
 if grep -F 'claude' "$HOME/calls"; then exit 1; fi
 grep -F 'scope = "local"' "$config"
