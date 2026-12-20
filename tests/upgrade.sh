@@ -55,7 +55,18 @@ for pass in rollback upgrade repeat; do
         echo 'Marketplace rollback checks passed'
         continue
     fi
-    "$stage/agent-mesh" setup --installer --yes
+    cache="$CODEX_HOME/plugins/cache/agent-mesh/agent-mesh/$version"
+    if [ "$pass" = repeat ]; then
+        ln "$stable/hooks.json" "$tmp/original-source"
+        ln "$cache/integrations/codex.json" "$tmp/original-hook"
+        cp "$CODEX_HOME/config.toml" "$tmp/original-config"
+        PATH="$tmp/fail:$PATH" "$stage/agent-mesh" setup --installer --yes
+        test "$stable/hooks.json" -ef "$tmp/original-source"
+        test "$cache/integrations/codex.json" -ef "$tmp/original-hook"
+        cmp "$tmp/original-config" "$CODEX_HOME/config.toml"
+    else
+        "$stage/agent-mesh" setup --installer --yes
+    fi
     cmp "$tmp/config" "$AGENT_HOME/config.toml"
     claude plugin marketplace list --json | grep -F '/agent-mesh/marketplace"' >/dev/null
     codex plugin marketplace list --json | grep -F '/agent-mesh/marketplace"' >/dev/null
@@ -71,6 +82,20 @@ for pass in rollback upgrade repeat; do
         claude plugin list --json | grep -F "\"version\": \"$version\"" >/dev/null
     fi
     echo "Three native plugin checks passed ($pass)"
+done
+
+rm "$cache/integrations/codex.json"
+for pass in repair change; do
+    stage=$(mktemp -d "$HOME/.local/bin/.agent-mesh.XXXXXXXX")
+    cp target/release/agent-mesh "$stage/"
+    sh scripts/package.sh "$stage/plugin"
+    if [ "$pass" = change ]; then
+        echo 'same version update' >> "$stage/plugin/README.md"
+    fi
+    "$stage/agent-mesh" setup --installer --yes
+    cmp "$stage/plugin/README.md" "$cache/README.md"
+    cmp integrations/codex.json "$cache/integrations/codex.json"
+    echo "Codex cache checks passed ($pass)"
 done
 
 export CODEX_HOME="$tmp/git-codex" CLAUDE_CONFIG_DIR="$tmp/git-claude" GIT_ALLOW_PROTOCOL=file

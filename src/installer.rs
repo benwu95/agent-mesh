@@ -102,11 +102,11 @@ impl Installer {
         if !plugins.is_empty() {
             eprintln!("\nNext steps");
             eprintln!(
-                "  Restart {} and review plugin permissions.",
+                "  If plugins changed, restart {} and review plugin permissions.",
                 plugins.join(", ")
             );
             if plugins.iter().any(|p| p == "codex") {
-                eprintln!("  In Codex, check /hooks.");
+                eprintln!("  Review new or changed Codex plugin contents in /hooks.");
             }
             eprintln!("  Check registered sessions with");
             eprintln!("    ~/.local/bin/agent-mesh list --all --skill agent-communication");

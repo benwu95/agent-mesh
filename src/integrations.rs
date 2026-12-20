@@ -103,6 +103,32 @@ fn registered(provider: &str) -> Result<Option<Value>> {
     Ok(first)
 }
 
+fn codex_current(source: &Path) -> bool {
+    let Ok(home) = migration::codex_home() else {
+        return false;
+    };
+    let version = env!("CARGO_PKG_VERSION");
+    let cache = home
+        .join("plugins/cache/agent-mesh/agent-mesh")
+        .join(version);
+    if !migration::same_package(&cache, source) {
+        return false;
+    }
+    inventory(
+        "codex",
+        &["plugin", "list", "--marketplace", "agent-mesh", "--json"],
+    )
+    .is_ok_and(|data| {
+        data["installed"].as_array().is_some_and(|plugins| {
+            plugins.iter().any(|plugin| {
+                plugin["pluginId"] == PLUGIN
+                    && plugin["enabled"] == true
+                    && plugin["version"] == version
+            })
+        })
+    })
+}
+
 fn local_path(entry: &Value) -> Option<&Path> {
     let source = &entry["marketplaceSource"];
     if entry["source"] == "directory" {
@@ -233,7 +259,7 @@ fn execute(
             && let Some(entry) = registered(provider)?
         {
             if let Some(path) = local_path(&entry) {
-                if bundled.is_some() {
+                if let Some(incoming) = bundled {
                     ensure!(path.is_absolute(), "invalid registered marketplace path");
                     ensure!(
                         !path.is_symlink(),
@@ -254,6 +280,12 @@ fn execute(
                         );
                         edits.extend(Edit::plan(provider, path, &target)?);
                         migrated.push(provider);
+                    } else if provider == "codex"
+                        && migration::same_package(&target, incoming)
+                        && codex_current(incoming)
+                    {
+                        eprintln!("  Codex plugin unchanged. Skipping reinstall.");
+                        continue;
                     }
                 } else {
                     ensure!(

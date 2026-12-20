@@ -18,11 +18,13 @@ fn config_dir(key: &str, default: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
+pub fn codex_home() -> Result<PathBuf> {
+    config_dir("CODEX_HOME", ".codex")
+}
+
 fn configs(provider: &str) -> Result<Vec<PathBuf>> {
     if provider == "codex" {
-        return Ok(vec![
-            config_dir("CODEX_HOME", ".codex")?.join("config.toml"),
-        ]);
+        return Ok(vec![codex_home()?.join("config.toml")]);
     }
     let claude = config_dir("CLAUDE_CONFIG_DIR", ".claude")?;
     Ok(vec![
@@ -230,6 +232,11 @@ fn fingerprint(path: &Path) -> Result<String> {
         hash.update(digest);
     }
     Ok(format!("{:x}", hash.finalize()))
+}
+
+pub fn same_package(existing: &Path, incoming: &Path) -> bool {
+    !existing.is_symlink()
+        && fingerprint(existing).is_ok_and(|old| fingerprint(incoming).is_ok_and(|new| old == new))
 }
 
 // SHA-256 of sorted package paths, NUL separators and binary file digests from scripts/package.sh.

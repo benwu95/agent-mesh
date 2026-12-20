@@ -122,6 +122,9 @@ impl Publication {
     }
 
     pub fn publish(&mut self) -> Result<()> {
+        if crate::migration::same_package(&self.target, &self.stage.path().join("new")) {
+            return Ok(());
+        }
         let old = self.stage.path().join("old");
         if self.target.try_exists()? {
             fs::rename(&self.target, &old)?;
