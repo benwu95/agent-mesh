@@ -21,6 +21,10 @@ SH
 cat > "$tmp/mock/curl" <<'SH'
 #!/bin/sh
 set -eu
+if [ "${PROBE:-}" = hook ]; then
+    if read -r payload; then echo "download consumed hook input: $payload" >&2; exit 1; fi
+    case " $* " in *" --max-time 22 --retry 0 "*) ;; *) exit 1 ;; esac
+fi
 while [ "$1" != --output ]; do shift; done
 base=https://github.com/benwu95/agent-mesh/releases/download/v0.4.0
 echo "$3" >> "$HOME/requests"
@@ -41,7 +45,11 @@ esac
 SH
 cat > "$HOME/release" <<'SH'
 #!/bin/sh
-if [ "$1" = --version ]; then echo 'agent-mesh 0.4.0'; else printf '%s\n' "$@"; fi
+case "$1" in
+    --version) echo 'agent-mesh 0.4.0' ;;
+    hook) cat ;;
+    *) printf '%s\n' "$@" ;;
+esac
 SH
 chmod +x "$tmp/mock/"*
 digest=$(shasum -a 256 < "$HOME/release")
@@ -117,4 +125,32 @@ test "$(sh "$tmp/plugin/bin/agent-mesh" --version)" = "agent-mesh 0.4.0"
 rm "$installed"
 test "$(PATH="$PWD/bin:$PATH" sh bin/agent-mesh --version)" = "agent-mesh 0.4.0"
 test -x "$installed"
+rm "$installed"
+wrapper="$tmp/plugin/bin/agent-mesh"
+: > "$HOME/requests"
+test "$(sh "$wrapper" hook agy tool)" = '{}'
+test ! -s "$HOME/requests"
+if FAILURE=404 sh "$wrapper" hook claude start 2>"$tmp/error"; then exit 1; fi
+grep -F 'download failed' "$tmp/error" >/dev/null
+test ! -e "$installed"
+for first in claude codex agy; do
+    : > "$HOME/requests"
+    for provider in "$first" claude codex agy; do
+        case "$provider" in
+            agy) payload='{"conversationId":"agy"}' ;;
+            *) payload="{\"session_id\":\"$provider\"}" ;;
+        esac
+        test "$(printf '%s\n' "$payload" | PROBE=hook sh "$wrapper" hook "$provider" start)" = "$payload"
+    done
+    test "$(wc -l < "$HOME/requests")" -eq 2
+    test ! -e "$HOME/.agent-mesh/config.toml"
+    rm "$installed"
+done
+printf '%s\n' one | sh "$wrapper" hook codex start > "$tmp/one" &
+pid=$!
+printf '%s\n' two | sh "$wrapper" hook agy start > "$tmp/two"
+wait "$pid"
+test "$(cat "$tmp/one")" = one
+test "$(cat "$tmp/two")" = two
+cmp "$HOME/release" "$installed"
 echo 'Installer and wrapper checks passed'

@@ -45,9 +45,17 @@ tmp=$(mktemp -d "$dir/.agent-mesh.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 trap 'exit 1' INT TERM HUP
 
+limit=180
+retries=2
+if [ "$mode" = --cli-only ] && [ "${AGENT_MESH_BOOTSTRAP:-}" = 1 ]; then
+    # Two downloads and registration must fit inside the 60s SessionStart timeout.
+    limit=22
+    retries=0
+fi
+
 download() {
     if ! http=$(curl -q --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-        --connect-timeout 10 --max-time 180 --retry 2 --write-out '%{http_code}' \
+        --connect-timeout 10 --max-time "$limit" --retry "$retries" --write-out '%{http_code}' \
         --output "$tmp/$1" "$base/$1") || [ "$http" != 200 ] || [ ! -s "$tmp/$1" ]; then
         fail "download failed: $base/$1 (HTTP ${http:-unknown}). Check the release or run 'sh install.sh --local' from a source checkout."
     fi
@@ -83,7 +91,15 @@ chmod 700 "$cli"
 [ "$("$cli" --version)" = "agent-mesh $version" ] || fail "unexpected binary version"
 case "$mode" in
     --cli-only)
-        mv -f "$cli" "$dest"
+        if [ "${AGENT_MESH_BOOTSTRAP:-}" = 1 ]; then
+            # A concurrent session may already have installed the shared CLI.
+            if ! ln "$cli" "$dest" 2>/dev/null; then
+                if [ -f "$dest" ] && [ -x "$dest" ]; then exit 0; fi
+                fail "cannot install $dest without replacing an existing file"
+            fi
+        else
+            mv -f "$cli" "$dest"
+        fi
         echo "Installed agent-mesh $version at $dest" >&2 ;;
     --yes) "$cli" setup --installer --yes ;;
     interactive)

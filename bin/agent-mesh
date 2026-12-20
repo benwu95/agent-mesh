@@ -14,5 +14,10 @@ while [ -n "$paths" ]; do
         exec "$candidate" "$@"
     fi
 done
-sh "$(dirname "$0")/../install.sh" --cli-only
+case "${1:-}:${3:-}" in
+    hook:start) ;;
+    hook:*) echo '{}'; exit 0 ;;
+    monitor:*) exit 0 ;;
+esac
+AGENT_MESH_BOOTSTRAP=1 sh "$(dirname "$0")/../install.sh" --cli-only </dev/null >&2
 exec "$bin" "$@"

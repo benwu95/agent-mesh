@@ -33,6 +33,8 @@ Windows 請使用 ZIP 的 Plugin。Claude Code 和 Codex Hook 使用 PowerShell�
 
 ### macOS / Linux
 
+想一次設定多個 Agent 或從原始碼開發，請用[互動式安裝](#互動式安裝-cli-和-plugin)。只在一個 Agent 使用，且對應版本已發布時，可直接[安裝該平台的 Plugin](#透過-marketplace-或-plugin-安裝)。兩種方式擇一即可。
+
 #### 互動式安裝 CLI 和 Plugin
 
 在 terminal 執行一個指令即可安裝 CLI、共用 Skill 和 Hook。先安裝想使用的 Claude Code、Codex CLI 或 Antigravity CLI，讓安裝程式能從 PATH 找到它們。
@@ -48,6 +50,26 @@ Windows 請使用 ZIP 的 Plugin。Claude Code 和 Codex Hook 使用 PowerShell�
 
 自動化環境請加 `--yes`，例如 `sh install.sh --local --yes`，會套用快速設定並安裝所有偵測到的 Plugin。只更新 CLI 用 `--cli-only`，不會修改設定或安裝 Plugin。兩個選項擇一。若 `~/.local/bin` 尚未加入 PATH，可依安裝提示調整 shell 設定。
 
+#### 透過 Marketplace 或 Plugin 安裝
+
+下列指令需要 GitHub repo 和 Plugin 指定版本的 GitHub Release 都已公開。依使用的 Agent 選一組執行。每個平台各安裝一次 Plugin，所有平台共用同一份 CLI。原生 Windows 請用上方的 ZIP 安裝流程。
+
+```sh
+# Claude Code
+claude plugin install agent-mesh --marketplace benwu95/agent-mesh
+
+# Codex
+codex plugin marketplace add benwu95/agent-mesh
+codex plugin add agent-mesh@agent-mesh
+
+# Antigravity CLI
+agy plugin install https://github.com/benwu95/agent-mesh
+```
+
+安裝 Plugin 後，依平台提示啟用並審查 Hook，然後開啟新 session。第一次執行 `SessionStart` 時，Plugin 會先找 `~/.local/bin/agent-mesh` 和 PATH。若找不到 CLI，才會用 `curl` 從 GitHub Release 下載並驗證 SHA256SUMS 和版本，安裝到 `~/.local/bin/agent-mesh`。這個流程不開啟安裝精靈，不修改設定檔，也不會替其他 Agent 安裝 Plugin。daemon 預設按需啟動。
+
+若下載失敗，請檢查網路與 Release，重新開啟 session 以重試。若已安裝舊版 CLI，請依[升級與回復](RELEASE.md)更新。需要調整設定時再執行 `agent-mesh setup`。
+
 #### 從安裝包安裝
 
 先安裝並登入想使用的 Agent。確認來源和 SHA256SUMS 後在空目錄解開對應的 `agent-mesh-<target>.tar.gz`，從解壓目錄執行以下指令。無需 Rust、MCP 或額外模型帳號。
@@ -60,7 +82,7 @@ sh install-local.sh
 
 #### 確認 Plugin 和 session
 
-重新開啟已啟用 Plugin 的 CLI，依提醒檢查權限。Codex 用 `/hooks` 審查並信任 Hook。執行 `~/.local/bin/agent-mesh list --all --skill agent-communication`，確認新 session 出現在有共用 Skill 的清單中。`doctor` 的 `available_cli` 顯示 PATH 中找到的 CLI，`providers` 顯示設定檔中的 provider，兩者都不代表已安裝的 Plugin。
+重新開啟已啟用 Plugin 的 CLI，依提醒檢查權限。Codex 用 `/hooks` 審查並信任 Hook。執行 `agent-mesh list --all --skill agent-communication`（若 CLI 未加入 PATH，改用 `~/.local/bin/agent-mesh`），確認新 session 出現在有共用 Skill 的清單中。`doctor` 的 `available_cli` 顯示 PATH 中找到的 CLI，`providers` 顯示設定檔中的 provider，兩者都不代表已安裝的 Plugin。
 
 在同一個工作目錄開啟兩個 session，請其中一個「列出 Agent Mesh 成員，請另一個檢查 git diff」。預設不必編輯 config。若對方沒有主動處理，可在對方視窗輸入「讀取 Agent Mesh inbox」。
 
