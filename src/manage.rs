@@ -4,7 +4,6 @@ use serde_json::{Value, json};
 use std::{
     fs,
     io::{self, IsTerminal, Write},
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::Path,
 };
 use toml_edit::{DocumentMut, Item};
@@ -17,16 +16,8 @@ pub async fn inspect(home: &Path, doctor: bool) -> Result<Value> {
     if doctor {
         result["version"] = json!(env!("CARGO_PKG_VERSION"));
         result["available_cli"] = json!(integrations::detect());
-        result["daemon_running"] = json!(
-            tokio::net::UnixStream::connect(home.join("agent.sock"))
-                .await
-                .is_ok()
-        );
-        result["private_home"] = json!(
-            home.symlink_metadata()
-                .ok()
-                .map(|m| m.is_dir() && m.permissions().mode() & 0o077 == 0)
-        );
+        result["daemon_running"] = json!(crate::ipc::connect(home).await.is_ok());
+        result["private_home"] = json!(crate::ipc::is_private(home).ok());
         result["needs_agent_token"] =
             json!(providers.listener().is_some() && std::env::var("AGENT_TOKEN").is_err());
     }
@@ -137,11 +128,10 @@ pub fn setup(
             "config changed during setup"
         );
         let tmp = home.join(format!(".config-{}", Uuid::new_v4()));
-        let mut file = fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .mode(0o600)
-            .open(&tmp)?;
+        let mut options = fs::OpenOptions::new();
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut file = options.create_new(true).write(true).open(&tmp)?;
         let mut save = || -> Result<()> {
             file.write_all(updated.as_bytes())?;
             file.sync_all()?;
@@ -162,6 +152,6 @@ pub fn setup(
     }
     Ok(
         json!({"applied":apply,"config":path,"settings":settings,"plugins":install,
-        "restart_required":apply && home.join("agent.sock").exists()}),
+        "restart_required":apply && crate::ipc::running(home)}),
     )
 }

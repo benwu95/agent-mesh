@@ -2,8 +2,6 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{
     env,
-    os::unix::fs::PermissionsExt,
-    path::Path,
     process::{Command, Stdio},
 };
 
@@ -11,19 +9,44 @@ const PROVIDERS: [&str; 3] = ["claude", "codex", "agy"];
 const REPO: &str = "benwu95/agent-mesh";
 const PLUGIN: &str = "agent-mesh@agent-mesh";
 
+#[cfg(windows)]
+pub fn executable(name: &str) -> Option<std::path::PathBuf> {
+    let path = std::path::Path::new(name);
+    if path.components().count() != 1 {
+        return None;
+    }
+    env::split_paths(&env::var_os("PATH")?)
+        .filter(|dir| dir.is_absolute())
+        .find_map(|dir| {
+            if path.extension().is_some() {
+                return dir.join(path).is_file().then(|| dir.join(path));
+            }
+            ["exe", "cmd", "bat"]
+                .into_iter()
+                .map(|ext| dir.join(format!("{name}.{ext}")))
+                .find(|p| p.is_file())
+        })
+}
+
 pub fn detect() -> Vec<String> {
+    #[cfg(windows)]
+    let available = |name: &&str| executable(name).is_some();
+    #[cfg(unix)]
     let Some(path) = env::var_os("PATH") else {
         return Vec::new();
     };
+    #[cfg(unix)]
+    let available = |name: &&str| {
+        use std::os::unix::fs::PermissionsExt;
+        env::split_paths(&path).any(|dir| {
+            dir.join(name)
+                .metadata()
+                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        })
+    };
     PROVIDERS
         .into_iter()
-        .filter(|name| {
-            env::split_paths(&path).any(|dir| {
-                dir.join(name)
-                    .metadata()
-                    .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-            })
-        })
+        .filter(available)
         .map(String::from)
         .collect()
 }
@@ -52,9 +75,11 @@ pub fn run(
     let local;
     let github = format!("https://github.com/{REPO}");
     let (marketplace, agy_source) = if let Some(path) = source {
-        local = Path::new(path)
-            .canonicalize()
-            .context("cannot resolve --source")?;
+        #[cfg(windows)]
+        let canonical = dunce::canonicalize(path);
+        #[cfg(unix)]
+        let canonical = std::path::Path::new(path).canonicalize();
+        local = canonical.context("cannot resolve --source")?;
         ensure!(local.is_dir(), "--source must be a local directory");
         ensure!(
             ![".git", ".tasks", "target"]
@@ -102,9 +127,17 @@ pub fn run(
     }
     if yes {
         for (i, args) in commands.iter().enumerate() {
-            let mut cmd = Command::new(args[0]);
+            #[cfg(windows)]
+            let program = executable(args[0]).context("provider missing from PATH")?;
+            #[cfg(unix)]
+            let program = args[0];
+            let mut cmd = Command::new(program);
             for (key, _) in env::vars_os() {
-                if key.to_string_lossy().starts_with("AGENT_") {
+                if key
+                    .to_string_lossy()
+                    .to_ascii_uppercase()
+                    .starts_with("AGENT_")
+                {
                     cmd.env_remove(key);
                 }
             }

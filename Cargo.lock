@@ -96,6 +96,7 @@ dependencies = [
  "async-trait",
  "axum",
  "clap",
+ "dunce",
  "futures",
  "reqwest",
  "rusqlite",
@@ -107,6 +108,7 @@ dependencies = [
  "toml_edit",
  "tower",
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

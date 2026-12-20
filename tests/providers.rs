@@ -1,8 +1,9 @@
 use axum::{Json, Router, http::HeaderMap, routing::post};
 use serde_json::{Value, json};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
     path::Path,
     process::{Child, Command},
     thread::sleep,
@@ -31,22 +32,50 @@ impl Drop for Mesh {
 fn cli(dir: &Path) -> Command {
     let mut cmd = Command::new(BIN);
     cmd.current_dir(dir)
+        .env("USERPROFILE", dir)
         .env("HOME", dir)
         .env_remove("CODEX_HOME")
         .env_remove("CLAUDE_CONFIG_DIR")
         .env_remove("AGENT_ID")
-        .env("AGENT_HOME", dir)
+        .env(
+            "AGENT_HOME",
+            if cfg!(windows) {
+                dir.join("state")
+            } else {
+                dir.to_owned()
+            },
+        )
         .arg("--json");
     cmd
 }
 
 impl Mesh {
     fn start(config: &str) -> Self {
-        let home = tempdir_in("/tmp").unwrap();
+        let home = tempdir_in(if cfg!(windows) {
+            std::env::temp_dir()
+        } else {
+            "/tmp".into()
+        })
+        .unwrap();
         let dir = home.path();
+        #[cfg(unix)]
         fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
-        let file = dir.join("config.toml");
+        #[cfg(windows)]
+        assert!(
+            cli(dir)
+                .args(["setup", "--yes"])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        let file = dir.join(if cfg!(windows) {
+            "state/config.toml"
+        } else {
+            "config.toml"
+        });
         fs::write(&file, config).unwrap();
+        #[cfg(unix)]
         fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
         let daemon = cli(dir)
             .env(
@@ -109,6 +138,7 @@ fn version_and_skill_use_the_installed_binary_name() {
     assert!(!skill.contains("agent --json"));
 }
 
+#[cfg(unix)]
 #[test]
 fn custom_command_resolves_templates_and_preserves_unread_messages_on_failure() {
     let mesh = Mesh::start(
@@ -223,6 +253,7 @@ token_env = "AGENT_WAKE_TEST_TOKEN"
     server.abort();
 }
 
+#[cfg(unix)]
 #[test]
 fn tmux_checks_the_configured_process_and_requires_delivery_confirmation() {
     let mesh = Mesh::start("[providers.fifth]\nwake = 'tmux'");
@@ -281,6 +312,7 @@ fn hook(mesh: &Mesh, provider: &str, event: &str, payload: Value) -> Value {
     serde_json::from_slice(&output.stdout).unwrap()
 }
 
+#[cfg(unix)]
 #[test]
 fn hooks_bind_three_sessions_and_only_notify_the_recipient() {
     let mesh = Mesh::start("");

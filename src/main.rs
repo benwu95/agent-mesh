@@ -3,6 +3,9 @@ mod cli;
 mod hooks;
 mod http;
 mod integrations;
+#[cfg_attr(windows, path = "ipc_windows.rs")]
+mod ipc;
+#[cfg_attr(windows, path = "login_windows.rs")]
 mod login;
 mod manage;
 mod processes;
@@ -11,6 +14,8 @@ mod repo;
 mod skills;
 mod store;
 mod wake;
+#[cfg(windows)]
+mod windows_identity;
 
 use anyhow::{Context, Result, bail, ensure};
 use remote::Operation;
@@ -18,7 +23,6 @@ use serde_json::{Value, json};
 use std::{
     fs::{self, File},
     net::SocketAddr,
-    os::unix::fs::{DirBuilderExt, FileTypeExt, PermissionsExt},
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -26,7 +30,7 @@ use std::{
 use store::{Store, field};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
-    net::{TcpListener, UnixListener, UnixStream},
+    net::TcpListener,
     time::{sleep, timeout},
 };
 
@@ -43,8 +47,11 @@ async fn serve(
 ) -> Result<()> {
     private_home(&home)?;
     let home = home.canonicalize()?;
-    let lock = File::create(home.join("daemon.lock"))?;
-    let path = home.join("agent.sock");
+    let lock = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(home.join("daemon.lock"))?;
     // During shutdown the socket disappears just before the lock is released.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
     loop {
@@ -53,7 +60,7 @@ async fn serve(
             Err(fs::TryLockError::WouldBlock)
                 if on_demand && tokio::time::Instant::now() < deadline =>
             {
-                if UnixStream::connect(&path).await.is_ok() {
+                if ipc::connect(&home).await.is_ok() {
                     return Ok(());
                 }
                 sleep(Duration::from_millis(20)).await;
@@ -61,15 +68,10 @@ async fn serve(
             Err(e) => return Err(e).context("another daemon owns AGENT_HOME"),
         }
     }
-    if let Ok(m) = path.symlink_metadata() {
-        ensure!(m.file_type().is_socket(), "unexpected file at socket path");
-        fs::remove_file(&path)?;
-    }
     let providers = Arc::new(wake::Providers::load(&home)?);
     let listen = listen.or_else(|| providers.listener());
     let db = Store::open(&home)?;
-    let listener = UnixListener::bind(&path)?;
-    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    let mut listener = ipc::Listener::bind(&home)?;
     let http = async {
         if let Some(addr) = listen {
             let tcp = TcpListener::bind(addr).await?;
@@ -94,27 +96,26 @@ async fn serve(
                 listener.accept().await?
             };
             tokio::spawn(handle(
-                accepted.0,
+                accepted,
                 db.clone(),
                 providers.clone(),
                 stop.clone(),
             ));
         }
     };
-    let result = tokio::select! {
+    tokio::select! {
         result = local => result,
         result = http => result,
         result = background(&db, &home, &providers) => result,
         _ = stopped.changed() => Ok(()),
-        _ = term.recv() => Ok(()),
-        _ = tokio::signal::ctrl_c() => Ok(()),
-    };
-    fs::remove_file(path)?;
-    result
+        // A detached Windows daemon may have no console signal handler.
+        Ok(()) = ipc::terminate() => Ok(()),
+        Ok(()) = tokio::signal::ctrl_c() => Ok(()),
+    }
 }
 
 async fn handle(
-    mut stream: UnixStream,
+    mut stream: ipc::Server,
     db: Store,
     providers: Arc<wake::Providers>,
     stop: tokio::sync::watch::Sender<bool>,
@@ -137,6 +138,9 @@ async fn handle(
         Err(e) => json!({"ok":false,"error":e.to_string()}),
     };
     let _ = stream.write_all(format!("{reply}\n").as_bytes()).await;
+    // Dropping a Windows pipe with a pending overlapped write can discard the reply.
+    #[cfg(windows)]
+    let _ = timeout(Duration::from_secs(5), stream.read_u8()).await;
     if shutdown {
         let _ = stop.send(true);
     }
@@ -267,13 +271,10 @@ async fn background(db: &Store, home: &Path, providers: &Arc<wake::Providers>) -
 }
 
 fn private_home(home: &Path) -> Result<()> {
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(home)?;
+    ipc::create_home(home)?;
     ensure!(
-        home.symlink_metadata()?.is_dir() && home.metadata()?.permissions().mode() & 0o077 == 0,
-        "AGENT_HOME must be a private directory (chmod 700)"
+        ipc::is_private(home)?,
+        "AGENT_HOME must be private to your user (Unix mode 0700 or a private Windows ACL)"
     );
     Ok(())
 }

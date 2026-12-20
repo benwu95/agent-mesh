@@ -153,7 +153,9 @@ fn read_lsof(processes: &mut [Process], bytes: &[u8]) {
 }
 
 pub fn discover() -> Result<Vec<Process>> {
-    let mut processes = candidates(&snapshot()?);
+    let processes = candidates(&snapshot()?);
+    #[cfg(unix)]
+    let mut processes = processes;
     #[cfg(target_os = "macos")]
     if !processes.is_empty() {
         let pids = processes

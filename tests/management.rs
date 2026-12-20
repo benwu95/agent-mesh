@@ -1,3 +1,4 @@
+#![cfg(unix)]
 use serde_json::{Value, json};
 use std::{fs, os::unix::fs::PermissionsExt, path::Path, process::Command};
 use tempfile::{TempDir, tempdir};

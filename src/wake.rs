@@ -391,6 +391,8 @@ impl Providers {
         };
         for (key, _) in env::vars_os() {
             let name = key.to_string_lossy();
+            #[cfg(windows)]
+            let name = name.to_ascii_uppercase();
             if name.starts_with("AGENT_") || name.ends_with("_TOKEN") {
                 cmd.env_remove(key);
             }
@@ -424,6 +426,8 @@ impl Providers {
 }
 
 fn command_with_args(command: &str, args: &[String], id: &str, target: Option<&str>) -> Command {
+    #[cfg(windows)]
+    let command = crate::integrations::executable(command).unwrap_or_else(|| command.into());
     let mut cmd = Command::new(command);
     cmd.args(args.iter().map(|s| {
         s.replace("{notification}", NOTICE)

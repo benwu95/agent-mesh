@@ -29,6 +29,7 @@ fn command(dir: &TempDir) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_agent-mesh"));
     cmd.current_dir(dir.path())
         .env("AGENT_HOME", dir.path().join("state"))
+        .env("USERPROFILE", dir.path())
         .env("HOME", dir.path())
         .env_remove("CODEX_HOME")
         .env_remove("CLAUDE_CONFIG_DIR")
@@ -38,7 +39,12 @@ fn command(dir: &TempDir) -> Command {
 
 impl Node {
     fn start(id: &'static str) -> Self {
-        let dir = tempdir_in("/tmp").unwrap();
+        let dir = tempdir_in(if cfg!(windows) {
+            std::env::temp_dir()
+        } else {
+            "/tmp".into()
+        })
+        .unwrap();
         let daemon = command(&dir)
             .env("AGENT_TOKEN", TOKEN)
             .env("AGENT_PEER_BAD_TOKEN", WRONG)

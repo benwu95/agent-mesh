@@ -282,6 +282,9 @@ mod tests {
         );
         put(home, "shared/user/SKILL.md", "---\nname: cross-tool\n---");
         fs::create_dir(home.join(".agents")).unwrap();
+        #[cfg(windows)]
+        fs::rename(home.join("shared"), home.join(".agents/skills")).unwrap();
+        #[cfg(unix)]
         std::os::unix::fs::symlink(home.join("shared"), home.join(".agents/skills")).unwrap();
         let skills = |p| scan(p, &home.join("repo/sub"), home, home);
         assert_eq!(skills("manual"), ["cross-tool", "custom-name"]);

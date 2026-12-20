@@ -18,7 +18,7 @@ pub fn root(workspace: &Path) -> Option<PathBuf> {
 
 pub fn selector(raw: &str) -> Result<String> {
     ensure!(!raw.trim().is_empty(), "empty repository selector");
-    if raw.contains('/') || matches!(raw, "." | "..") {
+    if raw.contains(std::path::is_separator) || matches!(raw, "." | "..") {
         return root(Path::new(raw))
             .and_then(|dir| dir.to_str().map(String::from))
             .with_context(|| format!("not inside a Git worktree: {raw}"));
@@ -31,7 +31,7 @@ pub fn candidates(req: &Value, mut agents: Vec<Value>) -> Result<Vec<Value>> {
     let selector = Path::new(repo);
     let by_path = selector.is_absolute();
     ensure!(
-        by_path || !repo.contains('/'),
+        by_path || !repo.contains(std::path::is_separator),
         "repository paths must be absolute"
     );
     agents.retain_mut(|a| {

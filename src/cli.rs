@@ -12,7 +12,6 @@ use serde::Serialize;
 use serde_json::Value;
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-    net::UnixStream,
     time::{sleep, timeout},
 };
 
@@ -281,14 +280,12 @@ fn request(command: &Command, agent: Option<String>) -> Result<Value> {
     Ok(data)
 }
 
-async fn connect(home: &Path, start: bool) -> Result<UnixStream> {
+async fn connect(home: &Path, start: bool) -> Result<crate::ipc::Client> {
     use std::{
         io::ErrorKind,
-        os::unix::process::CommandExt,
         process::{Command, Stdio},
     };
-    let path = home.join("agent.sock");
-    match UnixStream::connect(&path).await {
+    match crate::ipc::connect(home).await {
         Ok(stream) => return Ok(stream),
         Err(e)
             if start && matches!(e.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) => {}
@@ -296,7 +293,7 @@ async fn connect(home: &Path, start: bool) -> Result<UnixStream> {
             return Err(e).with_context(|| {
                 format!(
                     "Cannot connect to {}. Start agent-mesh daemon",
-                    path.display()
+                    home.display()
                 )
             });
         }
@@ -306,12 +303,12 @@ async fn connect(home: &Path, start: bool) -> Result<UnixStream> {
         !providers.manual(),
         "on-demand startup disabled. Start agent-mesh daemon"
     );
-    let mut child = Command::new(env::current_exe()?)
+    let mut command = Command::new(env::current_exe()?);
+    crate::ipc::background(&mut command);
+    let mut child = command
         .arg("--home")
         .arg(std::path::absolute(home)?)
         .args(["daemon", "--on-demand"])
-        .current_dir("/")
-        .process_group(0)
         .env_remove("AGENT_ID")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -319,7 +316,7 @@ async fn connect(home: &Path, start: bool) -> Result<UnixStream> {
         .spawn()?;
     for attempt in 0..150 {
         sleep(Duration::from_millis(20)).await;
-        if let Ok(stream) = UnixStream::connect(&path).await {
+        if let Ok(stream) = crate::ipc::connect(home).await {
             return Ok(stream);
         }
         if attempt > 25 && child.try_wait()?.is_some() {
@@ -336,7 +333,9 @@ pub(crate) async fn call(home: &Path, payload: &[u8], start: bool) -> Result<Val
     let mut stream = connect(home, start).await?;
     stream.write_all(payload).await?;
     let mut response = String::new();
-    BufReader::new(stream).read_line(&mut response).await?;
+    BufReader::new(&mut stream).read_line(&mut response).await?;
+    #[cfg(windows)]
+    stream.write_u8(1).await?;
     let mut result: Value = serde_json::from_str(&response).context("Invalid daemon response")?;
     if result["ok"] != true {
         bail!(

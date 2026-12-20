@@ -19,12 +19,20 @@ struct Home(TempDir);
 
 impl Home {
     fn new() -> Self {
-        Self(tempdir_in("/tmp").unwrap())
+        Self(
+            tempdir_in(if cfg!(windows) {
+                std::env::temp_dir()
+            } else {
+                "/tmp".into()
+            })
+            .unwrap(),
+        )
     }
 
     fn command(&self) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_agent-mesh"));
         command
+            .env("USERPROFILE", self.0.path())
             .env("HOME", self.0.path())
             .env_remove("CODEX_HOME")
             .env_remove("CLAUDE_CONFIG_DIR")
@@ -193,6 +201,7 @@ fn every_ordered_pair_of_four_sessions_can_exchange_work() {
     assert_eq!(pairs, 12);
 }
 
+#[cfg(unix)]
 #[test]
 fn provider_process_gets_a_notification_and_can_reply_via_its_identity() {
     use std::os::unix::fs::PermissionsExt;
@@ -278,10 +287,9 @@ fn four_simultaneous_readers_cannot_claim_the_same_message() {
 
 #[test]
 fn on_demand_start_waits_for_a_retiring_daemon_lock() {
-    use std::os::unix::fs::DirBuilderExt;
     let home = Home::new();
     let dir = home.0.path().join("state");
-    std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    home.ok(&["setup", "--yes"]);
     let owner = std::fs::File::create(dir.join("daemon.lock")).unwrap();
     owner.try_lock().unwrap();
     let child = home
@@ -311,7 +319,11 @@ fn first_use_starts_one_local_daemon_and_respects_manual_mode() {
     let dir = home.0.path().join("state");
     let wait = || {
         let until = Instant::now() + Duration::from_secs(4);
-        while dir.join("agent.sock").exists() {
+        let lock = std::fs::File::options()
+            .write(true)
+            .open(dir.join("daemon.lock"))
+            .unwrap();
+        while lock.try_lock().is_err() {
             assert!(Instant::now() < until);
             sleep(Duration::from_millis(25));
         }
@@ -383,10 +395,9 @@ fn managed_sessions_resume_without_crossing_workspaces() {
 
 #[test]
 fn presence_expires_without_removing_manual_agents() {
-    use std::os::unix::fs::DirBuilderExt;
     let home = Home::new();
     let dir = home.0.path().join("state");
-    std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    home.ok(&["setup", "--yes"]);
     std::fs::write(
         dir.join("config.toml"),
         "[session]\nidle_timeout=1\nheartbeat_interval=1",
@@ -450,6 +461,7 @@ fn repo_routing_selects_one_git_worktree_and_preserves_reply_context() {
     );
     let sub = service.join("app");
     std::fs::create_dir(&sub).unwrap();
+    #[cfg(unix)]
     std::os::unix::fs::symlink(&service, dir.join("linked")).unwrap();
     join_in(&home, &dir.join("client"), "claude", "one");
     join_in(&home, &sub, "codex", "two");
@@ -486,7 +498,16 @@ fn repo_routing_selects_one_git_worktree_and_preserves_reply_context() {
     assert_eq!(selected[0]["workspace"], json!(sub.canonicalize().unwrap()));
     assert_eq!(selected[0]["repo"], json!(service.canonicalize().unwrap()));
     assert_eq!(
-        cli(&["inspect", "--repo", "./linked", "codex-two"]),
+        cli(&[
+            "inspect",
+            "--repo",
+            if cfg!(windows) {
+                r".\service"
+            } else {
+                "./linked"
+            },
+            "codex-two"
+        ]),
         selected[0]
     );
     let task = cli(&[
@@ -705,4 +726,24 @@ fn discovery_distinguishes_open_assignments_from_activity() {
     assert_eq!(tasks(), json!([]));
     home.fails(&["--as", "bob", "activity", "working", &text]);
     home.fails(&["--as", "bob", "activity", "idle", "bad"]);
+}
+
+#[test]
+fn private_homes_isolate_daemons_and_stream_large_replies() {
+    let first = Home::new();
+    let second = Home::new();
+    let _one = first.start();
+    let _two = second.start();
+    first.register(&["sender", "reader"]);
+    assert_eq!(second.ok(&["list"]), json!([]));
+    assert_eq!(first.ok(&["doctor"])["private_home"], true);
+    let body = "訊息".repeat(4000);
+    for _ in 0..4 {
+        first.ok(&["--as", "sender", "send", "reader", &body]);
+    }
+    let batch = first.ok(&["--as", "reader", "inbox"]);
+    assert_eq!(batch.as_array().unwrap().len(), 4);
+    assert!(batch.as_array().unwrap().iter().all(|m| m["text"] == body));
+    assert_eq!(first.ok(&["stop"])["stopped"], true);
+    assert_eq!(second.ok(&["list"]), json!([]));
 }
