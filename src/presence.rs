@@ -11,10 +11,23 @@ pub struct Host {
 // A stale signal cannot prove that a terminal without a verified host has closed.
 pub fn expire(c: &Connection) -> Result<()> {
     c.execute(
-        "UPDATE agents SET active=0,profile=json_set(profile,'$.unknown_at',presence.expires)
+        "UPDATE agents SET active=0,profile=json_set(profile,'$.unknown_at',CAST(presence.expires AS INTEGER))
          FROM presence WHERE agents.id=presence.id AND agents.active
-         AND presence.expires<=unixepoch() AND profile->>'host_start' IS NULL",
+         AND presence.expires<=unixepoch('subsec') AND profile->>'host_start' IS NULL",
         [],
+    )?;
+    Ok(())
+}
+
+pub fn touch(c: &Connection, id: &str, ttl: Option<u64>) -> Result<()> {
+    let now: f64 = c.query_row("SELECT unixepoch('subsec')", [], |row| row.get(0))?;
+    c.execute(
+        "INSERT OR REPLACE INTO presence(id,expires) VALUES(?,?+?)",
+        params![id, now, ttl],
+    )?;
+    c.execute(
+        "UPDATE agents SET profile=json_set(profile,'$.last_seen',?) WHERE id=?",
+        params![now as i64, id],
     )?;
     Ok(())
 }
@@ -73,13 +86,13 @@ pub fn reconcile(
         let sql = if exclusive {
             "UPDATE agents SET active=1,profile=json_set(
                json_remove(profile,'$.unknown_at','$.summary','$.tool'),
-               '$.activity','away','$.activity_source','process','$.activity_at',presence.expires)
-             FROM presence WHERE agents.id=?1 AND presence.id=agents.id AND presence.expires<=unixepoch()
+               '$.activity','away','$.activity_source','process','$.activity_at',CAST(presence.expires AS INTEGER))
+             FROM presence WHERE agents.id=?1 AND presence.id=agents.id AND presence.expires<=unixepoch('subsec')
              AND profile->>'host_pid'=?2 AND profile->>'host_start'=?3
              AND (profile->>'unknown_at' IS NOT NULL OR (active AND profile->>'activity' IS NOT 'away'))"
         } else {
-            "UPDATE agents SET active=0,profile=json_set(profile,'$.unknown_at',presence.expires)
-             FROM presence WHERE agents.id=?1 AND presence.id=agents.id AND presence.expires<=unixepoch()
+            "UPDATE agents SET active=0,profile=json_set(profile,'$.unknown_at',CAST(presence.expires AS INTEGER))
+             FROM presence WHERE agents.id=?1 AND presence.id=agents.id AND presence.expires<=unixepoch('subsec')
              AND profile->>'host_pid'=?2 AND profile->>'host_start'=?3 AND active"
         };
         c.execute(sql, binding)?;

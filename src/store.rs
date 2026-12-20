@@ -242,21 +242,17 @@ impl Store {
             caller.map(|id| profile(c, id)).transpose()?
         };
         if let Some(own) = &actor
-            && own["managed"] == true
-            && op != "leave"
-        {
-            c.execute(
-                "UPDATE presence SET expires=unixepoch()+? WHERE id=?",
-                params![r["ttl"].as_u64(), caller],
-            )?;
-        }
-        if let Some(own) = &actor
             && own["provider"] != "remote"
         {
-            c.execute(
-                "UPDATE agents SET profile=json_set(profile,'$.last_seen',unixepoch()) WHERE id=?",
-                [caller],
-            )?;
+            let id = field(own, "id")?;
+            if own["managed"] == true {
+                presence::touch(c, id, r["ttl"].as_u64())?;
+            } else {
+                c.execute(
+                    "UPDATE agents SET profile=json_set(profile,'$.last_seen',unixepoch()) WHERE id=?",
+                    [id],
+                )?;
+            }
         }
         let visible = |dst: &Value| {
             actor.as_ref().is_none_or(|src| {
@@ -308,7 +304,7 @@ impl Store {
                             [id],
                             |row| row.get::<_, bool>(0),
                         )?);
-                let changed=c.execute("INSERT INTO agents(id,profile,remote) VALUES(?,json_set(?,'$.last_seen',unixepoch()),0)
+                let changed=c.execute("INSERT INTO agents(id,profile,remote) VALUES(?,?,0)
                     ON CONFLICT(id) DO UPDATE SET profile=excluded.profile,active=1
                     WHERE NOT agents.remote AND json_extract(agents.profile,'$.managed')=1
                     AND json_extract(agents.profile,'$.workspace')=json_extract(excluded.profile,'$.workspace')
@@ -319,12 +315,11 @@ impl Store {
                     changed == 1,
                     "session belongs to another identity or workspace"
                 );
-                c.execute(
-                    "INSERT OR REPLACE INTO presence(id,expires) VALUES(?,unixepoch()+?)",
-                    params![id, r["ttl"].as_u64()],
-                )?;
+                presence::touch(c, id, r["ttl"].as_u64())?;
                 if r["activity"].is_string() {
                     set_activity(c, id, r)?;
+                } else if !hook {
+                    return Ok(data);
                 }
                 let mut joined = profile(c, id)?;
                 if hook {
@@ -747,6 +742,31 @@ mod tests {
             .as_str()
             .unwrap()
             .to_string()
+    }
+
+    #[test]
+    fn session_deadlines_allow_the_full_timeout_after_join_and_renewal() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store::open(dir.path()).unwrap();
+        for request in [
+            json!({"op":"join","id":"agy-a","session":"a","provider":"agy","workspace":dir.path(),"wake":"none","ttl":1}),
+            json!({"op":"heartbeat","agent":"agy-a","ttl":1}),
+        ] {
+            db.tx(|c| {
+                let before: f64 =
+                    c.query_row("SELECT unixepoch('subsec')", [], |row| row.get(0))?;
+                Store::execute(c, &request)?;
+                let result = profile(c, "agy-a")?;
+                let expires: f64 =
+                    c.query_row("SELECT expires FROM presence WHERE id='agy-a'", [], |row| {
+                        row.get(0)
+                    })?;
+                assert!(expires >= before + 1.0, "{before} -> {expires}");
+                assert_eq!(result["last_seen"], expires as i64 - 1);
+                Ok(())
+            })
+            .unwrap();
+        }
     }
 
     #[test]
