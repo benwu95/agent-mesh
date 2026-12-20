@@ -120,7 +120,20 @@ enum Command {
     /// Unregister the calling session
     Unregister,
     /// Show local sessions and remote peers
-    List(Repository),
+    List {
+        /// Include offline sessions across all local workspaces, excluding peers
+        #[arg(long, conflicts_with = "offline")]
+        all: bool,
+        /// Only offline sessions across all local workspaces
+        #[arg(long)]
+        offline: bool,
+        /// Target a local Git worktree by path or exact directory name
+        #[arg(long)]
+        repo: Option<String>,
+        /// Only list sessions for this provider
+        #[arg(long)]
+        provider: Option<String>,
+    },
     /// Show the calling session
     Whoami,
     /// Inspect a session or peer
@@ -222,6 +235,11 @@ fn request(command: &Command, agent: Option<String>) -> Result<Value> {
         Command::Peer(peer) => serde_json::to_value(peer)?,
         _ => serde_json::to_value(command)?,
     };
+    if let Command::List { all, offline, .. } = command
+        && (*all || *offline)
+    {
+        data["op"] = Value::String("sessions".into());
+    }
     if let Some(raw) = data["repo"].as_str() {
         let selector = crate::repo::selector(raw)?;
         data["repo"] = Value::String(selector);
@@ -355,13 +373,14 @@ fn dashboard(snapshot: &Value, live: bool) {
             rows.len(),
             fields.join("   ")
         );
-        for row in rows.iter().take(6) {
+        let limit = if key == "agents" { rows.len() } else { 6 };
+        for row in rows.iter().take(limit) {
             let values = fields.map(|k| match row.get(k) {
                 Some(v) if !v.is_null() => field(v),
                 _ => "-".to_string(),
             });
             println!(
-                "  {:.8}   {:.20}   {:.20}   {:.58}",
+                "  {}   {:.20}   {:.20}   {:.58}",
                 values[0], values[1], values[2], values[3]
             );
         }

@@ -55,7 +55,10 @@ fn check_id(id: &str) -> Result<()> {
 }
 
 fn expire(c: &Connection) -> Result<()> {
-    c.execute("UPDATE agents SET active=0 WHERE active AND id IN (SELECT id FROM presence WHERE expires<=unixepoch())",[])?;
+    c.execute(
+        "UPDATE agents SET active=0,profile=json_set(profile,'$.offline_at',presence.expires)
+         FROM presence WHERE agents.id=presence.id AND agents.active AND presence.expires<=unixepoch()", [],
+    )?;
     Ok(())
 }
 
@@ -64,7 +67,7 @@ fn register(c: &Connection, profile: Value, remote: bool) -> Result<Value> {
     check_id(id)?;
     ensure!(
         c.execute(
-            "INSERT INTO agents(id,profile,remote) VALUES(?,?,?)
+            "INSERT INTO agents(id,profile,remote) VALUES(?1,iif(?3,?2,json_set(?2,'$.last_seen',unixepoch())),?3)
         ON CONFLICT(id) DO UPDATE SET profile=excluded.profile,active=1,wake_error=NULL
         WHERE agents.active=0 AND agents.remote=excluded.remote
         AND NOT EXISTS(SELECT 1 FROM presence WHERE id=excluded.id)",
@@ -179,6 +182,14 @@ impl Store {
                 params![r["ttl"].as_u64(), caller],
             )?;
         }
+        if let Some(own) = &actor
+            && own["provider"] != "remote"
+        {
+            c.execute(
+                "UPDATE agents SET profile=json_set(profile,'$.last_seen',unixepoch()) WHERE id=?",
+                [caller],
+            )?;
+        }
         let visible = |dst: &Value| {
             actor.as_ref().is_none_or(|src| {
                 (dst["provider"] == "remote" && r["remote_scope"] == true)
@@ -213,7 +224,7 @@ impl Store {
                 let data = json!({"id":id,"provider":provider,"skills":r["skills"],"wake":field(r,"wake")?,
                     "target":r["target"],"workspace":workspace,"repo":repo::root(&workspace),"managed":true,"status":"online",
                     "monitor":r["monitor"],"session":field(r,"session")?,"heartbeat_interval":r["heartbeat_interval"]});
-                let changed=c.execute("INSERT INTO agents(id,profile,remote) VALUES(?,?,0)
+                let changed=c.execute("INSERT INTO agents(id,profile,remote) VALUES(?,json_set(?,'$.last_seen',unixepoch()),0)
                     ON CONFLICT(id) DO UPDATE SET profile=excluded.profile,active=1
                     WHERE NOT agents.remote AND json_extract(agents.profile,'$.managed')=1
                     AND json_extract(agents.profile,'$.workspace')=json_extract(excluded.profile,'$.workspace')
@@ -238,14 +249,35 @@ impl Store {
                 ensure!(workspace.is_dir(), "invalid workspace");
                 return register(
                     c,
-                    json!({"id":id()?,"provider":provider,"skills":r["skills"],"wake":wake,
+                    json!({"id":id()?,"provider":provider,"status":"registered","skills":r["skills"],"wake":wake,
                         "target":r["target"],"workspace":workspace,"repo":repo::root(&workspace)}),
                     false,
                 );
             }
             "repo-list" => return Ok(json!(selected()?)),
             "repo-inspect" => return Ok(repo::recipient(r, &selected()?)?.clone()),
-            "list" => return Ok(json!(agents()?)),
+            "list" | "sessions" | "repo-sessions" => {
+                let mut list = if op == "list" {
+                    agents()?
+                } else {
+                    let mut local = rows(
+                        c,
+                        "SELECT data FROM agent_json WHERE NOT remote AND NOT ?1
+                         UNION ALL
+                         SELECT json_set(profile,'$.status','offline') AS data FROM agents
+                         WHERE NOT active AND NOT remote",
+                        [r["offline"] == true],
+                    )?;
+                    if op == "repo-sessions" {
+                        local = repo::candidates(r, local)?;
+                    }
+                    local
+                };
+                if let Some(provider) = r["provider"].as_str() {
+                    list.retain(|a| a["provider"] == provider);
+                }
+                return Ok(json!(list));
+            }
             "inspect" => {
                 let dst = profile(c, id()?)?;
                 ensure!(visible(&dst), "outside workspace");
@@ -294,7 +326,7 @@ impl Store {
                     own["managed"] == true,
                     "use unregister for a manual registration"
                 );
-                c.execute("UPDATE agents SET active=0 WHERE id=?", [me])?;
+                c.execute("UPDATE agents SET active=0,profile=json_set(profile,'$.offline_at',unixepoch()) WHERE id=?", [me])?;
                 Ok(json!({"id":me,"status":"offline"}))
             }
             "unregister" => {
@@ -306,7 +338,7 @@ impl Store {
                     !pending,
                     "finish incoming tasks or have the sender cancel before unregistering"
                 );
-                c.execute("UPDATE agents SET active=0 WHERE id=?", [me])?;
+                c.execute("UPDATE agents SET active=0,profile=json_set(profile,'$.offline_at',unixepoch()) WHERE id=?", [me])?;
                 Ok(json!({"removed":me}))
             }
             "send" | "delegate" | "discuss" | "repo-send" | "repo-delegate" | "repo-discuss" => {

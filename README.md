@@ -27,6 +27,12 @@ sh install-local.sh
 
 需要引導時執行 `~/.local/bin/agent-mesh setup`。進階使用者可在 `~/.agent-mesh/config.toml` 覆寫[預設值](examples/advanced.toml)。設定檔中的 provider 優先於通用通知模式。
 
+### 查詢本機 session
+
+直接問「列出所有使用過 Agent Mesh 的 session」或「api 有哪些離線的 Codex」。`agent-mesh list --all` 跨同一 AGENT_HOME 的所有工作目錄列出本機身分，`list --offline` 只列離線身分。兩者可搭配 `--repo api`、`--provider codex`，不列遠端 peer。一般 `list` 只列目前可投遞的身分，沿用既有範圍。用 `watch --once` 查看所有在列身分的快照。
+
+每個 ID 保留最新一筆資料。managed session 的 status 為 online，手動註冊為 registered，離開、取消註冊或逾時變為 offline。last_seen 和 offline_at 是 Unix 秒數，舊資料缺少時間時不推算。重新加入沿用同一筆身分與 inbox，離線期間無法投遞。
+
 ### 直接和指定 repo 的 agent 對話
 
 先在目標 Git repo 啟動需要的 agent 並啟用 Plugin。在另一個 repo 的對話裡直接說「請 api 的 Codex 幫我查分頁上限」或「跟 api 的 agent 討論是否改用游標分頁」。Shared Skill 會辨識 repo、provider 和工作類型。使用者不用切換目錄或輸入 session ID。

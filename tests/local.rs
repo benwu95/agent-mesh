@@ -397,6 +397,12 @@ fn presence_expires_without_removing_manual_agents() {
     let agents = home.ok(&["list"]);
     assert_eq!(agents.as_array().unwrap().len(), 1);
     assert_eq!(agents[0]["id"], "manual");
+    let offline = &home.ok(&["list", "--offline"])[0];
+    assert_eq!(offline["status"], "offline");
+    assert_eq!(
+        offline["offline_at"].as_i64().unwrap(),
+        offline["last_seen"].as_i64().unwrap() + 1
+    );
 }
 
 fn git(dir: &std::path::Path, args: &[&str]) {
@@ -628,4 +634,35 @@ fn discussion_follows_the_original_session_and_stays_private_to_participants() {
     assert_eq!(home.ok(&["--as", "claude-two", "thread", id]), thread);
     assert_eq!(home.ok(&["--as", "codex-three", "inbox"]), json!([]));
     assert_eq!(home.ok(&["--as", "claude-two", "tasks"]), json!([]));
+}
+
+#[test]
+fn local_history_survives_restart_but_never_supplies_recipients() {
+    let home = Home::new();
+    let daemon = home.start();
+    home.register(&["a", "b", "c", "d", "e", "f", "seventh"]);
+    let watch = home.command().args(["watch", "--once"]).output().unwrap();
+    assert!(String::from_utf8(watch.stdout).unwrap().contains("seventh"));
+    let dir = home.0.path();
+    git(dir, &["init", "-q", "api"]);
+    join_in(&home, &dir.join("api"), "codex", "one");
+    home.ok(&["--as", "codex-one", "leave"]);
+    home.ok(&["--as", "b", "unregister"]);
+    drop(daemon);
+    let _daemon = home.start();
+    let list = |args: &[&str]| home.ok(&[&["--as", "a", "list"][..], args].concat());
+    assert_eq!(list(&[]).as_array().unwrap().len(), 6);
+    assert_eq!(list(&["--all"]).as_array().unwrap().len(), 8);
+    assert_eq!(list(&["--offline"]).as_array().unwrap().len(), 2);
+    let row = &list(&["--offline", "--repo", "api", "--provider", "codex"])[0];
+    assert_eq!(row["id"], "codex-one");
+    assert!(row["offline_at"].is_number());
+    home.fails(&["--as", "a", "send", "--repo", "api", "ignored"]);
+    join_in(&home, &dir.join("api"), "codex", "one");
+    assert_eq!(list(&["--offline", "--provider", "codex"]), json!([]));
+    assert_eq!(
+        list(&["--all", "--provider", "codex"])[0]["status"],
+        "online"
+    );
+    assert_eq!(list(&["--provider", "codex"]), json!([]));
 }

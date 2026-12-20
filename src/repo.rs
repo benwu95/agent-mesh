@@ -38,7 +38,12 @@ pub fn candidates(req: &Value, mut agents: Vec<Value>) -> Result<Vec<Value>> {
         if a["provider"] == "remote" {
             return false;
         }
-        let Some(root) = a["workspace"].as_str().and_then(|w| root(Path::new(w))) else {
+        let path = if a["status"] == "offline" {
+            a["repo"].as_str().map(PathBuf::from)
+        } else {
+            a["workspace"].as_str().and_then(|w| root(Path::new(w)))
+        };
+        let Some(root) = path else {
             return false;
         };
         if (by_path && root != selector)
@@ -56,7 +61,7 @@ pub fn candidates(req: &Value, mut agents: Vec<Value>) -> Result<Vec<Value>> {
         a["repo"] = Value::String(name.into());
         true
     });
-    let listing = req["op"] == "repo-list";
+    let listing = req["op"] == "repo-list" || req["op"] == "repo-sessions";
     if !listing
         && !by_path
         && let Some(first) = agents.first()

@@ -1,6 +1,6 @@
 ---
 name: agent-communication
-description: "Use agent-mesh to ask, discuss or delegate work to another repo's agent, handle inbox notifications and return results. Trigger on requests like 請 xxx 的 Codex 幫我查資料 or 跟 xxx 的 agent 討論, even when the user never mentions agent-mesh."
+description: "Use agent-mesh to list sessions and ask, discuss or delegate work to another repo's agent, handle inbox notifications and return results. Trigger on requests like 請 xxx 的 Codex 幫我查資料 or 跟 xxx 的 agent 討論, even when the user never mentions agent-mesh."
 ---
 
 # Agent communication
@@ -14,6 +14,15 @@ If hooks are unavailable and there is no identity, run
 session UUID, then use the returned ID with `--as` for this conversation.
 Never adopt another session from the list. On exit use `agent-mesh leave`
 for a manually joined managed session.
+
+## Discover sessions
+
+For a read-only inventory do not join a new session. Run `agent-mesh --json list`
+for the usual scope. For “列出所有使用過 Agent Mesh 的 session” use
+`agent-mesh --json list --all` across local workspaces. Use `list --offline`
+for offline history. Filter with --repo and/or --provider. Group by repo,
+provider and status. Report missing timestamps as unknown. Manual registration
+does not prove liveness. Never target offline IDs.
 
 ## Route natural-language requests
 
