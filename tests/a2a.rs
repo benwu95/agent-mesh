@@ -141,7 +141,10 @@ fn two_daemons_exchange_messages_and_cancel_remote_work() {
         assert_eq!(to.ok(&["whoami"])["mesh_tasks"][0]["summary"], text);
         to.ok(&["reply", &incoming, answer]);
         assert_eq!(to.ok(&["whoami"])["mesh_tasks"], json!([]));
-        from.receive(answer);
+        let reply_id = from.receive(answer);
+        let replies = from.ok(&["replies", id]);
+        assert_eq!(replies[0]["id"], reply_id);
+        assert_eq!(replies[0]["text"], answer);
         let status = from.ok(&["status", id]);
         assert_eq!(status["state"], "completed");
         assert_eq!(status["result"], answer);

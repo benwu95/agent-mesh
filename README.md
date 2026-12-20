@@ -268,10 +268,13 @@ agent-mesh inspect reviewer
 |---|---|
 | `list`、`whoami`、`inspect ID` | 列出註冊資訊、工作目錄及 skills，或遠端 Agent Card。 |
 | `send TO TEXT`、`broadcast TEXT` | 直接傳送或廣播給其他本機 session。跨網路請明確指定 peer。 |
+| `replies MESSAGE_ID` | 用原寄件人的身分依時間順序查詢該則訊息的直接回覆，包含已讀與未讀，保留未讀狀態。 |
 | `inbox [--peek] [--all]`、`history` | 預設取出未讀並標為已讀，--peek 保留未讀，--all 包含已讀。history 顯示最近 100 則收發。 |
 | `delegate TO TEXT`、`reply ID TEXT` | 本機委派的 message ID 就是 task ID。接收端用自己的 inbox ID 回覆。 |
 | `tasks`、`status ID`、`cancel ID` | 查最近 100 件任務、單筆狀態，或由發送端取消。取消阻止遲到的結果覆寫狀態，無法撤銷已執行的外部操作。 |
 | `watch [--once]` | 檢視本機所有 session 的活動，預設每秒更新一次。 |
+
+查詢單一問題的回覆時，保留 `send` 回傳的 `id`，在同一個 session 執行 `agent-mesh --json replies MESSAGE_ID`。還沒有回覆時回傳 `[]`。ID 不存在或訊息由其他身分寄出時，均回報 `unknown sent message`。討論只會列出直接接續的追問或結論，完整討論請用 `thread`。CLI 和 daemon 都需要 0.5.3 以上，升級後請在進行中的任務結束後重啟舊 daemon。
 
 委派後狀態從 submitted 變成 working（讀取 inbox），回覆後為 completed。發送端與接收端可以在任務完成前另用 send 提問。單則文字上限 65,536 bytes，序列化後的 request 上限 128 KiB。
 

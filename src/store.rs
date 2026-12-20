@@ -543,6 +543,22 @@ impl Store {
                 }
                 Ok(msg)
             }
+            "replies" => {
+                let mid = id()?;
+                let recipient: String = c
+                    .query_row(
+                        "SELECT dst FROM messages WHERE id=? AND src=?",
+                        [mid, me],
+                        |row| row.get(0),
+                    )
+                    .optional()?
+                    .context("unknown sent message")?;
+                Ok(json!(rows(
+                    c,
+                    "SELECT data FROM message_json WHERE parent=? AND dst=? AND src=? ORDER BY seq",
+                    params![mid, me, recipient],
+                )?))
+            }
             "inbox" => {
                 let items = rows(
                     c,

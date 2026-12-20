@@ -116,11 +116,17 @@ a pending discussion as pending until a response arrives.
    `agent-mesh --json delegate ID 'task and acceptance criteria'` for tracked work.
    Include the repo, relevant revision and write boundaries. Share a minimal
    excerpt when the peer cannot access the same files. Quote shell arguments.
-3. Keep the returned task ID. Check `agent-mesh --json status ID` or
+3. Save the `id` returned by `send`. To check a specific message, run
+   `agent-mesh --json replies MESSAGE_ID` as the original sender. This returns
+   only direct responses in order, including read ones, without marking them
+   read. An empty array means no response yet. Do not scan the inbox or
+   history, resend, or reply to a reply. If the command is unavailable,
+   report that both CLI and daemon need version 0.5.3 or later.
+4. For a delegation, keep the returned task ID. Check `agent-mesh --json status ID` or
    `agent-mesh --json tasks` when needed. Process other work while waiting.
    A submitted task is awaiting pickup. Verify the result before relying on it.
    If delivery is uncertain, check with the peer before resending.
-4. Use `agent-mesh broadcast 'notice'` only for messages intended for all other local
+5. Use `agent-mesh broadcast 'notice'` only for messages intended for all other local
    sessions. Keep secrets and credentials out of messages.
 
 ## Receive

@@ -129,6 +129,54 @@ fn inbox_survives_restart_and_replies_reach_only_the_sender() {
 }
 
 #[test]
+fn replies_only_show_direct_responses_to_the_callers_message_without_reading_them() {
+    let home = Home::new();
+    let _daemon = home.start();
+    home.register(&["alice", "bob", "eve"]);
+    let sent = home.ok(&["--as", "alice", "send", "bob", "question"]);
+    let id = sent["id"].as_str().unwrap();
+    let replies = || home.ok(&["--as", "alice", "replies", id]);
+    assert_eq!(replies(), json!([]));
+
+    let first = home.ok(&["--as", "bob", "reply", id, "first"]);
+    let other = home.ok(&["--as", "alice", "send", "bob", "unrelated"]);
+    home.ok(&[
+        "--as",
+        "bob",
+        "reply",
+        other["id"].as_str().unwrap(),
+        "other",
+    ]);
+    let task = home.ok(&["--as", "eve", "delegate", "alice", "untouched"]);
+    let second = home.ok(&["--as", "bob", "reply", id, "second"]);
+    let mut expected = json!([first, second]);
+    assert_eq!(replies(), expected);
+    home.fails(&["replies", id]);
+    for caller in ["bob", "eve"] {
+        let denied = home.output(&["--as", caller, "replies", id]);
+        assert!(!denied.status.success());
+        assert_eq!(
+            denied.stderr,
+            home.output(&["--as", caller, "replies", "missing"]).stderr
+        );
+    }
+    assert_eq!(
+        home.ok(&["--as", "eve", "status", task["id"].as_str().unwrap()])["state"],
+        "submitted"
+    );
+    assert_eq!(
+        home.ok(&["--as", "alice", "inbox"])
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+    expected[0]["read"] = json!(true);
+    expected[1]["read"] = json!(true);
+    assert_eq!(replies(), expected);
+}
+
+#[test]
 fn tasks_complete_or_cancel_once() {
     let home = Home::new();
     let _daemon = home.start();
@@ -541,6 +589,7 @@ fn repo_routing_selects_one_git_worktree_and_preserves_reply_context() {
     );
     home.ok(&["--as", "codex-two", "reply", id, "report"]);
     assert_eq!(cli(&["status", id])["state"], "completed");
+    assert_eq!(cli(&["replies", id])[0]["text"], "report");
     assert_eq!(cli(&["inbox"])[0]["text"], "report");
     assert_eq!(
         cli(&["send", "--repo", "./review", "follow up"])["to"],
@@ -666,6 +715,10 @@ fn discussion_follows_the_original_session_and_stays_private_to_participants() {
     let thread = home.ok(&["--as", "claude-two", "thread", id]);
     assert_eq!(thread.as_array().unwrap().len(), 4);
     assert_eq!(thread[3]["text"], "建議用游標");
+    assert_eq!(
+        home.ok(&["--as", "claude-two", "replies", id]),
+        json!([thread[1]])
+    );
     let last = final_reply["id"].as_str().unwrap();
     assert_eq!(home.ok(&["--as", "codex-one", "thread", last]), thread);
     home.fails(&["--as", "claude-two", "follow-up", last, "closed"]);

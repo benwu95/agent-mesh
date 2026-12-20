@@ -189,6 +189,11 @@ enum Command {
     Broadcast { text: String },
     /// Reply to a received message by message ID
     Reply { id: String, text: String },
+    /// Show direct responses to a message you sent without marking them read
+    Replies {
+        #[arg(value_name = "MESSAGE_ID")]
+        id: String,
+    },
     /// Read unread messages and mark them read
     Inbox {
         /// Include previously read messages
