@@ -41,6 +41,12 @@ sh install-local.sh
 
 這是檔案與設定快照，無法保證執行階段權限。巢狀 Skill、自訂位置、多版本 Codex Plugin cache 或尚未同步的設定可能造成遺漏。需核對時請對方確認該 session 可用的 Skill。
 
+### 偵測尚未加入的本機 agent
+
+問「還有哪些 terminal 的 agent 沒加入 Mesh」或執行 `agent-mesh discover`。可選 `--repo api`、`--provider codex`。按需查看同一 Unix 帳號的互動式 terminal 行程，辨識 claude、codex、agy、copilot、gemini、opencode。以 provider 和啟動 Hook、join 或 register 找到的父行程 PID 比對本機有效身分。只列出未配對的候選，顯示 PID、provider、cwd 和 repo，不讀取命令參數或對話，不會自動加入、投遞或探索遠端 daemon。
+
+unmatched 可能是未加入、舊版沒有 PID 或無法確認關聯。PID 可能重用，同一行程可有多個 session，同名程式可能誤列。沒有 TTY 或只顯示為 node、shell 的行程可能無法辨識。macOS 透過 ps 和 lsof、Linux 透過 procps 和 /proc 查詢，權限受限時可能缺少 cwd 或無法取得清單。在目標 terminal 啟用 Plugin 並重新開啟，或由該 agent 執行 join，再用 list 確認。
+
 ### 直接和指定 repo 的 agent 對話
 
 先在目標 Git repo 啟動需要的 agent 並啟用 Plugin。在另一個 repo 的對話裡直接說「請 api 的 Codex 幫我查分頁上限」或「跟 api 的 agent 討論是否改用游標分頁」。Shared Skill 會辨識 repo、provider 和工作類型。使用者不用切換目錄或輸入 session ID。
@@ -58,7 +64,7 @@ agent-mesh discuss --repo api '討論改用游標分頁的取捨'
 
 repo 名稱使用 Git worktree 根目錄的完整資料夾名稱，區分大小寫。從子目錄啟動時，從該目錄往上找到最近的 .git 目錄或檔案。具有同名 checkout 時改用完整路徑。多人符合時，先以 list 查看 workspace，再指定 provider 或 ID，例如 `agent-mesh discuss --repo ../api codex-SESSION '討論分頁'`。無符合對象時不投遞，也不啟動其他 agent。手動 register 的身分不保證仍在線。
 
-討論中雙方用 `agent-mesh follow-up RECEIVED_ID '意見與追問'` 接續上一則收到的討論訊息，用 `agent-mesh reply RECEIVED_ID '結論'` 結束。用 `agent-mesh thread MESSAGE_ID` 從任一則訊息回看討論。後續針對原收件人，無須重新指定 repo。一般委派則用 status 追蹤。升級至 0.2.0 時請停止舊 daemon，更新 CLI 和各平台 Plugin，再重開 session。
+討論中雙方用 `agent-mesh follow-up RECEIVED_ID '意見與追問'` 接續上一則收到的討論訊息，用 `agent-mesh reply RECEIVED_ID '結論'` 結束。用 `agent-mesh thread MESSAGE_ID` 從任一則訊息回看討論。後續針對原收件人，無須重新指定 repo。一般委派則用 status 追蹤。升級至 0.3.0 時請停止舊 daemon，更新 CLI 和各平台 Plugin，再重開 session。
 
 ### GitHub 發行後的原生安裝
 

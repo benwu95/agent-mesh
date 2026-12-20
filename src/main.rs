@@ -5,6 +5,7 @@ mod http;
 mod integrations;
 mod login;
 mod manage;
+mod processes;
 mod remote;
 mod repo;
 mod skills;

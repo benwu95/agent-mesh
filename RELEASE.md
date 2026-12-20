@@ -8,6 +8,7 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 cargo build --release --locked
 sh tests/installer.sh
+sh tests/processes.sh
 sh tests/plugins.sh
 sh examples/demo.sh
 ```
@@ -24,20 +25,20 @@ sh examples/demo.sh
 
 升級前先等任務結束，停止 daemon 並備份整個 AGENT_HOME。若已設定登入啟動，使用原 binary 切換至 on-demand。用 uninstall 移除對應 Plugin，保存目前 binary 與設定，安裝已驗證的前版。若需要還原資料，使用另外一個私有目錄載入備份並核對歷史後再切換。不要覆寫仍在使用的 SQLite。
 
-## 從 0.1.0 本機安裝包升級到 0.2.0
+## 從 0.2.0 本機安裝包升級到 0.3.0
 
 這個流程只適用於用 install-local.sh 安裝的版本。先完成進行中的任務，關閉使用中的 Agent，停止 daemon 並備份 AGENT_HOME。若有啟用登入服務，先用舊 CLI 執行 `setup --startup on-demand --yes`。升級不需要清空 inbox 或重新建立資料庫。
 
-確認要替換的是自己安裝的 agent-mesh marketplace，且來源是舊版 `~/.local/share/agent-mesh/plugin-0.1.0`。Claude Code、Codex 在移除 Plugin 後仍會記住這個來源。以下以三者都有安裝為例，只對已安裝的 CLI 執行對應步驟。在新版安裝包解壓目錄執行，確認備份檔名尚未被使用。
+確認要替換的是自己安裝的 agent-mesh marketplace，且來源是舊版 `~/.local/share/agent-mesh/plugin-0.2.0`。Claude Code、Codex 在移除 Plugin 後仍會記住這個來源。以下以三者都有安裝為例，只對已安裝的 CLI 執行對應步驟。在新版安裝包解壓目錄執行，確認備份檔名尚未被使用。
 
 ```sh
 cli="$HOME/.local/bin/agent-mesh"
 "$cli" uninstall claude codex agy --yes
 claude plugin marketplace remove agent-mesh --scope user
 codex plugin marketplace remove agent-mesh
-mv -n "$cli" "$cli.0.1.0"
+mv -n "$cli" "$cli.0.2.0"
 sh install-local.sh
 "$cli" --version
 ```
 
-重新開啟各 CLI，確認 Hook 信任狀態。請原本的 agent「列出 api 的 Codex session」檢查新版 Skill 能否找到指定 repo。只有 0.2.0 以上的 daemon 支援這些操作。
+重新開啟各 CLI，確認 Hook 信任狀態。請原本的 agent「列出所有使用過 Agent Mesh 的 session」檢查本機歷史，再以 discover 檢查未配對行程。0.3.0 的 CLI、daemon 和 Plugin 都要更新。先前未記錄的時間與 PID 會缺少，重新加入後才會取得新資料。

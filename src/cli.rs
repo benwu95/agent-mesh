@@ -147,6 +147,13 @@ enum Command {
         #[arg(long)]
         provider: Option<String>,
     },
+    /// Find local terminal agents without a matching active Mesh PID
+    Discover {
+        #[arg(long)]
+        provider: Option<String>,
+        #[arg(long)]
+        repo: Option<String>,
+    },
     /// Show the calling session
     Whoami,
     /// Inspect a session or peer
@@ -261,6 +268,7 @@ fn request(command: &Command, agent: Option<String>) -> Result<Value> {
     }
     if let Command::Register { provider, .. } | Command::Join { provider, .. } = command {
         let cwd = env::current_dir()?;
+        data["host_pid"] = serde_json::to_value(crate::processes::host_pid(provider))?;
         data["discovered_skills"] = serde_json::to_value(crate::skills::discover(
             provider,
             cwd.to_str().context("non-UTF-8 workspace")?,
@@ -496,7 +504,8 @@ pub async fn run() -> Result<()> {
 
     let watch = matches!(cli.command, Command::Watch { .. });
     let repeat = matches!(cli.command, Command::Watch { once: false });
-    let mut payload = serde_json::to_vec(&request(&cli.command, cli.agent)?)?;
+    let req = request(&cli.command, cli.agent)?;
+    let mut payload = serde_json::to_vec(&req)?;
     payload.push(b'\n');
     loop {
         let mut data = timeout(
@@ -509,6 +518,9 @@ pub async fn run() -> Result<()> {
         )
         .await
         .context("Timed out waiting for the daemon")??;
+        if matches!(cli.command, Command::Discover { .. }) {
+            data = crate::processes::unmatched(crate::processes::discover()?, &data, &req)?;
+        }
         if let Command::List {
             activity: Some(state),
             ..

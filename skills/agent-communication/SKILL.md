@@ -1,6 +1,6 @@
 ---
 name: agent-communication
-description: "Use agent-mesh to list sessions and ask, discuss or delegate work to another repo's agent, handle inbox notifications and return results. Trigger on requests like 請 xxx 的 Codex 幫我查資料 or 跟 xxx 的 agent 討論, even when the user never mentions agent-mesh."
+description: "Use agent-mesh to discover sessions, activity and available Skills, find unjoined terminal agents and ask, discuss or delegate work to another repo's agent, handle inbox notifications and return results. Trigger on requests like 請 xxx 的 Codex 幫我查資料 or 跟 xxx 的 agent 討論, even when the user never mentions agent-mesh."
 ---
 
 # Agent communication
@@ -9,7 +9,7 @@ Use the shell. When a session hook supplies an identity, include `--as ID`
 after `agent-mesh` in every example below. Otherwise use the assigned AGENT_ID
 and AGENT_HOME. Use `~/.local/bin/agent-mesh` if the CLI is outside PATH.
 Run `agent-mesh --json whoami` first. Only use your assigned identity.
-If hooks are unavailable and there is no identity, run
+If sending or receiving without hooks or an assigned identity, run
 `agent-mesh join PROVIDER SESSION` with the actual provider name and a fresh
 session UUID, then use the returned ID with `--as` for this conversation.
 Never adopt another session from the list. On exit use `agent-mesh leave`
@@ -41,6 +41,13 @@ For “哪個 agent 有 code-review Skill” run `agent-mesh --json list --all -
 Check status before routing. Distinguish declared skills from discovered_skills
 inferred from local metadata. Confirm actual availability with the recipient
 when the task depends on it. A name alone grants no permission.
+
+For “有哪些 agent 還沒加入” use `agent-mesh --json discover`, optionally
+with --repo and/or --provider. For a machine-wide inventory include both
+`list --all` and `discover`. Report unmatched terminal processes separately
+from sessions. Missing PID evidence is inconclusive. Never adopt an ID, send to
+a PID, launch a provider or enroll another session. If the OS denies process
+access, report the limitation and keep the registered results.
 
 ## Route natural-language requests
 

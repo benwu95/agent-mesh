@@ -266,7 +266,7 @@ impl Store {
                     r["skills"].clone()
                 };
                 let data = json!({"id":id,"provider":provider,"activity":"unknown","skills":declared,
-                    "discovered_skills":r["discovered_skills"],"wake":field(r,"wake")?,
+                    "host_pid":r["host_pid"],"discovered_skills":r["discovered_skills"],"wake":field(r,"wake")?,
                     "target":r["target"],"workspace":workspace,"repo":repo::root(&workspace),"managed":true,"status":"online",
                     "monitor":r["monitor"],"session":field(r,"session")?,"heartbeat_interval":r["heartbeat_interval"]});
                 let changed=c.execute("INSERT INTO agents(id,profile,remote) VALUES(?,json_set(?,'$.last_seen',unixepoch()),0)
@@ -299,10 +299,16 @@ impl Store {
                 return register(
                     c,
                     json!({"id":id()?,"provider":provider,"status":"registered","activity":"unknown","skills":r["skills"],
-                        "discovered_skills":r["discovered_skills"],"wake":wake,
+                        "host_pid":r["host_pid"],"discovered_skills":r["discovered_skills"],"wake":wake,
                         "target":r["target"],"workspace":workspace,"repo":repo::root(&workspace)}),
                     false,
                 );
+            }
+            "discover" | "repo-discover" => {
+                return Ok(json!(rows(c,
+                    "SELECT json_object('provider',profile->>'provider','host_pid',profile->>'host_pid')
+                     FROM agents WHERE active AND NOT remote AND profile->>'host_pid' IS NOT NULL",
+                    [])?));
             }
             "repo-list" => return Ok(json!(selected()?)),
             "repo-inspect" => return Ok(repo::recipient(r, &selected()?)?.clone()),

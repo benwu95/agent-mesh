@@ -247,8 +247,9 @@ fn four_daemons_exchange_tasks_in_all_twelve_directions() {
             src.ok(&["delegate", dst.id, &format!("from {}", src.id)]);
         }
     }
-    for dst in &nodes {
-        let inbox = dst.ok(&["inbox"]);
+    // Read every request batch before any reply can enter another inbox.
+    let requests = nodes.each_ref().map(|dst| dst.ok(&["inbox"]));
+    for (dst, inbox) in nodes.iter().zip(requests) {
         let messages = inbox.as_array().unwrap();
         assert_eq!(messages.len(), 3);
         for m in messages {

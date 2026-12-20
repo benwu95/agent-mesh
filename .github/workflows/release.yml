@@ -40,6 +40,7 @@ jobs:
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             test "$(target/release/agent-mesh --version)" = "agent-mesh ${GITHUB_REF_NAME#v}"
           fi
+          sh tests/processes.sh
           sh examples/demo.sh
           sh scripts/bundle.sh
           cp "target/release/agent-mesh-$TARGET.tar.gz" .
