@@ -58,7 +58,7 @@ pub fn setup(
     if interactive && !available.is_empty() {
         eprintln!("Detected CLIs: {}", available.join(", "));
         let choice = ask(
-            "Install plugins from GitHub (space-separated CLI names or none)?",
+            "Install plugins (space-separated CLI names or none)?",
             "none",
         )?;
         if choice != "none" {

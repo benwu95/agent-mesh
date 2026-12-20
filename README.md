@@ -6,7 +6,7 @@
 Claude Code    Codex    agy    Copilot    其他能執行 shell 的 agent
       └──────────┴───────┴────────┴───────────┘
                     agent-mesh CLI
-                        │ Unix socket
+                        │ Unix socket / Windows Named Pipe
                  agent-mesh daemon ───── SQLite
                     │       └────── Wake adapter
                     │ A2A 1.0 JSON-RPC
@@ -14,6 +14,24 @@ Claude Code    Codex    agy    Copilot    其他能執行 shell 的 agent
 ```
 
 ## 安裝與第一次使用
+
+### Windows 10 / 11 x64
+
+使用原生 PowerShell，無需 WSL、Git Bash 或 Rust。核對 `agent-mesh-x86_64-pc-windows-msvc.zip` 的 SHA256，將整包解壓到空目錄，從該目錄執行下列指令。若組織政策限制 PowerShell 腳本，先依管理員核准的方式處理。
+
+```powershell
+.\install-local.ps1
+agent-mesh doctor
+agent-mesh list --all
+```
+
+安裝程式會驗證 EXE、安裝到 `%LOCALAPPDATA%\Programs\agent-mesh`，加入使用者 PATH，並從 ZIP 內的 Plugin 目錄安裝 PATH 中找到的 Claude Code、Codex 和 agy。若只需要 CLI 或還沒安裝任何 provider，用 `.\install-local.ps1 -CliOnly`。加上 `-SessionPathOnly` 就只更新目前 PowerShell 的 PATH。重開 terminal 和 provider，檢查 Hook 信任設定。若舊應用程式仍找不到 CLI，請登出再登入。
+
+Windows 請使用 ZIP 的 Plugin。Claude Code 和 Codex Hook 使用 PowerShell，agy 使用 cmd.exe。若平台未啟用 Hook 或使用其他 shell，可在原生 terminal 手動執行 `agent-mesh join codex SESSION`。在另一個 repo 用 `agent-mesh --as ID list --repo 'C:\work\my project'` 查詢已註冊的 session。
+
+預設按需啟動 daemon，資料保存在 `%USERPROFILE%\.agent-mesh`。自訂 AGENT_HOME 時建議指定尚未建立的本機目錄，讓程式建立專用 ACL。請勿直接使用共用資料夾、junction 或符號連結。若已有其他版本，先依 [升級指引](RELEASE.md) 備份和移除。
+
+### macOS / Linux
 
 在 macOS 或 Linux 使用 Claude Code、Codex CLI 或 Antigravity CLI。先安裝並登入想使用的 Agent。已有安裝包時，確認來源和 SHA256SUMS 後在空目錄解開對應的 `agent-mesh-<target>.tar.gz`，執行以下指令。無需 Rust、MCP 或額外模型帳號。
 
@@ -35,7 +53,7 @@ sh install-local.sh
 
 用 `agent-mesh list --all --activity working` 找忙碌的 agent，可改用 `idle` 或 `unknown`。activity 獨立於在線狀態，activity_source 和 activity_at 表示最近一次訊號的來源與時間。Claude Code、Codex、agy 的 Hook 在啟動和 Stop 標為 idle，收到 prompt 或 agy PreInvocation 標為 working。漏掉事件時狀態可能過時，agy 離線依逾時判定。其他 agent 可用 `agent-mesh --as ID activity working` 和 `activity idle` 主動回報，沒有訊號時為 unknown。heartbeat 不會自行變更忙閒狀態。
 
-查詢工作內容可用 `agent-mesh inspect ID`、`list` 或 `watch`。`agent-mesh --as ID activity working '檢查登入流程'` 提供最多 160 字的公開 summary。PreToolUse 只回報最近的工具名稱 tool，下一輪 prompt、Stop 或離線清除該輪摘要與工具。mesh_tasks 列出已讀且尚未結束的委派與前 160 字，包含 A2A 入站任務。可能同時有多個待辦，已讀不代表正在執行。這些資訊供同一 Unix 帳號使用，避免在摘要和委派內放機密。Hook 不會把使用者 prompt、工具參數或私人對話送給 daemon。
+查詢工作內容可用 `agent-mesh inspect ID`、`list` 或 `watch`。`agent-mesh --as ID activity working '檢查登入流程'` 提供最多 160 字的公開 summary。PreToolUse 只回報最近的工具名稱 tool，下一輪 prompt、Stop 或離線清除該輪摘要與工具。mesh_tasks 列出已讀且尚未結束的委派與前 160 字，包含 A2A 入站任務。可能同時有多個待辦，已讀不代表正在執行。這些資訊供同一作業系統帳號使用，避免在摘要和委派內放機密。Hook 不會把使用者 prompt、工具參數或私人對話送給 daemon。
 
 用 `agent-mesh list --all --skill code-review` 比對完整 Skill 名稱。register、join 和原生啟動或 prompt Hook 會更新 discovered_skills。CLI 依 provider 讀取啟動目錄到 repo 根目錄、使用者 Skill 目錄和可確認啟用的 Plugin。Claude 使用 .claude/skills，Codex 和通用 agent 使用 .agents/skills，agy 也讀 .agent/skills，Copilot 也讀 .github/skills 和 .claude/skills。只傳名稱，最多 512 個。`--skill` 明確宣告的 skills 另列，唯有明確宣告的名稱會加入 A2A Agent Card。
 
@@ -43,7 +61,9 @@ sh install-local.sh
 
 ### 偵測尚未加入的本機 agent
 
-問「還有哪些 terminal 的 agent 沒加入 Mesh」或執行 `agent-mesh discover`。可選 `--repo api`、`--provider codex`。按需查看同一 Unix 帳號的互動式 terminal 行程，辨識 claude、codex、agy、copilot、gemini、opencode。以 provider 和啟動 Hook、join 或 register 找到的父行程 PID 比對本機有效身分。只列出未配對的候選，顯示 PID、provider、cwd 和 repo，不讀取命令參數或對話，不會自動加入、投遞或探索遠端 daemon。
+問「還有哪些 terminal 的 agent 沒加入 Mesh」或執行 `agent-mesh discover`。可選 `--repo api`、`--provider codex`。按需查看同一作業系統帳號的互動式 terminal 行程，辨識 claude、codex、agy、copilot、gemini、opencode。以 provider 和啟動 Hook、join 或 register 找到的父行程 PID 比對本機有效身分。只列出未配對的候選，顯示 PID、provider、cwd 和 repo，不讀取命令參數或對話，不會自動加入、投遞或探索遠端 daemon。
+
+Windows 的 `discover` 只辨識同一帳號與登入 session 中符合名稱的 EXE，不會讀取行程記憶體。無法確認是否連接 terminal，可能包含背景行程。未配對行程的 cwd 和 repo 為 null，`discover --repo` 不會列入這些候選。已加入的 session 可正常使用 `list --repo`。
 
 unmatched 可能是未加入、舊版沒有 PID 或無法確認關聯。PID 可能重用，同一行程可有多個 session，同名程式可能誤列。沒有 TTY 或只顯示為 node、shell 的行程可能無法辨識。macOS 透過 ps 和 lsof、Linux 透過 procps 和 /proc 查詢，權限受限時可能缺少 cwd 或無法取得清單。在目標 terminal 啟用 Plugin 並重新開啟，或由該 agent 執行 join，再用 list 確認。
 
@@ -64,9 +84,9 @@ agent-mesh discuss --repo api '討論改用游標分頁的取捨'
 
 repo 名稱使用 Git worktree 根目錄的完整資料夾名稱，區分大小寫。從子目錄啟動時，從該目錄往上找到最近的 .git 目錄或檔案。具有同名 checkout 時改用完整路徑。多人符合時，先以 list 查看 workspace，再指定 provider 或 ID，例如 `agent-mesh discuss --repo ../api codex-SESSION '討論分頁'`。無符合對象時不投遞，也不啟動其他 agent。手動 register 的身分不保證仍在線。
 
-討論中雙方用 `agent-mesh follow-up RECEIVED_ID '意見與追問'` 接續上一則收到的討論訊息，用 `agent-mesh reply RECEIVED_ID '結論'` 結束。用 `agent-mesh thread MESSAGE_ID` 從任一則訊息回看討論。後續針對原收件人，無須重新指定 repo。一般委派則用 status 追蹤。升級至 0.3.0 時請停止舊 daemon，更新 CLI 和各平台 Plugin，再重開 session。
+討論中雙方用 `agent-mesh follow-up RECEIVED_ID '意見與追問'` 接續上一則收到的討論訊息，用 `agent-mesh reply RECEIVED_ID '結論'` 結束。用 `agent-mesh thread MESSAGE_ID` 從任一則訊息回看討論。後續針對原收件人，無須重新指定 repo。一般委派則用 status 追蹤。升級至 0.4.0 時請停止舊 daemon，更新 CLI 和各平台 Plugin，再重開 session。
 
-### GitHub 發行後的原生安裝
+### GitHub 發行後的 macOS / Linux 安裝
 
 在對應 GitHub repo 和 release 可用後，依需要選擇下列入口。第一次執行 Hook 或 launcher 時會尋找現有 CLI，找不到時才下載並驗證 release binary。若平台限制下載或不允許 Hook，請改用安裝包與手動 join。
 
@@ -98,7 +118,7 @@ cargo build --release --locked
 export PATH="$PWD/target/release:$PATH"
 ```
 
-在 terminal A 執行 `agent-mesh daemon`。它會在前景執行，Ctrl-C 停止。預設只開啟本機 Unix socket。在 terminal B 和 C 分別進入各自的工作目錄，指定不同的 ID。
+在 terminal A 執行 `agent-mesh daemon`。它會在前景執行，Ctrl-C 停止。預設只開啟本機 Unix socket 或 Windows Named Pipe。在 terminal B 和 C 分別進入各自的工作目錄，指定不同的 ID。
 
 ```sh
 # B
@@ -218,7 +238,7 @@ agent-mesh --home "$right" --as bob inbox
 
 ## 信任範圍與測試
 
-預設資料在 `~/.agent-mesh`，目錄權限須為 0700。相同 Unix 帳號下的 CLI 共用信任範圍。AGENT_ID 只負責路由，能存取 socket 的程式也能切換身分、設定 peer 與讀取監控內容。請分開部署不同信任範圍。SQLite 以明文儲存歷史。把遠端訊息視為外部輸入，只授予必要的工作目錄與工具權限。
+預設資料在 `~/.agent-mesh`，Unix 目錄權限須為 0700。Windows 使用私人 ACL，Named Pipe 拒絕遠端連線，CLI 核對伺服器的使用者 SID。相同作業系統帳號下的 CLI 共用信任範圍。AGENT_ID 只負責路由，能存取本機 IPC 的程式也能切換身分、設定 peer 與讀取監控內容。請分開部署不同信任範圍。SQLite 以明文儲存歷史。把遠端訊息視為外部輸入，只授予必要的工作目錄與工具權限。
 
 ```sh
 cargo fmt --check
@@ -226,7 +246,7 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-測試需要開啟 Unix socket 與 loopback listener。12 個方向的通訊矩陣使用四個 session 或四個真正的 daemon，provider 行程測試使用替身，不使用模型額度。
+測試需要開啟本機 IPC 與 loopback listener。12 個方向的通訊矩陣使用四個 session 或四個真正的 daemon，provider 行程測試使用替身，不使用模型額度。
 
 ### CLI 安裝與背景服務
 
@@ -236,7 +256,7 @@ cargo test --locked
 
 ### Session 管理
 
-`agent-mesh join claude SESSION` 會在目前目錄建立或恢復 `claude-SESSION`。可用 `--as claude-SESSION` 或 AGENT_ID 指定身分。使用英數、點、底線及連字號，合計最多 64 字元。相同身分不能改綁其他目錄。帶身分的 list、inspect、send、delegate 和 broadcast 預設限制自動註冊的 session 在相同工作目錄互通。管理者不帶身分的 list 和 watch 可檢視全部註冊。這是探索與路由規則，同一 Unix 帳號依舊共用信任範圍。
+`agent-mesh join claude SESSION` 會在目前目錄建立或恢復 `claude-SESSION`。可用 `--as claude-SESSION` 或 AGENT_ID 指定身分。使用英數、點、底線及連字號，合計最多 64 字元。相同身分不能改綁其他目錄。帶身分的 list、inspect、send、delegate 和 broadcast 預設限制自動註冊的 session 在相同工作目錄互通。管理者不帶身分的 list 和 watch 可檢視全部註冊。這是探索與路由規則，同一作業系統帳號依舊共用信任範圍。
 
 `heartbeat` 和一般操作會更新在線時間，`leave` 或逾時後移出在線列表，再次 join 可取回未讀訊息和既有任務。手動 register 的身分不逾時。可用 `[discovery]` 的 `scope = "local"` 允許跨目錄，`[session]` 的 `idle_timeout = 1800` 調整秒數，或以 `auto_cleanup = false` 停用逾時。
 
@@ -276,8 +296,8 @@ agent-mesh doctor
 agent-mesh uninstall claude codex agy --yes
 ```
 
-`install --all` 偵測 PATH 內的三種 CLI。預設下載 GitHub 來源，本機可指定 `--source "$PWD/target/agent-mesh-plugin"`。uninstall 保留共用 CLI、設定與 SQLite。若要移除登入啟動，先用同一個執行檔執行 `agent-mesh setup --startup on-demand --yes`。用 `agent-mesh stop` 停止舊 daemon，之後可移除自己安裝的 CLI。
+`install --all` 偵測 PATH 內的三種 CLI。Windows 預設讀取 CLI 旁的版本化 Plugin 目錄。macOS 和 Linux 預設下載 GitHub 來源，本機可指定 `--source "$PWD/target/agent-mesh-plugin"`。uninstall 保留共用 CLI、設定與 SQLite。若要移除登入啟動，先用同一個執行檔執行 `agent-mesh setup --startup on-demand --yes`。用 `agent-mesh stop` 停止舊 daemon，之後可移除自己安裝的 CLI。
 
-`--startup login` 建立 macOS LaunchAgent 或 Linux systemd user unit，從下次登入生效。登入服務的 PATH 和 token 可能與 shell 不同，依需求使用絕對路徑或手動啟動。修改設定後，若 `restart_required` 為 true，等目前工作完成再停止 daemon，手動與登入模式可用 `agent-mesh daemon` 立即啟動。
+`--startup login` 建立 Windows Task Scheduler 目前使用者的登入工作、macOS LaunchAgent 或 Linux systemd user unit，從下次登入生效。登入服務的 PATH 和 token 可能與 shell 不同，依需求使用絕對路徑或手動啟動。修改設定後，若 `restart_required` 為 true，等目前工作完成再停止 daemon，手動與登入模式可用 `agent-mesh daemon` 立即啟動。
 
 `--scope remote` 允許自動加入的 session 與明確設定的 A2A peer 通訊，本機仍限同一工作目錄。這個選項不會開啟 HTTP。接收入站 A2A 需另外設定 AGENT_TOKEN 並開啟 listener。可參考 [進階設定](examples/advanced.toml)。config 和 doctor 只顯示設定摘要，doctor 不啟動服務。

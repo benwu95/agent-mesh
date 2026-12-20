@@ -90,8 +90,13 @@ pub async fn run(home: &Path, provider: &str, event: &str, start: bool) -> Resul
     let status = rpc(home, json!({"op":"notice","agent":id}), false).await?;
     let mut text = String::new();
     if event == "start" || provider == "codex" || status["count"].as_u64().unwrap_or(0) > 0 {
+        let fallback = if cfg!(windows) {
+            r#"& "$env:LOCALAPPDATA\Programs\agent-mesh\agent-mesh.exe" in PowerShell"#
+        } else {
+            "~/.local/bin/agent-mesh"
+        };
         text = format!(
-            "Your Agent Mesh identity is {id}. Use agent-mesh --as {id} for every mesh command, including list, inbox and reply. If unavailable on PATH use ~/.local/bin/agent-mesh. For requests to ask or discuss with another repo’s agent, use the agent-communication skill and --repo with the requested provider if specified."
+            "Your Agent Mesh identity is {id}. Use agent-mesh --as {id} for every mesh command, including list, inbox and reply. If unavailable on PATH use {fallback}. For requests to ask or discuss with another repo’s agent, use the agent-communication skill and --repo with the requested provider if specified."
         );
     }
     if status["count"].as_u64().unwrap_or(0) > 0 {

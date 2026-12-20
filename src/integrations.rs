@@ -72,6 +72,20 @@ pub fn run(
         !providers.is_empty(),
         "no supported CLI found on PATH (claude, codex, agy)"
     );
+    #[cfg(windows)]
+    let bundled;
+    #[cfg(windows)]
+    let source = if install && source.is_none() {
+        bundled =
+            env::current_exe()?.with_file_name(format!("plugin-{}", env!("CARGO_PKG_VERSION")));
+        ensure!(
+            bundled.is_dir(),
+            "run install-local.ps1 from the Windows ZIP, or specify --source for a Windows plugin directory"
+        );
+        Some(bundled.to_str().context("non-UTF-8 plugin path")?)
+    } else {
+        source
+    };
     let local;
     let github = format!("https://github.com/{REPO}");
     let (marketplace, agy_source) = if let Some(path) = source {
@@ -86,6 +100,11 @@ pub fn run(
                 .iter()
                 .any(|name| local.join(name).exists()),
             "use a clean plugin source from scripts/package.sh"
+        );
+        #[cfg(windows)]
+        ensure!(
+            !local.join("bin/agent-mesh").exists(),
+            "use the Windows plugin directory from the ZIP"
         );
         let path = local.to_str().context("non-UTF-8 source path")?;
         (path, path)

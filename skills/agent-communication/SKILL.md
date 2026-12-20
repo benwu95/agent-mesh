@@ -7,7 +7,10 @@ description: "Use agent-mesh to discover sessions, activity and available Skills
 
 Use the shell. When a session hook supplies an identity, include `--as ID`
 after `agent-mesh` in every example below. Otherwise use the assigned AGENT_ID
-and AGENT_HOME. Use `~/.local/bin/agent-mesh` if the CLI is outside PATH.
+and AGENT_HOME. If the CLI is outside PATH, use `~/.local/bin/agent-mesh` on
+Unix or `& "$env:LOCALAPPDATA\Programs\agent-mesh\agent-mesh.exe"` in native
+Windows PowerShell. Use native paths in --repo, including quoted drive paths.
+On Windows, an unmatched process has no reliable cwd. Never guess its repo.
 Run `agent-mesh --json whoami` first. Only use your assigned identity.
 If sending or receiving without hooks or an assigned identity, run
 `agent-mesh join PROVIDER SESSION` with the actual provider name and a fresh

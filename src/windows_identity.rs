@@ -190,8 +190,8 @@ mod tests {
             create_home(&home).unwrap();
             assert!(is_private(&home).unwrap());
         }
-        let child = home.join("child");
-        std::fs::create_dir(&child).unwrap();
-        assert!(is_private(&child).unwrap());
+        let state = home.join("state");
+        std::fs::write(&state, b"private").unwrap();
+        assert!(!is_private(&state).unwrap());
     }
 }

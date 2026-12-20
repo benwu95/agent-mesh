@@ -146,7 +146,7 @@ enum Command {
         #[arg(long)]
         provider: Option<String>,
     },
-    /// Find local terminal agents without a matching active Mesh PID
+    /// Find local agent processes without a matching active Mesh PID
     Discover {
         #[arg(long)]
         provider: Option<String>,

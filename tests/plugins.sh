@@ -22,8 +22,8 @@ mkdir -p "$TMPDIR" "$CODEX_HOME" "$CLAUDE_CONFIG_DIR" "$HOME/.local/bin"
 sh "$tmp/install-local.sh"
 claude plugin validate "$root" --strict --json
 agy plugin validate "$root" --strict --json
-for plugin in "$CLAUDE_CONFIG_DIR/plugins/cache/agent-mesh/agent-mesh/0.3.0" \
-              "$CODEX_HOME/plugins/cache/agent-mesh/agent-mesh/0.3.0" \
+for plugin in "$CLAUDE_CONFIG_DIR/plugins/cache/agent-mesh/agent-mesh/0.4.0" \
+              "$CODEX_HOME/plugins/cache/agent-mesh/agent-mesh/0.4.0" \
               "$HOME/.gemini/config/plugins/agent-mesh"; do
     for item in skills/agent-communication/SKILL.md bin/agent-mesh install.sh integrations/claude.json integrations/codex.json hooks.json; do
         cmp "$root/$item" "$plugin/$item"
@@ -35,8 +35,8 @@ echo 'Three native plugin installs passed'
 mv "$root" "$tmp/moved"
 cli="$HOME/.local/bin/agent-mesh"
 "$cli" setup --notifications passive --yes
-claude="$CLAUDE_CONFIG_DIR/plugins/cache/agent-mesh/agent-mesh/0.3.0"
-codex="$CODEX_HOME/plugins/cache/agent-mesh/agent-mesh/0.3.0"
+claude="$CLAUDE_CONFIG_DIR/plugins/cache/agent-mesh/agent-mesh/0.4.0"
+codex="$CODEX_HOME/plugins/cache/agent-mesh/agent-mesh/0.4.0"
 agy="$HOME/.gemini/config/plugins/agent-mesh"
 git init -q "$tmp/service"
 printf '{"session_id":"one","cwd":"%s"}' "$tmp" | sh "$claude/bin/agent-mesh" hook claude start | grep -F -- '--as claude-one'
