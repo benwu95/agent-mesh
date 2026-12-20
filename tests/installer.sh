@@ -23,6 +23,16 @@ cat > "$tmp/mock/curl" <<'SH'
 set -eu
 while [ "$1" != --output ]; do shift; done
 base=https://github.com/benwu95/agent-mesh/releases/download/v0.4.0
+echo "$3" >> "$HOME/requests"
+case "${3##*/}:${FAILURE:-}" in
+    SHA256SUMS:404) printf 404; exit 0 ;;
+    SHA256SUMS:partial) printf error > "$2"; printf 404; exit 0 ;;
+    SHA256SUMS:empty) : > "$2"; printf 200; exit 0 ;;
+    SHA256SUMS:missing) printf 200; exit 0 ;;
+    SHA256SUMS:network) exit 6 ;;
+    "$ASSET:binary") printf 404; exit 0 ;;
+esac
+printf 200
 case "$3" in
     "$base/SHA256SUMS") printf '%s  %s\n' "$DIGEST" "$ASSET" > "$2" ;;
     "$base/$ASSET") cp "$HOME/release" "$2" ;;
@@ -49,6 +59,46 @@ Darwin x86_64 agent-mesh-x86_64-apple-darwin
 TARGETS
 
 export OS=Darwin ARCH=arm64 ASSET=agent-mesh-aarch64-apple-darwin
+for failure in 404 partial empty missing network binary; do
+    : > "$HOME/requests"
+    if FAILURE=$failure sh install.sh 2>"$tmp/error"; then exit 1; fi
+    case "$failure" in
+        binary) file=$ASSET; requests=2 ;;
+        *) file=SHA256SUMS; requests=1 ;;
+    esac
+    test "$(wc -l < "$HOME/requests")" -eq "$requests"
+    grep -F "download failed" "$tmp/error" | grep -F "/v0.4.0/$file" >/dev/null
+    if grep -E 'awk:|missing or duplicate checksum' "$tmp/error"; then exit 1; fi
+    cmp "$HOME/release" "$installed"
+done
+
+repo="$tmp/source tree"
+mkdir -p "$repo/src"
+cp install.sh "$repo/"
+touch "$repo/Cargo.toml" "$repo/Cargo.lock" "$repo/src/main.rs"
+cat > "$tmp/mock/cargo" <<'SH'
+#!/bin/sh
+set -eu
+test -f Cargo.lock
+test "$1" = build
+if [ "${FAILURE:-}" = build ]; then exit 1; fi
+case " $* " in *" --locked "*) ;; *) exit 1 ;; esac
+case " $* " in *" --release "*) ;; *) exit 1 ;; esac
+mkdir -p target/release
+cp "$HOME/release" target/release/agent-mesh
+SH
+chmod +x "$tmp/mock/cargo"
+: > "$HOME/requests"
+rm "$installed"
+(cd "$tmp" && sh "$repo/install.sh" --local)
+cmp "$HOME/release" "$installed"
+if FAILURE=build sh "$repo/install.sh" --local; then exit 1; fi
+if sh "$tmp/plugin/install.sh" --local 2>"$tmp/error"; then exit 1; fi
+grep -F 'source checkout' "$tmp/error" >/dev/null
+if sh install.sh --typo 2>"$tmp/error"; then exit 1; fi
+grep -F 'usage:' "$tmp/error" >/dev/null
+test ! -s "$HOME/requests"
+cmp "$HOME/release" "$installed"
 printf '\n# tampered\n' >> "$HOME/release"
 if sh install.sh; then exit 1; fi
 test "$("$installed" --version)" = "agent-mesh 0.4.0"

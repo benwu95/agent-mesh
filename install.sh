@@ -6,6 +6,11 @@ base="https://github.com/benwu95/agent-mesh/releases/download/v$version"
 
 fail() { echo "agent-mesh: $*" >&2; exit 1; }
 
+case "$#:${1:-}" in
+    0:|1:--local) ;;
+    *) fail "usage: sh install.sh [--local]" ;;
+esac
+
 case $(uname -s) in
     Darwin) os=apple-darwin ;;
     Linux) os=unknown-linux-gnu ;;
@@ -30,20 +35,31 @@ trap 'rm -rf "$tmp"' EXIT
 trap 'exit 1' INT TERM HUP
 
 download() {
-    curl -q --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-        --connect-timeout 10 --max-time 180 --retry 2 --output "$tmp/$1" "$base/$1"
+    if ! http=$(curl -q --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+        --connect-timeout 10 --max-time 180 --retry 2 --write-out '%{http_code}' \
+        --output "$tmp/$1" "$base/$1") || [ "$http" != 200 ] || [ ! -s "$tmp/$1" ]; then
+        fail "download failed: $base/$1 (HTTP ${http:-unknown}). Check the release or run 'sh install.sh --local' from a source checkout."
+    fi
 }
 
-download SHA256SUMS
-expected=$(awk -v file="$asset" '$2 == file { print $1; count++ } END { if (count != 1) exit 1 }' \
-    "$tmp/SHA256SUMS") || fail "missing or duplicate checksum for $asset"
-download "$asset"
-if command -v sha256sum >/dev/null 2>&1; then
-    digest=$(sha256sum < "$tmp/$asset")
+if [ "${1:-}" = --local ]; then
+    cd "$(dirname "$0")"
+    [ -f Cargo.toml ] && [ -f Cargo.lock ] && [ -f src/main.rs ] || fail "--local requires the agent-mesh source checkout"
+    command -v cargo >/dev/null 2>&1 || fail "--local requires Rust and Cargo"
+    cargo build --release --locked --bin agent-mesh --target-dir target
+    cp target/release/agent-mesh "$tmp/$asset"
 else
-    digest=$(shasum -a 256 < "$tmp/$asset")
+    download SHA256SUMS
+    expected=$(awk -v file="$asset" '$2 == file { print $1; count++ } END { if (count != 1) exit 1 }' \
+        "$tmp/SHA256SUMS") || fail "missing or duplicate checksum for $asset"
+    download "$asset"
+    if command -v sha256sum >/dev/null 2>&1; then
+        digest=$(sha256sum < "$tmp/$asset")
+    else
+        digest=$(shasum -a 256 < "$tmp/$asset")
+    fi
+    [ "$expected" = "${digest%% *}" ] || fail "checksum mismatch for $asset"
 fi
-[ "$expected" = "${digest%% *}" ] || fail "checksum mismatch for $asset"
 chmod 700 "$tmp/$asset"
 [ "$("$tmp/$asset" --version)" = "agent-mesh $version" ] || fail "unexpected binary version"
 mv -f "$tmp/$asset" "$dest"

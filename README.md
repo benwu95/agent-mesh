@@ -33,6 +33,13 @@ Windows 請使用 ZIP 的 Plugin。Claude Code 和 Codex Hook 使用 PowerShell�
 
 ### macOS / Linux
 
+本機開發者可從 repo 根目錄直接安裝 CLI，需有 Rust stable 與 C compiler。要安裝 Plugin 請使用下方的安裝包流程。
+
+```sh
+sh install.sh --local
+~/.local/bin/agent-mesh --version
+```
+
 在 macOS 或 Linux 使用 Claude Code、Codex CLI 或 Antigravity CLI。先安裝並登入想使用的 Agent。已有安裝包時，確認來源和 SHA256SUMS 後在空目錄解開對應的 `agent-mesh-<target>.tar.gz`，執行以下指令。無需 Rust、MCP 或額外模型帳號。
 
 ```sh
@@ -250,7 +257,7 @@ cargo test --locked
 
 ### CLI 安裝與背景服務
 
-發行版本可在 macOS 與 glibc Linux 的 arm64、x86_64 執行 `sh install.sh`，從 GitHub Release 下載對應版本，核對 SHA256SUMS 後安裝到 `~/.local/bin/agent-mesh`。從原始碼建置不需下載 release。
+在 macOS 或 glibc Linux（arm64、x86_64），`sh install.sh` 預設從 GitHub Release 下載對應版本，即使在 repo 內也一樣。安裝程式會核對 SHA256SUMS 與版本，下載失敗時保留現有 CLI。開發者在原始碼目錄執行 `sh install.sh --local`，用 Cargo 依 Cargo.lock 建置，目前版本無須先發布。首次建置可能需要下載 Rust 相依套件。兩種方式都只安裝 CLI 到 `~/.local/bin/agent-mesh`。
 
 第一次連線會按需啟動本機 daemon，閒置 1800 秒後停止。`agent-mesh --no-start list` 僅查詢執行中的服務，`agent-mesh stop` 停止服務。若要完全手動管理，在 config.toml 的 `[daemon]` 設定 `startup = "manual"`。前景 `agent-mesh daemon` 不會因閒置自動停止。只有手動加上 `--listen` 或設定 `[a2a]` 的 `enabled = true` 才會開啟 HTTP。
 
@@ -272,7 +279,7 @@ codex plugin add agent-mesh@agent-mesh
 agy plugin install "$src"
 ```
 
-三個 Plugin 讀取同一份 Skill。安裝後重新啟動對應 CLI。如尚未發布 GitHub Release，先用 `cargo install --locked --path .`，確保 CLI 位於 PATH。可用 `sh tests/plugins.sh` 在暫存 HOME 驗證三個安裝器，需先完成 release build。
+三個 Plugin 讀取同一份 Skill。安裝後重新啟動對應 CLI。如尚未發布 GitHub Release，先用 `sh install.sh --local`，確保 `~/.local/bin` 位於 PATH。可用 `sh tests/plugins.sh` 在暫存 HOME 驗證三個安裝器，需先完成 release build。
 
 ### 通知與權限
 
