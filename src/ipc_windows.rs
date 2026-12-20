@@ -1,28 +1,29 @@
 pub use crate::windows_identity::{create_home, is_private};
 use crate::windows_identity::{current_sid, user_sid, with_private_acl};
 use std::{
+    env,
     hash::{DefaultHasher, Hash, Hasher},
     io,
     os::windows::{
+        ffi::OsStrExt,
         io::{AsRawHandle, FromRawHandle, OwnedHandle},
-        process::CommandExt,
     },
     path::Path,
-    process::Command,
+    ptr::null,
     time::Duration,
 };
 use tokio::net::windows::named_pipe::{
     ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions,
 };
 use windows_sys::Win32::{
-    Foundation::{
-        ERROR_BROKEN_PIPE, ERROR_NO_DATA, ERROR_PIPE_BUSY, HANDLE_FLAG_INHERIT,
-        SetHandleInformation,
-    },
-    Storage::FileSystem::{FILE_TYPE_PIPE, GetFileType},
+    Foundation::{ERROR_BROKEN_PIPE, ERROR_NO_DATA, ERROR_PIPE_BUSY, WAIT_OBJECT_0, WAIT_TIMEOUT},
     System::{
         Pipes::{GetNamedPipeServerProcessId, WaitNamedPipeW},
-        Threading::{CREATE_NO_WINDOW, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
+        Threading::{
+            CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, OpenProcess,
+            PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, STARTUPINFOW,
+            WaitForSingleObject,
+        },
     },
 };
 
@@ -45,25 +46,68 @@ pub fn running(home: &Path) -> bool {
     unsafe { WaitNamedPipeW(wide.as_ptr(), 1) != 0 }
 }
 
-pub fn background(cmd: &mut Command) -> io::Result<()> {
-    // Stdio::null replaces the child's standard streams but CreateProcess can still
-    // inherit the original pipe handles, keeping the caller's capture open.
-    for handle in [
-        io::stdin().as_raw_handle(),
-        io::stdout().as_raw_handle(),
-        io::stderr().as_raw_handle(),
-    ] {
-        if unsafe { GetFileType(handle) } == FILE_TYPE_PIPE
-            && unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) } == 0
-        {
-            return Err(io::Error::last_os_error());
-        }
+fn daemon_environment(home: &Path) -> Vec<u16> {
+    let mut vars: Vec<_> = env::vars_os()
+        .filter(|(key, _)| {
+            !key.eq_ignore_ascii_case("AGENT_ID") && !key.eq_ignore_ascii_case("AGENT_HOME")
+        })
+        .collect();
+    vars.push(("AGENT_HOME".into(), home.as_os_str().into()));
+    vars.sort_by_cached_key(|(key, _)| key.to_ascii_uppercase());
+    let mut block = Vec::new();
+    for (key, value) in vars {
+        block.extend(key.encode_wide());
+        block.push(b'=' as u16);
+        block.extend(value.encode_wide());
+        block.push(0);
     }
-    cmd.creation_flags(CREATE_NO_WINDOW);
-    if let Some(root) = std::env::var_os("SystemRoot") {
-        cmd.current_dir(root);
+    block.push(0);
+    block
+}
+
+pub fn spawn_daemon(home: &Path) -> io::Result<impl FnMut() -> io::Result<bool>> {
+    // A shell can pass additional duplicates of its output pipe. Replacing only
+    // the three standard streams leaves the shell waiting for EOF until shutdown.
+    let exe = env::current_exe()?;
+    let root = env::var_os("SystemRoot").ok_or_else(|| io::Error::other("SystemRoot is unset"))?;
+    let mut command: Vec<_> = "agent-mesh daemon --on-demand"
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    let environment = daemon_environment(home);
+    let startup = STARTUPINFOW {
+        cb: size_of::<STARTUPINFOW>() as u32,
+        ..Default::default()
+    };
+    let mut info = PROCESS_INFORMATION::default();
+    // Use the absolute image path and a fixed command line. The selected home
+    // travels in the double-NUL-terminated environment, never through a shell.
+    let created = unsafe {
+        CreateProcessW(
+            crate::windows_identity::wide(&exe).as_ptr(),
+            command.as_mut_ptr(),
+            null(),
+            null(),
+            0,
+            CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+            environment.as_ptr().cast(),
+            crate::windows_identity::wide(Path::new(&root)).as_ptr(),
+            &startup,
+            &mut info,
+        )
+    };
+    if created == 0 {
+        return Err(io::Error::last_os_error());
     }
-    Ok(())
+    let _thread = unsafe { OwnedHandle::from_raw_handle(info.hThread) };
+    let process = unsafe { OwnedHandle::from_raw_handle(info.hProcess) };
+    Ok(
+        move || match unsafe { WaitForSingleObject(process.as_raw_handle(), 0) } {
+            WAIT_OBJECT_0 => Ok(true),
+            WAIT_TIMEOUT => Ok(false),
+            _ => Err(io::Error::last_os_error()),
+        },
+    )
 }
 
 fn verify_server(client: &Client) -> io::Result<()> {

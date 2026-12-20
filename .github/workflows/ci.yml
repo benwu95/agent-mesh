@@ -71,6 +71,7 @@ jobs:
         timeout-minutes: 12
       - run: cargo build --release --locked
       - name: Build and verify the native Windows package
+        timeout-minutes: 3
         shell: pwsh
         run: |
           $name = 'agent-mesh-x86_64-pc-windows-msvc'
@@ -79,6 +80,7 @@ jobs:
           if ($env:GITHUB_REF_TYPE -eq 'tag' -and "v$($version.Split(' ')[1])" -ne $env:GITHUB_REF_NAME) { throw 'Version mismatch' }
           .\scripts\package-windows.ps1
           .\tests\installer-windows.ps1
+          if ($LASTEXITCODE) { throw 'Windows installer checks failed' }
           Copy-Item .\target\release\agent-mesh.exe "$name.exe"
           Copy-Item ".\target\release\$name.zip" .
       - if: github.ref_type == 'tag'

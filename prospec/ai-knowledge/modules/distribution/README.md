@@ -16,7 +16,7 @@
 | `src/integrations.rs` | Detect native CLIs and run provider commands. |
 | `src/marketplace.rs` | Lock, stage and publish the local marketplace. |
 | `src/migration.rs` | Migrate registrations and identify old packages. |
-| `.github/workflows/ci.yml` | Test all five native targets for PRs, main and the release workflow. |
+| `.github/workflows/ci.yml` | Test all five native targets for PRs, main and the release workflow. Bound the Windows installer step separately. |
 | `.github/workflows/release.yml` | Reuse CI and publish verified artifacts on version tags. |
 
 ## Public API

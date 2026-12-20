@@ -14,7 +14,7 @@
 | `tests/shell.rs` | Verify shell wrappers and argument forwarding. |
 | `tests/installer.sh` | Simulate latest and pinned release downloads, failed redirects and version-pinned plugin bootstrap. |
 | `tests/setup.sh` | Check Unix setup and compare installed documentation with both language versions, as on Windows. |
-| `tests/installer-windows.ps1` | Exercise the Windows ZIP and generated hooks. |
+| `tests/installer-windows.ps1` | Exercise the Windows ZIP and distinguish a blocked hook process from a leaked output pipe. |
 | `tests/plugins.sh` | Check plugin installs and synthetic sessions. |
 | `tests/upgrade.sh` | Upgrade an older marketplace and check registrations. |
 

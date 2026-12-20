@@ -5,7 +5,7 @@ use std::{
         process::CommandExt,
     },
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
 };
 use tokio::net::{UnixListener, UnixStream};
 
@@ -28,9 +28,19 @@ pub fn running(home: &Path) -> bool {
     home.join("agent.sock").exists()
 }
 
-pub fn background(cmd: &mut Command) -> io::Result<()> {
-    cmd.current_dir("/").process_group(0);
-    Ok(())
+pub fn spawn_daemon(home: &Path) -> io::Result<impl FnMut() -> io::Result<bool>> {
+    let mut child = Command::new(std::env::current_exe()?)
+        .current_dir("/")
+        .process_group(0)
+        .arg("--home")
+        .arg(home)
+        .args(["daemon", "--on-demand"])
+        .env_remove("AGENT_ID")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    Ok(move || Ok(child.try_wait()?.is_some()))
 }
 
 pub async fn connect(home: &Path) -> io::Result<Client> {

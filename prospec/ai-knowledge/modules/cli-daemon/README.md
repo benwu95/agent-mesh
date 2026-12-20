@@ -10,7 +10,7 @@
 | `src/cli.rs` | Defines clap commands, serializes requests and renders replies. |
 | `src/main.rs` | Locks the home, accepts requests and schedules wake and polling jobs. |
 | `src/ipc.rs` | Implements Unix socket transport and private directory checks. |
-| `src/ipc_windows.rs` | Verifies named pipe ownership and prevents the background daemon from retaining caller pipes. |
+| `src/ipc_windows.rs` | Verifies named pipe ownership. Launches the daemon with no inherited handles and the selected absolute `AGENT_HOME`. |
 | `src/manage.rs` | Inspects configuration and applies setup choices. |
 | `src/shell.rs` | Prints shell functions for launching managed providers. |
 

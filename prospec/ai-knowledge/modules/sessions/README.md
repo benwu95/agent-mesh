@@ -12,7 +12,7 @@
 | `src/presence.rs` | Signal expiry and reconciliation with host observations. |
 | `src/processes.rs` | Host ancestry, lifetime tokens and process discovery. |
 | `src/processes/windows.rs` | Windows process snapshots and exit checks. |
-| `src/windows_identity.rs` | Windows user SIDs and private ACLs for local resources. |
+| `src/windows_identity.rs` | Windows user SIDs, private ACLs and UTF-16 paths shared with IPC. |
 
 ## Public API
 - `Store::open(home)` initializes the database and fails unconfirmed outbound tasks after restart.

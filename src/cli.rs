@@ -321,10 +321,7 @@ fn request(command: &Command, agent: Option<String>) -> Result<Value> {
 }
 
 async fn connect(home: &Path, start: bool) -> Result<crate::ipc::Client> {
-    use std::{
-        io::ErrorKind,
-        process::{Command, Stdio},
-    };
+    use std::io::ErrorKind;
     match crate::ipc::connect(home).await {
         Ok(stream) => return Ok(stream),
         Err(e)
@@ -343,23 +340,14 @@ async fn connect(home: &Path, start: bool) -> Result<crate::ipc::Client> {
         !providers.manual(),
         "on-demand startup disabled. Start agent-mesh daemon"
     );
-    let mut command = Command::new(env::current_exe()?);
-    crate::ipc::background(&mut command).context("prepare background daemon")?;
-    let mut child = command
-        .arg("--home")
-        .arg(std::path::absolute(home)?)
-        .args(["daemon", "--on-demand"])
-        .env_remove("AGENT_ID")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
+    let absolute_home = std::path::absolute(home)?;
+    let mut exited = crate::ipc::spawn_daemon(&absolute_home)?;
     for attempt in 0..150 {
         sleep(Duration::from_millis(20)).await;
         if let Ok(stream) = crate::ipc::connect(home).await {
             return Ok(stream);
         }
-        if attempt > 25 && child.try_wait()?.is_some() {
+        if attempt > 25 && exited()? {
             break;
         }
     }

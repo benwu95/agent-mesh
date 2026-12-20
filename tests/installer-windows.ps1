@@ -20,12 +20,24 @@ function Test-StartHook($command, $name) {
             $info.ArgumentList.Add($arg)
         }
     }
+    Write-Host "Testing $name SessionStart"
     $child = [Diagnostics.Process]::Start($info)
-    $child.StandardInput.WriteLine((@{cwd=$work;session_id='one';conversationId='one'} | ConvertTo-Json -Compress))
-    $child.StandardInput.Close()
-    $reply = $child.StandardOutput.ReadToEnd()
-    $child.WaitForExit()
-    if ($child.ExitCode -or !$reply.Contains("--as $name-one")) { throw "$name hook failed $reply" }
+    try {
+        $output = $child.StandardOutput.ReadToEndAsync()
+        $child.StandardInput.WriteLine((@{cwd=$work;session_id='one';conversationId='one'} | ConvertTo-Json -Compress))
+        $child.StandardInput.Close()
+        if (!$child.WaitForExit(30000)) {
+            $child.Kill($true)
+            throw "$name hook did not exit within 30 seconds"
+        }
+        if (!$output.Wait(5000)) { throw "$name hook exited but its output pipe remained open" }
+        if ($child.ExitCode -or !$output.Result.Contains("--as $name-one")) {
+            throw "$name hook failed $($output.Result)"
+        }
+        Write-Host "$name SessionStart passed"
+    } finally {
+        $child.Dispose()
+    }
 }
 try {
     [IO.Compression.ZipFile]::ExtractToDirectory($zip, $stage)
@@ -47,6 +59,7 @@ try {
     }
     if (Test-Path -LiteralPath $dir) { throw 'Installer wrote before verifying checksum' }
     [IO.File]::WriteAllText($checker, $good)
+    Write-Host "Testing CLI installation and marketplace migration"
     & $installer -SessionPathOnly -CliOnly
     if (!(Test-Path -LiteralPath $exe) -or (Get-ChildItem -LiteralPath $dir -Directory)) { throw 'CLI-only failed' }
     if ($dir -notin ($env:Path -split ';')) { throw 'Missing PATH entry' }
@@ -102,6 +115,7 @@ fn main() {
     foreach ($registration in $known, $config) {
         if ([IO.File]::ReadAllText($registration).Contains('plugin-0.4.0')) { throw 'Legacy registration still active' }
     }
+    Write-Host "Testing shell integration and packaged files"
     $shellTest = @'
 $ErrorActionPreference = 'Stop'
 agent-mesh shell init powershell --provider agy | Out-String | Invoke-Expression
@@ -142,6 +156,7 @@ if ($LASTEXITCODE -or $result.id -ne 'agent-mesh@agent-mesh') { throw 'Native ar
         }
         $hooks = Get-Content -Raw -LiteralPath (Join-Path $plugin 'hooks.json') | ConvertFrom-Json
         Test-StartHook $hooks.'agent-mesh'.SessionStart[0].command 'agy'
+        Write-Host "Testing session registration and IPC"
         if ((& $exe --json list | ConvertFrom-Json).Count -ne 3) { throw 'Missing sessions' }
         & $exe --as claude-one send codex-one 'native message'
         if ($LASTEXITCODE -or !((& $exe --as codex-one --json inbox) -match 'native message')) { throw 'IPC failed' }
@@ -163,3 +178,6 @@ if ($LASTEXITCODE -or $result.id -ne 'agent-mesh@agent-mesh') { throw 'Native ar
     $env:LOCALAPPDATA, $env:Path, $env:AGENT_HOME, $env:USERPROFILE, $env:AGENT_ID, $env:AGENT_MESH_WAKE, $env:CLAUDE_CONFIG_DIR, $env:CODEX_HOME = $saved
     if ([IO.Directory]::Exists($work)) { [IO.Directory]::Delete($work, $true) }
 }
+Write-Host 'Windows installer checks passed'
+# The final negative test intentionally runs a native command that fails.
+exit 0
