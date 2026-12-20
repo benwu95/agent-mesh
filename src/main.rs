@@ -16,6 +16,7 @@ mod processes;
 mod remote;
 mod repo;
 mod runtime;
+mod shell;
 mod skills;
 mod store;
 mod wake;

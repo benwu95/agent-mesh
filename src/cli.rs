@@ -104,6 +104,9 @@ enum Command {
         #[arg(long)]
         headless: bool,
     },
+    /// Generate opt-in shell integration for managed agents
+    #[command(subcommand)]
+    Shell(crate::shell::Shell),
     /// Stop the daemon for this home
     Stop,
     /// Print the shared agent-communication Skill without contacting a daemon
@@ -472,12 +475,16 @@ pub async fn run() -> Result<()> {
     {
         return crate::installer::package(*cli_only, *all, providers);
     }
-    if matches!(cli.command, Command::Skill) {
-        let skill = include_str!("../skills/agent-communication/SKILL.md");
+    let output = match &cli.command {
+        Command::Skill => Some(include_str!("../skills/agent-communication/SKILL.md").to_owned()),
+        Command::Shell(shell) => Some(shell.script()),
+        _ => None,
+    };
+    if let Some(output) = output {
         if cli.json {
-            println!("{}", serde_json::to_string(skill)?);
+            println!("{}", serde_json::to_string(&output)?);
         } else {
-            print!("{skill}");
+            print!("{output}");
         }
         return Ok(());
     }

@@ -26,7 +26,7 @@ if [ "${PROBE:-}" = hook ]; then
     case " $* " in *" --max-time 22 --retry 0 "*) ;; *) exit 1 ;; esac
 fi
 while [ "$1" != --output ]; do shift; done
-base=https://github.com/benwu95/agent-mesh/releases/download/v0.5.3
+base=https://github.com/benwu95/agent-mesh/releases/download/v0.6.0
 echo "$3" >> "$HOME/requests"
 case "${3##*/}:${FAILURE:-}" in
     SHA256SUMS:404) printf 404; exit 0 ;;
@@ -46,7 +46,7 @@ SH
 cat > "$HOME/release" <<'SH'
 #!/bin/sh
 case "$1" in
-    --version) echo 'agent-mesh 0.5.3' ;;
+    --version) echo 'agent-mesh 0.6.0' ;;
     hook) cat ;;
     *) printf '%s\n' "$@" ;;
 esac
@@ -75,7 +75,7 @@ for failure in 404 partial empty missing network binary; do
         *) file=SHA256SUMS; requests=1 ;;
     esac
     test "$(wc -l < "$HOME/requests")" -eq "$requests"
-    grep -F "download failed" "$tmp/error" | grep -F "/v0.5.3/$file" >/dev/null
+    grep -F "download failed" "$tmp/error" | grep -F "/v0.6.0/$file" >/dev/null
     if grep -E 'awk:|missing or duplicate checksum' "$tmp/error"; then exit 1; fi
     cmp "$HOME/release" "$installed"
 done
@@ -113,17 +113,17 @@ test ! -s "$HOME/requests"
 cmp "$HOME/release" "$installed"
 printf '\n# tampered\n' >> "$HOME/release"
 if sh install.sh --cli-only; then exit 1; fi
-test "$("$installed" --version)" = "agent-mesh 0.5.3"
+test "$("$installed" --version)" = "agent-mesh 0.6.0"
 if cmp -s "$HOME/release" "$installed"; then exit 1; fi
 test "$(sh bin/agent-mesh 'two words' --json)" = "$(printf 'two words\n--json')"
 mv "$installed" "$tmp/mock/agent-mesh"
-test "$(sh bin/agent-mesh --version)" = "agent-mesh 0.5.3"
-test "$(PATH="$PWD/bin:$PATH" sh bin/agent-mesh --version)" = "agent-mesh 0.5.3"
+test "$(sh bin/agent-mesh --version)" = "agent-mesh 0.6.0"
+test "$(PATH="$PWD/bin:$PATH" sh bin/agent-mesh --version)" = "agent-mesh 0.6.0"
 test ! -f "$installed"
 mv "$tmp/mock/agent-mesh" "$HOME/release"
-test "$(sh "$tmp/plugin/bin/agent-mesh" --version)" = "agent-mesh 0.5.3"
+test "$(sh "$tmp/plugin/bin/agent-mesh" --version)" = "agent-mesh 0.6.0"
 rm "$installed"
-test "$(PATH="$PWD/bin:$PATH" sh bin/agent-mesh --version)" = "agent-mesh 0.5.3"
+test "$(PATH="$PWD/bin:$PATH" sh bin/agent-mesh --version)" = "agent-mesh 0.6.0"
 test -x "$installed"
 rm "$installed"
 wrapper="$tmp/plugin/bin/agent-mesh"

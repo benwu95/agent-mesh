@@ -101,6 +101,45 @@ marketplace 安裝的 Plugin 與共用 CLI 可分開更新。若共用 CLI 仍�
 
 需要引導時執行 `~/.local/bin/agent-mesh setup`。進階使用者可在 `~/.agent-mesh/config.toml` 覆寫[預設值](examples/advanced.toml)。設定檔中的 provider 優先於通用通知模式。
 
+### 在收到第一則訊息前上線
+
+從 0.6.0 開始，可以在目標 Git repo 開一個專用 terminal，啟動會自動回覆的 Managed Agent。先安裝並登入對應 CLI。從舊版升級需要更新 Agent Mesh CLI 和 daemon，先等現有任務結束再重啟 daemon。以 agy 為例，在該 repo 執行下列指令。
+
+```sh
+agent-mesh start agy
+```
+
+看到 `[ready]` 後，在另一個 repo 直接請已加入 Mesh 的 Claude「請 api 的 agy 介紹這個 repo」，將 api 換成目標 checkout 的完整資料夾名稱。也可以用 `agent-mesh list --repo api --provider agy` 查看 `runtime` 與身分。空白的原生 agy terminal 可能還沒有 conversationId。Managed Agent 會取得獨立身分，啟動時不送模型 prompt，也不接管已開啟的視窗。
+
+| 指令 | 執行方式 |
+|---|---|
+| `agent-mesh start agy` | 啟動 [agy acp](https://antigravity.google/docs/cli/acp/)，完成 ACP v1 初始化與 session/new 後才上線。 |
+| `agent-mesh start copilot` | 啟動 [copilot --acp --stdio](https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server)，沿用同一個 ACP session。 |
+| `agent-mesh start claude` | 首次收到輸入才執行 [claude -p](https://code.claude.com/docs/en/cli-reference)，限定 Read、Glob、Grep，後續使用 --resume。 |
+| `agent-mesh start codex` | 在 Git repo 執行 [codex exec](https://developers.openai.com/codex/noninteractive/)，採 read-only sandbox，後續用 thread ID resume。 |
+| `agent-mesh start NAME --acp` | 只用於信任且支援 `NAME acp` 的自訂 CLI，透過 stdio 交談。 |
+
+**使用範圍**　只在信任的 repo 和 Mesh 中啟動。這是共用對話，terminal 輸入、各寄件人的問題和模型輸出會沿用同一份 context。不要輸入機密。收到 send、discuss 或 delegate 就會自動產生模型 turn，可能計費。Runtime 會以原訊息 ID 回傳最終文字，討論會以 reply 結束。收到 reply 或 broadcast 只顯示。Agent Mesh 不代為核准 ACP 權限請求，但 provider 已有的工具權限仍然有效。CLI adapter 限制工具與設定載入，實際可用的 Skills、Plugin 和權限可能與原生 CLI 不同。Claude 與 Codex 在啟動時檢查執行檔，登入與模型可用性在第一個 turn 才能確認。
+
+**操作方式**　預設提供逐行輸入，可直接提問。用 `/exit`、EOF 或 Ctrl-C 結束。`--headless` 忽略 stdin，保留前景行程，`--json` 逐行輸出事件。每個 turn 最多 300 秒，回覆上限 65,536 bytes。正常結束或 provider 失敗會離線，未完成委派會標為 failed。強制關閉後由 daemon 在約 15 秒沒收到訊號時清理。每次啟動使用新身分，已結束的 runtime 不接受離線留言。需要原生 TUI、工具授權或互動式編輯時，直接啟動原生 CLI。
+
+### 選用的 shell integration
+
+`agent-mesh shell init` 只印出函式，不會改寫 shell 設定。以下指令擇一執行，讓目前 shell 中不帶參數的 `agy` 改用 Managed Agent。省略 `--provider agy` 可套用到四家內建 CLI。帶參數的指令如 `agy --help`、`codex plugin list` 仍由原生 CLI 處理。請先確認同名函式或 alias 不會衝突。
+
+```sh
+# zsh
+eval "$(agent-mesh shell init zsh --provider agy)"
+# Bash
+eval "$(agent-mesh shell init bash --provider agy)"
+```
+
+```powershell
+agent-mesh shell init powershell --provider agy | Out-String | Invoke-Expression
+```
+
+在 zsh 或 Bash 可用 `command agy` 暫時跳過函式，或 `unset -f agy` 移除。PowerShell 用 `Remove-Item Function:agy` 移除。未寫入啟動檔時，重開 shell 即恢復原狀。
+
 ### 查詢本機 session
 
 直接問「列出所有使用過 Agent Mesh 的 session」或「api 有哪些離線的 Codex」。`agent-mesh list --all` 跨同一 AGENT_HOME 的所有工作目錄列出本機身分。`list --offline` 只列已離線身分，`list --unknown` 只列無法確認是否在線的身分。三者都可搭配 `--repo api`、`--provider codex`，不列遠端 peer。一般 `list` 沿用原本的探索範圍，排除 offline 和 unknown。用 `watch --once` 查看目前成員的快照。
@@ -132,9 +171,9 @@ unmatched 可能是未加入、舊版沒有 PID 或無法確認關聯。PID 可�
 
 ### 直接和指定 repo 的 agent 對話
 
-先在目標 Git repo 啟動需要的 agent 並啟用 Plugin。在另一個 repo 的對話裡直接說「請 api 的 Codex 幫我查分頁上限」或「跟 api 的 agent 討論是否改用游標分頁」。Shared Skill 會辨識 repo、provider 和工作類型。使用者不用切換目錄或輸入 session ID。
+先在目標 Git repo 執行 `agent-mesh start PROVIDER`，或啟用 Plugin 後以原生 CLI 開始對話。在另一個 repo 的對話裡直接說「請 api 的 Codex 幫我查分頁上限」或「跟 api 的 agent 討論是否改用游標分頁」。Shared Skill 會辨識 repo、provider 和工作類型。使用者不用切換目錄或輸入 session ID。
 
-接收端沿用註冊的工作目錄與身分，由當地 agent 依自己的 AGENTS.md、CLAUDE.md 和 skills 處理。Agent Mesh 不搬移指示檔，也不驗證模型實際讀取了哪些檔案。若希望保留原本的對話上下文，使用預設 notify 或 passive。autonomous 和自訂 command 可能在相同目錄另開 turn。
+接收端沿用註冊的工作目錄與身分，由當地 agent 依自己的 AGENTS.md、CLAUDE.md 和 skills 處理。Agent Mesh 不搬移指示檔，也不驗證模型實際讀取了哪些檔案。Managed Agent 在同一次啟動期間延續對話。原生 CLI 若希望保留原本的對話上下文，使用預設 notify 或 passive。autonomous 和自訂 command 可能在相同目錄另開 turn。
 
 同一台機器、同一個 AGENT_HOME 內，明確指定 --repo 可跨工作目錄。一般查詢、直接指定 ID 的收發與廣播仍遵循原本的探索範圍。下列是 Skill 會使用的指令，假設已設定 AGENT_ID。
 
@@ -266,6 +305,8 @@ agent-mesh inspect reviewer
 
 | 指令 | 行為 |
 |---|---|
+| `start PROVIDER [--headless]` | 在目前目錄啟動[專用 Managed Agent](#在收到第一則訊息前上線)。 |
+| `shell init SHELL [--provider NAME]` | 印出[選用的 shell integration](#選用的-shell-integration)，不修改設定。 |
 | `list`、`whoami`、`inspect ID` | 列出註冊資訊、工作目錄及 skills，或遠端 Agent Card。 |
 | `send TO TEXT`、`broadcast TEXT` | 直接傳送或廣播給其他本機 session。跨網路請明確指定 peer。 |
 | `replies MESSAGE_ID` | 用原寄件人的身分依時間順序查詢該則訊息的直接回覆，包含已讀與未讀，保留未讀狀態。 |

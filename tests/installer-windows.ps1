@@ -102,6 +102,16 @@ fn main() {
     foreach ($registration in $known, $config) {
         if ([IO.File]::ReadAllText($registration).Contains('plugin-0.4.0')) { throw 'Legacy registration still active' }
     }
+    $shellTest = @'
+$ErrorActionPreference = 'Stop'
+agent-mesh shell init powershell --provider agy | Out-String | Invoke-Expression
+if ((Get-Command agy).CommandType -ne 'Function') { throw 'Missing agy function' }
+if ((Get-Command codex).CommandType -ne 'Application') { throw 'Unexpected codex wrapper' }
+$result = agy plugin list | ConvertFrom-Json
+if ($LASTEXITCODE -or $result.id -ne 'agent-mesh@agent-mesh') { throw 'Native arguments not forwarded' }
+'@
+    & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command $shellTest
+    if ($LASTEXITCODE) { throw 'PowerShell integration failed' }
     $preview = & $exe --json install --all | ConvertFrom-Json
     if ($LASTEXITCODE -or $preview.providers.Count -ne 3 -or $preview.applied) { throw 'Windows provider preview failed' }
     $plugin = Join-Path $dir 'marketplace'

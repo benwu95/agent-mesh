@@ -55,6 +55,22 @@ from sessions. Missing PID evidence is inconclusive. Never adopt an ID, send to
 a PID, launch a provider or enroll another session. If the OS denies process
 access, report the limitation and keep the registered results.
 
+## Managed agents
+
+A session with `runtime` set to `acp` or `cli` belongs to a foreground
+`agent-mesh start PROVIDER` process. Route to its listed ID normally.
+It answers incoming requests automatically in a shared conversation, may
+incur model charges, and cannot resume after exit. Never queue offline mail
+to a stopped runtime. Avoid sharing private data. Native CLI sessions still
+use their existing hooks and notification policy.
+
+If there is no target and the user wants an agent waiting for work, explain
+how to run `agent-mesh start agy` (or the requested provider) in the exact
+checkout and wait for the ready event. An empty native agy terminal may
+not have a conversation yet. Do not start a provider, substitute a similar
+repo name, or poll indefinitely. For a request delivered by the managed
+runtime itself, return only the answer. The runtime handles the reply.
+
 ## Route natural-language requests
 
 Resolve the user's intent yourself. Do not ask the user to run the CLI, supply
