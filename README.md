@@ -33,14 +33,28 @@ Windows 請使用 ZIP 的 Plugin。Claude Code 和 Codex Hook 使用 PowerShell�
 
 ### macOS / Linux
 
-本機開發者可從 repo 根目錄直接安裝 CLI，需有 Rust stable 與 C compiler。要安裝 Plugin 請使用下方的安裝包流程。
+#### 從原始碼安裝
+
+在 repo 根目錄執行以下指令，需有 Rust stable 與 C compiler。`sh install.sh --local` **只安裝 CLI**。已執行過的話，直接從下一段安裝 Plugin。
 
 ```sh
 sh install.sh --local
 ~/.local/bin/agent-mesh --version
 ```
 
-在 macOS 或 Linux 使用 Claude Code、Codex CLI 或 Antigravity CLI。先安裝並登入想使用的 Agent。已有安裝包時，確認來源和 SHA256SUMS 後在空目錄解開對應的 `agent-mesh-<target>.tar.gz`，執行以下指令。無需 Rust、MCP 或額外模型帳號。
+要讓 Agent 載入共用 Skill 和 Hook，請在同一個 repo 根目錄執行以下指令。這會從本機原始碼打包 Plugin，並安裝到 PATH 中找到的 Claude Code、Codex CLI 和 Antigravity CLI，無須等待 GitHub Release。
+
+```sh
+src="$HOME/.local/share/agent-mesh/plugin-dev"
+sh scripts/package.sh "$src" &&
+  ~/.local/bin/agent-mesh install --all --source "$src" --yes
+```
+
+只安裝到 Codex 時，把 `--all` 換成 `codex`。省略 `--yes` 可預覽指令。打包時 `$src` 必須是尚未建立的目錄。安裝後請保留它作為本機 marketplace 來源。若要沿用已打包的內容，設定 `src` 後跳過 `sh scripts/package.sh`，直接執行最後一行。
+
+#### 從安裝包安裝
+
+先安裝並登入想使用的 Agent。確認來源和 SHA256SUMS 後在空目錄解開對應的 `agent-mesh-<target>.tar.gz`，從解壓目錄執行以下指令。無需 Rust、MCP 或額外模型帳號。
 
 ```sh
 sh install-local.sh
@@ -48,7 +62,11 @@ sh install-local.sh
 
 這會將 CLI 放在 `~/.local/bin/agent-mesh`，Plugin 來源放在 `~/.local/share/agent-mesh/`，並安裝到 PATH 找得到的三種 CLI。只想用其中兩個可執行 `sh install-local.sh claude codex`。已有不同版本的 CLI 時會停下來，請先看[升級與回復](RELEASE.md)。從 repo 自行產生安裝包可執行 `cargo build --release --locked && sh scripts/bundle.sh`。
 
-重新開啟已啟用 Plugin 的 CLI，依提醒檢查權限。Codex 用 `/hooks` 審查並信任 Hook。在同一個工作目錄開啟兩個 session，請其中一個「列出 Agent Mesh 成員，請另一個檢查 git diff」。預設不必編輯 config。若對方沒有主動處理，可在對方視窗輸入「讀取 Agent Mesh inbox」。用 `~/.local/bin/agent-mesh doctor` 檢查環境，用 `~/.local/bin/agent-mesh list` 確認註冊。
+#### 確認 Plugin 和 session
+
+重新開啟已啟用 Plugin 的 CLI，依提醒檢查權限。Codex 用 `/hooks` 審查並信任 Hook。執行 `~/.local/bin/agent-mesh list --all --skill agent-communication`，確認新 session 出現在有共用 Skill 的清單中。`doctor` 的 `available_cli` 顯示 PATH 中找到的 CLI，`providers` 顯示設定檔中的 provider，兩者都不代表已安裝的 Plugin。
+
+在同一個工作目錄開啟兩個 session，請其中一個「列出 Agent Mesh 成員，請另一個檢查 git diff」。預設不必編輯 config。若對方沒有主動處理，可在對方視窗輸入「讀取 Agent Mesh inbox」。
 
 需要引導時執行 `~/.local/bin/agent-mesh setup`。進階使用者可在 `~/.agent-mesh/config.toml` 覆寫[預設值](examples/advanced.toml)。設定檔中的 provider 優先於通用通知模式。
 
