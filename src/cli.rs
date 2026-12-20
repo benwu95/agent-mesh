@@ -57,6 +57,8 @@ enum Command {
     },
     /// Configure discovery, notifications and startup
     Setup {
+        #[arg(long, hide = true)]
+        installer: bool,
         #[arg(long)]
         scope: Option<String>,
         #[arg(long)]
@@ -461,6 +463,7 @@ pub async fn run() -> Result<()> {
             false, *all, providers, *yes, None,
         )?),
         Command::Setup {
+            installer,
             scope,
             notifications,
             startup,
@@ -471,6 +474,7 @@ pub async fn run() -> Result<()> {
             notifications.as_deref(),
             startup.as_deref(),
             *yes,
+            *installer,
         )?),
         Command::Doctor | Command::Config => {
             Some(crate::manage::inspect(&home, matches!(cli.command, Command::Doctor)).await?)
@@ -478,6 +482,20 @@ pub async fn run() -> Result<()> {
         _ => None,
     };
     if let Some(result) = managed {
+        if !cli.json
+            && matches!(
+                cli.command,
+                Command::Setup {
+                    installer: true,
+                    ..
+                }
+            )
+        {
+            if result["restart_required"] == true {
+                eprintln!("Restart the running daemon after outstanding tasks finish.");
+            }
+            return Ok(());
+        }
         if cli.json {
             println!("{result}");
         } else {

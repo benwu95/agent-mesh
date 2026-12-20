@@ -49,7 +49,7 @@ export DIGEST="${digest%% *}"
 installed="$HOME/.local/bin/agent-mesh"
 while read -r OS ARCH ASSET; do
     export OS ARCH ASSET
-    sh install.sh
+    sh install.sh --cli-only
     cmp "$HOME/release" "$installed"
 done <<'TARGETS'
 Linux x86_64 agent-mesh-x86_64-unknown-linux-gnu
@@ -61,7 +61,7 @@ TARGETS
 export OS=Darwin ARCH=arm64 ASSET=agent-mesh-aarch64-apple-darwin
 for failure in 404 partial empty missing network binary; do
     : > "$HOME/requests"
-    if FAILURE=$failure sh install.sh 2>"$tmp/error"; then exit 1; fi
+    if FAILURE=$failure sh install.sh --cli-only 2>"$tmp/error"; then exit 1; fi
     case "$failure" in
         binary) file=$ASSET; requests=2 ;;
         *) file=SHA256SUMS; requests=1 ;;
@@ -90,17 +90,21 @@ SH
 chmod +x "$tmp/mock/cargo"
 : > "$HOME/requests"
 rm "$installed"
-(cd "$tmp" && sh "$repo/install.sh" --local)
+(cd "$tmp" && sh "$repo/install.sh" --local --cli-only)
 cmp "$HOME/release" "$installed"
-if FAILURE=build sh "$repo/install.sh" --local; then exit 1; fi
-if sh "$tmp/plugin/install.sh" --local 2>"$tmp/error"; then exit 1; fi
+if FAILURE=build sh "$repo/install.sh" --cli-only --local; then exit 1; fi
+if sh "$tmp/plugin/install.sh" --local --cli-only 2>"$tmp/error"; then exit 1; fi
 grep -F 'source checkout' "$tmp/error" >/dev/null
 if sh install.sh --typo 2>"$tmp/error"; then exit 1; fi
 grep -F 'usage:' "$tmp/error" >/dev/null
+if sh install.sh --yes --cli-only 2>"$tmp/error"; then exit 1; fi
+grep -F 'usage:' "$tmp/error" >/dev/null
+if sh install.sh </dev/null 2>"$tmp/error"; then exit 1; fi
+grep -F 'terminal' "$tmp/error" >/dev/null
 test ! -s "$HOME/requests"
 cmp "$HOME/release" "$installed"
 printf '\n# tampered\n' >> "$HOME/release"
-if sh install.sh; then exit 1; fi
+if sh install.sh --cli-only; then exit 1; fi
 test "$("$installed" --version)" = "agent-mesh 0.4.0"
 if cmp -s "$HOME/release" "$installed"; then exit 1; fi
 test "$(sh bin/agent-mesh 'two words' --json)" = "$(printf 'two words\n--json')"

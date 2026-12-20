@@ -2,6 +2,7 @@ mod a2a;
 mod cli;
 mod hooks;
 mod http;
+mod installer;
 mod integrations;
 #[cfg_attr(windows, path = "ipc_windows.rs")]
 mod ipc;

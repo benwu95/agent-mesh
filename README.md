@@ -33,24 +33,20 @@ Windows 請使用 ZIP 的 Plugin。Claude Code 和 Codex Hook 使用 PowerShell�
 
 ### macOS / Linux
 
-#### 從原始碼安裝
+#### 互動式安裝 CLI 和 Plugin
 
-在 repo 根目錄執行以下指令，需有 Rust stable 與 C compiler。`sh install.sh --local` **只安裝 CLI**。已執行過的話，直接從下一段安裝 Plugin。
+在 terminal 執行一個指令即可安裝 CLI、共用 Skill 和 Hook。先安裝想使用的 Claude Code、Codex CLI 或 Antigravity CLI，讓安裝程式能從 PATH 找到它們。
 
-```sh
-sh install.sh --local
-~/.local/bin/agent-mesh --version
-```
+| 使用情境 | 指令 | 來源 |
+| --- | --- | --- |
+| 本機開發 | `sh install.sh --local` | 在 repo 根目錄用 Rust stable 和 C compiler 建置 CLI，並打包同一份原始碼中的 Plugin |
+| 已發布版本 | `sh install.sh` | 從 GitHub Release 下載同版本的安裝包，核對 SHA256SUMS 後解壓縮 |
 
-要讓 Agent 載入共用 Skill 和 Hook，請在同一個 repo 根目錄執行以下指令。這會從本機原始碼打包 Plugin，並安裝到 PATH 中找到的 Claude Code、Codex CLI 和 Antigravity CLI，無須等待 GitHub Release。
+1. 選擇要安裝 Plugin 的 Agent。按 Enter 選擇全部已偵測到的 CLI，也可以輸入 `claude codex` 或 `none`。未偵測到支援的 CLI 時會略過 Plugin。
+2. 按 Enter 選擇 `quick`，沿用既有設定。新安裝預設在同一工作目錄探索、通知現有 session、按需啟動 daemon。選擇 `advanced` 可調整探索範圍、通知和啟動模式。
+3. 檢查安裝路徑、Agent 和設定，輸入 `yes` 套用。直接按 Enter 會取消。安裝後依[驗證步驟](#確認-plugin-和-session)重新開啟 Agent。
 
-```sh
-src="$HOME/.local/share/agent-mesh/plugin-dev"
-sh scripts/package.sh "$src" &&
-  ~/.local/bin/agent-mesh install --all --source "$src" --yes
-```
-
-只安裝到 Codex 時，把 `--all` 換成 `codex`。省略 `--yes` 可預覽指令。打包時 `$src` 必須是尚未建立的目錄。安裝後請保留它作為本機 marketplace 來源。若要沿用已打包的內容，設定 `src` 後跳過 `sh scripts/package.sh`，直接執行最後一行。
+自動化環境請加 `--yes`，例如 `sh install.sh --local --yes`，會套用快速設定並安裝所有偵測到的 Plugin。只更新 CLI 用 `--cli-only`，不會修改設定或安裝 Plugin。兩個選項擇一。若 `~/.local/bin` 尚未加入 PATH，可依安裝提示調整 shell 設定。
 
 #### 從安裝包安裝
 
@@ -275,7 +271,7 @@ cargo test --locked
 
 ### CLI 安裝與背景服務
 
-在 macOS 或 glibc Linux（arm64、x86_64），`sh install.sh` 預設從 GitHub Release 下載對應版本，即使在 repo 內也一樣。安裝程式會核對 SHA256SUMS 與版本，下載失敗時保留現有 CLI。開發者在原始碼目錄執行 `sh install.sh --local`，用 Cargo 依 Cargo.lock 建置，目前版本無須先發布。首次建置可能需要下載 Rust 相依套件。兩種方式都只安裝 CLI 到 `~/.local/bin/agent-mesh`。
+在 macOS 或 glibc Linux（arm64、x86_64），`sh install.sh` 預設從 GitHub Release 下載對應版本，即使在 repo 內也一樣。安裝程式會核對 SHA256SUMS 與版本，下載失敗時保留現有 CLI。開發者在原始碼目錄執行 `sh install.sh --local`，用 Cargo 依 Cargo.lock 建置，目前版本無須先發布。首次建置可能需要下載 Rust 相依套件。兩種方式都會將 CLI 安裝到 `~/.local/bin/agent-mesh`，並將選用的 Plugin 來源保留在 `~/.local/share/agent-mesh/plugin-<版本>`。請保留此目錄供 marketplace 使用。
 
 第一次連線會按需啟動本機 daemon，閒置 1800 秒後停止。`agent-mesh --no-start list` 僅查詢執行中的服務，`agent-mesh stop` 停止服務。若要完全手動管理，在 config.toml 的 `[daemon]` 設定 `startup = "manual"`。前景 `agent-mesh daemon` 不會因閒置自動停止。只有手動加上 `--listen` 或設定 `[a2a]` 的 `enabled = true` 才會開啟 HTTP。
 
@@ -287,7 +283,7 @@ cargo test --locked
 
 ### 原生 CLI Plugin
 
-本機測試使用 `sh scripts/package.sh` 建立乾淨的 `target/agent-mesh-plugin`，目錄必須尚未存在。以下指令依需求選用。讓本機 marketplace 的來源目錄保持可用，避免直接安裝包含編譯輸出的工作目錄。
+手動測試個別 Plugin 時，先用 `sh install.sh --local --cli-only` 安裝 CLI，再用 `sh scripts/package.sh` 建立乾淨的 `target/agent-mesh-plugin`，目錄必須尚未存在。以下指令依需求選用。讓本機 marketplace 的來源目錄保持可用，避免直接安裝包含編譯輸出的工作目錄。
 
 ```sh
 src="$PWD/target/agent-mesh-plugin"
@@ -297,7 +293,7 @@ codex plugin add agent-mesh@agent-mesh
 agy plugin install "$src"
 ```
 
-三個 Plugin 讀取同一份 Skill。安裝後重新啟動對應 CLI。如尚未發布 GitHub Release，先用 `sh install.sh --local`，確保 `~/.local/bin` 位於 PATH。可用 `sh tests/plugins.sh` 在暫存 HOME 驗證三個安裝器，需先完成 release build。
+三個 Plugin 讀取同一份 Skill。安裝後重新啟動對應 CLI。可用 `sh tests/plugins.sh` 在暫存 HOME 驗證三個安裝器，需先完成 release build。
 
 ### 通知與權限
 

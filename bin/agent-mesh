@@ -14,5 +14,5 @@ while [ -n "$paths" ]; do
         exec "$candidate" "$@"
     fi
 done
-sh "$(dirname "$0")/../install.sh"
+sh "$(dirname "$0")/../install.sh" --cli-only
 exec "$bin" "$@"

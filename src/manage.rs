@@ -1,4 +1,4 @@
-use crate::{integrations, login, private_home, wake::Providers};
+use crate::{installer::Installer, integrations, login, private_home, wake::Providers};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -36,12 +36,23 @@ fn ask(label: &str, default: &str) -> Result<String> {
     })
 }
 
+fn choose(label: &str, default: &str, choices: &[&str]) -> Result<String> {
+    loop {
+        let value = ask(&format!("{label} ({})", choices.join("/")), default)?;
+        if choices.contains(&value.as_str()) {
+            return Ok(value);
+        }
+        eprintln!("Choose one of {}", choices.join(", "));
+    }
+}
+
 pub fn setup(
     home: &Path,
     scope: Option<&str>,
     mode: Option<&str>,
     startup: Option<&str>,
     yes: bool,
+    installer: bool,
 ) -> Result<Value> {
     let path = home.join("config.toml");
     ensure!(!path.is_symlink(), "refusing to overwrite a config symlink");
@@ -53,40 +64,74 @@ pub fn setup(
     let mut doc = source.parse::<DocumentMut>()?;
     let old = Providers::parse(&source)?.summary();
     let interactive = !yes && io::stdin().is_terminal();
+    let bundle = installer.then(Installer::new).transpose()?;
+    ensure!(
+        !installer || interactive || yes,
+        "installer requires a terminal or --yes"
+    );
     let available = integrations::detect();
     let mut install = Vec::new();
-    if interactive && !available.is_empty() {
-        eprintln!("Detected CLIs: {}", available.join(", "));
-        let choice = ask(
-            "Install plugins (space-separated CLI names or none)?",
-            "none",
-        )?;
-        if choice != "none" {
-            install = choice.split_whitespace().map(String::from).collect();
-            integrations::run(true, false, &install, false, None)?;
+    if let Some(bundle) = &bundle {
+        eprintln!(
+            "Agent Mesh {}\nCLI     {}\nConfig  {}",
+            env!("CARGO_PKG_VERSION"),
+            bundle.binary.display(),
+            path.display()
+        );
+        if available.is_empty() {
+            eprintln!("No supported CLI detected. Skipping plugins.");
         }
     }
-    for (section, key, option, default, label) in [
+    if (interactive || installer) && !available.is_empty() {
+        eprintln!("Detected CLIs: {}", available.join(", "));
+        let default = if installer { "all" } else { "none" };
+        loop {
+            let choice = if interactive {
+                ask("Plugins (all, none, or space-separated CLI names)", default)?
+            } else {
+                default.to_owned()
+            };
+            install = match choice.as_str() {
+                "none" => break,
+                "all" => available.clone(),
+                _ => choice.split_whitespace().map(String::from).collect(),
+            };
+            match integrations::run(true, false, &install, false, None) {
+                Ok(_) => break,
+                Err(error) if interactive => {
+                    eprintln!("{error}");
+                    install.clear();
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+    let advanced = interactive
+        && (!installer || choose("Setup", "quick", &["quick", "advanced"])? == "advanced");
+    for (section, key, option, default, label, choices) in [
         (
             "discovery",
             "scope",
             scope,
             "scope",
-            "Discovery (workspace/local/remote, remote allows configured A2A peers)",
+            "Discovery (remote allows configured A2A peers)",
+            &["workspace", "local", "remote"],
         ),
         (
             "notifications",
             "mode",
             mode,
             "notifications",
-            "Notifications (passive/notify/autonomous, autonomous can start paid turns)",
+            "Notifications (autonomous can start paid turns)",
+            &["passive", "notify", "autonomous"],
         ),
         (
             "daemon",
             "startup",
             startup,
             "startup",
-            "Start daemon (on-demand/login/manual)",
+            "Start daemon",
+            &["on-demand", "login", "manual"],
         ),
     ] {
         let current = old[default]
@@ -94,7 +139,8 @@ pub fn setup(
             .context("missing configuration default")?;
         let selected = match option {
             Some(v) => v.to_owned(),
-            None if interactive => ask(label, current)?,
+            None if advanced => choose(label, current, choices)?,
+            None if installer => current.to_owned(),
             None => continue,
         };
         if selected == current && doc.get(section).and_then(|s| s.get(key)).is_some() {
@@ -113,12 +159,32 @@ pub fn setup(
     }
     let updated = doc.to_string();
     let settings = Providers::parse(&updated)?.summary();
+    if interactive || installer {
+        if let Some(bundle) = &bundle
+            && !install.is_empty()
+        {
+            eprintln!("Source  {}", bundle.plugins.display());
+        }
+        eprintln!(
+            "Plugins: {}\nDiscovery: {}   Notifications: {}   Startup: {}",
+            if install.is_empty() {
+                "none".into()
+            } else {
+                install.join(", ")
+            },
+            settings["scope"].as_str().unwrap_or_default(),
+            settings["notifications"].as_str().unwrap_or_default(),
+            settings["startup"].as_str().unwrap_or_default()
+        );
+    }
     let apply = yes
         || (interactive
-            && ask(
-                &format!("Save {settings} and install {install:?}? (yes/no)"),
-                "no",
-            )? == "yes");
+            && matches!(
+                ask("Apply these changes? (yes/no)", "no")?
+                    .to_ascii_lowercase()
+                    .as_str(),
+                "yes" | "y"
+            ));
     if apply {
         private_home(home)?;
         let lock = fs::File::create(home.join("setup.lock"))?;
@@ -127,6 +193,12 @@ pub fn setup(
             fs::read_to_string(&path).unwrap_or_default() == source && !path.is_symlink(),
             "config changed during setup"
         );
+        let exe = if let Some(bundle) = &bundle {
+            bundle.apply(!install.is_empty())?;
+            bundle.binary.canonicalize()?
+        } else {
+            std::env::current_exe()?
+        };
         let tmp = home.join(format!(".config-{}", Uuid::new_v4()));
         let mut options = fs::OpenOptions::new();
         #[cfg(unix)]
@@ -136,7 +208,7 @@ pub fn setup(
             file.write_all(updated.as_bytes())?;
             file.sync_all()?;
             if settings["startup"] == "login" || old["startup"] == "login" {
-                login::configure(settings["startup"] == "login", home)?;
+                login::configure(settings["startup"] == "login", home, &exe)?;
             }
             fs::rename(&tmp, &path)?;
             Ok(())
@@ -146,9 +218,18 @@ pub fn setup(
             return Err(e);
         }
         if !install.is_empty() {
-            integrations::run(true, false, &install, true, None)
+            let local = bundle
+                .as_ref()
+                .map(|b| b.plugins.to_str().context("non-UTF-8 source path"))
+                .transpose()?;
+            integrations::run(true, false, &install, true, local)
                 .context("config saved but plugin installation failed")?;
         }
+        if let Some(bundle) = &bundle {
+            bundle.finish(&install);
+        }
+    } else if installer {
+        eprintln!("Canceled. No changes applied.");
     }
     Ok(
         json!({"applied":apply,"config":path,"settings":settings,"plugins":install,

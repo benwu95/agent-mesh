@@ -54,7 +54,7 @@ WantedBy=default.target
     })
 }
 
-pub fn configure(enable: bool, home: &Path) -> Result<()> {
+pub fn configure(enable: bool, home: &Path, exe: &Path) -> Result<()> {
     let root = PathBuf::from(env::var_os("HOME").context("HOME is unset")?);
     let mac = cfg!(target_os = "macos");
     ensure!(
@@ -71,13 +71,7 @@ pub fn configure(enable: bool, home: &Path) -> Result<()> {
             .join("systemd/user")
     };
     ensure!(dir.is_absolute(), "invalid login directory");
-    manage(
-        enable,
-        mac,
-        &dir,
-        &env::current_exe()?,
-        &home.canonicalize()?,
-    )
+    manage(enable, mac, &dir, exe, &home.canonicalize()?)
 }
 
 fn manage(enable: bool, mac: bool, dir: &Path, exe: &Path, home: &Path) -> Result<()> {

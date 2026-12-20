@@ -6,10 +6,21 @@ base="https://github.com/benwu95/agent-mesh/releases/download/v$version"
 
 fail() { echo "agent-mesh: $*" >&2; exit 1; }
 
-case "$#:${1:-}" in
-    0:|1:--local) ;;
-    *) fail "usage: sh install.sh [--local]" ;;
-esac
+usage() { fail "usage: sh install.sh [--local] [--yes | --cli-only]"; }
+source_build=no
+mode=interactive
+for arg do
+    case "$arg" in
+        --local) [ "$source_build" = no ] || usage; source_build=yes ;;
+        --yes|--cli-only) [ "$mode" = interactive ] || usage; mode=$arg ;;
+        *) usage ;;
+    esac
+done
+if [ "$mode" = interactive ] && [ ! -t 0 ]; then
+    if [ ! -t 2 ] || ! ( : </dev/tty ) 2>/dev/null; then
+        fail "interactive setup needs a terminal. Use --yes for defaults or --cli-only."
+    fi
+fi
 
 case $(uname -s) in
     Darwin) os=apple-darwin ;;
@@ -42,13 +53,15 @@ download() {
     fi
 }
 
-if [ "${1:-}" = --local ]; then
+if [ "$source_build" = yes ]; then
     cd "$(dirname "$0")"
     [ -f Cargo.toml ] && [ -f Cargo.lock ] && [ -f src/main.rs ] || fail "--local requires the agent-mesh source checkout"
     command -v cargo >/dev/null 2>&1 || fail "--local requires Rust and Cargo"
     cargo build --release --locked --bin agent-mesh --target-dir target
-    cp target/release/agent-mesh "$tmp/$asset"
+    cp target/release/agent-mesh "$tmp/agent-mesh"
+    if [ "$mode" != --cli-only ]; then sh scripts/package.sh "$tmp/plugin"; fi
 else
+    if [ "$mode" != --cli-only ]; then asset="$asset.tar.gz"; fi
     download SHA256SUMS
     expected=$(awk -v file="$asset" '$2 == file { print $1; count++ } END { if (count != 1) exit 1 }' \
         "$tmp/SHA256SUMS") || fail "missing or duplicate checksum for $asset"
@@ -59,8 +72,22 @@ else
         digest=$(shasum -a 256 < "$tmp/$asset")
     fi
     [ "$expected" = "${digest%% *}" ] || fail "checksum mismatch for $asset"
+    if [ "$mode" = --cli-only ]; then
+        mv "$tmp/$asset" "$tmp/agent-mesh"
+    else
+        tar -xzf "$tmp/$asset" -C "$tmp" agent-mesh plugin
+    fi
 fi
-chmod 700 "$tmp/$asset"
-[ "$("$tmp/$asset" --version)" = "agent-mesh $version" ] || fail "unexpected binary version"
-mv -f "$tmp/$asset" "$dest"
-echo "Installed agent-mesh $version at $dest" >&2
+cli="$tmp/agent-mesh"
+chmod 700 "$cli"
+[ "$("$cli" --version)" = "agent-mesh $version" ] || fail "unexpected binary version"
+case "$mode" in
+    --cli-only)
+        mv -f "$cli" "$dest"
+        echo "Installed agent-mesh $version at $dest" >&2 ;;
+    --yes) "$cli" setup --installer --yes ;;
+    interactive)
+        if [ -t 0 ]; then "$cli" setup --installer
+        else "$cli" setup --installer </dev/tty
+        fi ;;
+esac

@@ -85,8 +85,8 @@ fn powershell() -> Result<Command> {
     Ok(cmd)
 }
 
-pub fn configure(enable: bool, home: &Path) -> Result<()> {
-    let args = arguments(&env::current_exe()?, &home.canonicalize()?)?;
+pub fn configure(enable: bool, home: &Path, exe: &Path) -> Result<()> {
+    let args = arguments(exe, &home.canonicalize()?)?;
     let output = powershell()?
         .env("MESH_LOGIN_ENABLE", if enable { "1" } else { "0" })
         .env("MESH_LOGIN_ARGS", args)
