@@ -200,7 +200,7 @@ impl Store {
                 ensure!(workspace.is_dir(), "invalid workspace");
                 let data = json!({"id":id,"provider":provider,"skills":r["skills"],"wake":field(r,"wake")?,
                     "target":r["target"],"workspace":workspace,"managed":true,"status":"online",
-                    "session":field(r,"session")?,"heartbeat_interval":r["heartbeat_interval"]});
+                    "monitor":r["monitor"],"session":field(r,"session")?,"heartbeat_interval":r["heartbeat_interval"]});
                 let changed=c.execute("INSERT INTO agents(id,profile,remote) VALUES(?,?,0)
                     ON CONFLICT(id) DO UPDATE SET profile=excluded.profile,active=1
                     WHERE NOT agents.remote AND json_extract(agents.profile,'$.managed')=1
@@ -262,6 +262,20 @@ impl Store {
             "remote identities cannot act locally"
         );
         match op {
+            "notice" => {
+                if r["monitor"] == true && own["monitor"] != true {
+                    return Ok(json!({"disabled":true}));
+                }
+                let count = if own["wake"] == "none" {
+                    c.execute(
+                        "UPDATE messages SET pending=0 WHERE dst=? AND pending AND NOT seen",
+                        [me],
+                    )?
+                } else {
+                    0
+                };
+                Ok(json!({"count":count,"heartbeat_interval":own["heartbeat_interval"]}))
+            }
             "whoami" | "heartbeat" => Ok(own.clone()),
             "leave" => {
                 ensure!(

@@ -1,0 +1,10 @@
+{
+  "agent-mesh": {
+    "SessionStart": [
+      { "type": "command", "command": "sh ./bin/agent-mesh hook agy start", "timeout": 60 }
+    ],
+    "PreInvocation": [
+      { "type": "command", "command": "sh ./bin/agent-mesh hook agy prompt", "timeout": 60 }
+    ]
+  }
+}

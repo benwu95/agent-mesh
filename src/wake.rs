@@ -14,6 +14,8 @@ const WEBHOOK_PREFIX: &str = "AGENT_WAKE_";
 #[serde(deny_unknown_fields)]
 struct Config {
     #[serde(default)]
+    notifications: Notifications,
+    #[serde(default)]
     discovery: Discovery,
     #[serde(default)]
     session: Session,
@@ -21,6 +23,12 @@ struct Config {
     daemon: DaemonConfig,
     #[serde(default)]
     providers: HashMap<String, Adapter>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Notifications {
+    mode: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -48,6 +56,8 @@ struct DaemonConfig {
 #[derive(Deserialize)]
 #[serde(tag = "wake", rename_all = "lowercase", deny_unknown_fields)]
 enum Adapter {
+    Passive,
+    Monitor,
     Command {
         command: String,
         #[serde(default)]
@@ -101,12 +111,21 @@ impl Config {
             (1..=3600).contains(&interval) && (1..=604800).contains(&ttl),
             "invalid session interval or timeout"
         );
+        ensure!(
+            matches!(
+                config.notifications.mode.as_deref(),
+                None | Some("notify" | "passive" | "autonomous")
+            ),
+            "invalid notifications.mode"
+        );
         for (name, adapter) in &mut config.providers {
             ensure!(
                 valid_name(name) && !matches!(name.as_str(), "none" | "remote"),
                 "invalid provider name {name}"
             );
             match adapter {
+                Adapter::Passive => {}
+                Adapter::Monitor => ensure!(name == "claude", "monitor requires claude"),
                 Adapter::Command {
                     command,
                     args,
@@ -161,6 +180,40 @@ pub struct Providers {
 }
 
 impl Providers {
+    pub fn automatic(
+        &self,
+        provider: &str,
+        session: &str,
+    ) -> (Option<&'static str>, Option<String>, bool) {
+        if let Some(adapter) = self.configured.providers.get(provider) {
+            let target = match adapter {
+                Adapter::Command { args, .. }
+                    if args.iter().any(|a| a.contains("{session_id}")) =>
+                {
+                    Some(session.to_owned())
+                }
+                Adapter::Webhook { .. } => Some(session.to_owned()),
+                _ => None,
+            };
+            return (None, target, matches!(adapter, Adapter::Monitor));
+        }
+        match (
+            self.configured
+                .notifications
+                .mode
+                .as_deref()
+                .unwrap_or("notify"),
+            provider,
+        ) {
+            ("passive", _) => (Some("none"), None, false),
+            ("autonomous", "agy") => (Some("agy"), None, false),
+            ("autonomous", "claude") => (Some("claude"), None, false),
+            (_, "codex") => (Some("codex"), Some(session.to_owned()), false),
+            (_, "claude") => (Some("none"), None, true),
+            _ => (Some("none"), None, false),
+        }
+    }
+
     pub fn scope_local(&self) -> bool {
         self.configured.discovery.scope.as_deref() == Some("local")
     }
@@ -220,7 +273,13 @@ impl Providers {
         if key == "none" {
             ensure!(target.is_none(), "none does not take --target");
         } else {
-            self.adapter(&key, target)?;
+            if matches!(
+                self.adapter(&key, target)?,
+                Adapter::Passive | Adapter::Monitor
+            ) {
+                ensure!(target.is_none(), "passive and monitor do not take --target");
+                return Ok("none".into());
+            }
         }
         Ok(key)
     }
@@ -252,7 +311,7 @@ impl Providers {
                     .is_some_and(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit())),
                 "tmux needs a numeric pane id such as %2"
             ),
-            Adapter::Webhook { .. } => {}
+            Adapter::Webhook { .. } | Adapter::Passive | Adapter::Monitor => {}
         }
         Ok(adapter)
     }
@@ -267,6 +326,7 @@ impl Providers {
     ) -> Result<()> {
         let adapter = self.adapter(key, target)?;
         let (mut cmd, seconds) = match adapter {
+            Adapter::Monitor | Adapter::Passive => return Ok(()),
             Adapter::Webhook { url, token_env } => {
                 let response = http::http_client(token_env.as_deref(), WEBHOOK_PREFIX)?
                     .post(url)
@@ -302,6 +362,7 @@ impl Providers {
             .current_dir(workspace)
             .env("AGENT_HOME", home)
             .env("AGENT_ID", id)
+            .env("AGENT_MESH_WAKE", "1")
             .stdin(Stdio::null())
             .stderr(Stdio::null())
             .kill_on_drop(true)

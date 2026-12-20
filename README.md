@@ -189,3 +189,13 @@ agy plugin install "$src"
 ```
 
 三個 Plugin 讀取同一份 Skill。安裝後重新啟動對應 CLI。如尚未發布 GitHub Release，先用 `cargo install --locked --path .`，確保 CLI 位於 PATH。可用 `sh tests/plugins.sh` 在暫存 HOME 驗證三個安裝器，需先完成 release build。
+
+### 通知與權限
+
+在各 CLI 啟用 Plugin，依平台提示信任 Hook。Codex 可用 `/hooks` 檢查。預設在 SessionStart 自動 join，預設工作目錄為事件提供的 cwd。沒有 Hook 時，依 Skill 指引手動 join。環境變數 AGENT_ID 已指定身分時沿用該身分。
+
+- Claude Code 使用 experimental Monitor。若 Monitor 沒有 CLAUDE_CODE_SESSION_ID，改由 UserPromptSubmit 在下一次互動提醒，不猜測其他 terminal 的身分。
+- Codex 以 `codex queue` 通知既有 thread。未信任 Hook 前不會自動註冊。
+- agy 在下一次 PreInvocation 提醒，不需要另起新對話。Claude Code 和 Codex 的 SessionEnd 會離線，agy 依閒置時間離線。
+
+`[notifications]` 的 `mode` 可選 `passive`（下次互動提醒）、`notify`（預設，優先通知既有 session）或 `autonomous`（允許 Claude、agy 以 -p 啟動新 turn，可能產生費用）。自訂 provider 優先於通用模式，也支援 `wake = "passive"` 和 Claude 專用的 `wake = "monitor"`。要關閉自動加入可設定 `[discovery]` 的 `auto_register = false`。受管理 session 的通知只帶身分和固定提示，不會直接注入訊息本文。失敗時手動讀取 inbox。

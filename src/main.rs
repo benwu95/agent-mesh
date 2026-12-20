@@ -1,5 +1,6 @@
 mod a2a;
 mod cli;
+mod hooks;
 mod http;
 mod remote;
 mod store;
@@ -137,7 +138,14 @@ async fn dispatch(db: &Store, providers: &wake::Providers, mut req: Value) -> Re
         req["heartbeat_interval"] = json!(providers.heartbeat());
         let provider = field(&req, "provider")?;
         let session = field(&req, "session")?;
-        req["id"] = json!(format!("{provider}-{session}"));
+        let id = format!("{provider}-{session}");
+        if req["automatic"] == true {
+            let (wake, target, monitor) = providers.automatic(provider, session);
+            req["wake"] = json!(wake);
+            req["target"] = json!(target);
+            req["monitor"] = json!(monitor);
+        }
+        req["id"] = json!(id);
     }
     if req["op"] == "register" || req["op"] == "join" {
         let wake = providers.resolve(

@@ -5,9 +5,15 @@ description: "Use the agent-mesh CLI to discover peers, send or delegate work, h
 
 # Agent communication
 
-Use the shell and the installed `agent-mesh` binary. Run `agent-mesh --json whoami` first.
-If unregistered, report the missing identity. Use the session's AGENT_ID and
-AGENT_HOME. Only act as the registered identity assigned to this session.
+Use the shell. When a session hook supplies an identity, include `--as ID`
+after `agent-mesh` in every example below. Otherwise use the assigned AGENT_ID
+and AGENT_HOME. Use `~/.local/bin/agent-mesh` if the CLI is outside PATH.
+Run `agent-mesh --json whoami` first. Only use your assigned identity.
+If hooks are unavailable and there is no identity, run
+`agent-mesh join PROVIDER SESSION` with the actual provider name and a fresh
+session UUID, then use the returned ID with `--as` for this conversation.
+Never adopt another session from the list. On exit use `agent-mesh leave`
+for a manually joined managed session.
 
 ## Send
 

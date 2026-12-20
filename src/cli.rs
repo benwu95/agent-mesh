@@ -47,6 +47,10 @@ enum Command {
         #[arg(long, hide = true, conflicts_with = "listen")]
         on_demand: bool,
     },
+    #[command(hide = true)]
+    Hook { provider: String, event: String },
+    /// Watch the bound Claude Code session for new inbox notifications
+    Monitor,
     /// Stop the daemon for this home
     Stop,
     /// Print the shared agent-communication Skill without contacting a daemon
@@ -305,6 +309,13 @@ pub async fn run() -> Result<()> {
         .home
         .or_else(|| env::home_dir().map(|p| p.join(".agent-mesh")))
         .context("Specify --home or AGENT_HOME")?;
+    match &cli.command {
+        Command::Hook { provider, event } => {
+            return crate::hooks::run(&home, provider, event, !cli.no_start).await;
+        }
+        Command::Monitor => return crate::hooks::monitor(&home).await,
+        _ => {}
+    }
     if let Command::Daemon {
         listen,
         public_url,

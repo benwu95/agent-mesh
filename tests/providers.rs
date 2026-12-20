@@ -255,3 +255,128 @@ if test "$4" = "%1"; then echo delivered; fi
     );
     assert_eq!(mesh.ok(&["--as", "inactive", "inbox"])[0]["text"], MESSAGE);
 }
+
+fn hook(mesh: &Mesh, provider: &str, event: &str, payload: Value) -> Value {
+    use std::{io::Write, process::Stdio};
+    let mut child = cli(mesh.home.path())
+        .args(["hook", provider, event])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(payload.to_string().as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn hooks_bind_three_sessions_and_only_notify_the_recipient() {
+    let mesh = Mesh::start("");
+    let dir = mesh.home.path();
+    let fake = dir.join("codex");
+    fs::write(
+        &fake,
+        r#"#!/bin/sh
+printf '%s\n' "$@" > queue.tmp
+mv queue.tmp queue.out
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o700)).unwrap();
+    let agy = json!({"conversationId":"a","workspacePaths":[dir]});
+    let claude = json!({"session_id":"b","cwd":dir});
+    let codex = json!({"session_id":"c","cwd":dir});
+    let first = hook(&mesh, "agy", "start", agy.clone());
+    assert!(
+        first["injectSteps"][0]["systemMessage"]["systemMessage"]
+            .as_str()
+            .unwrap()
+            .contains("--as agy-a")
+    );
+    for (host, session) in [("claude", claude.clone()), ("codex", codex)] {
+        assert!(
+            hook(&mesh, host, "start", session)["hookSpecificOutput"]["additionalContext"]
+                .as_str()
+                .unwrap()
+                .contains(host)
+        );
+    }
+    mesh.send("agy-a");
+    let output = hook(&mesh, "agy", "prompt", agy.clone()).to_string();
+    assert!(output.contains("inbox updated") && !output.contains(MESSAGE));
+    assert_eq!(hook(&mesh, "agy", "prompt", agy), json!({}));
+    assert_eq!(mesh.ok(&["--as", "agy-a", "inbox"])[0]["text"], MESSAGE);
+    mesh.send("codex-c");
+    let deadline = Instant::now() + WAIT;
+    while !dir.join("queue.out").exists() {
+        assert!(Instant::now() < deadline);
+        sleep(Duration::from_millis(40));
+    }
+    let args = fs::read_to_string(dir.join("queue.out")).unwrap();
+    check_notice(
+        args.strip_prefix("queue\n--thread\nc\n--message\n")
+            .unwrap(),
+    );
+    mesh.send("claude-b");
+    let notice = hook(&mesh, "claude", "prompt", claude.clone());
+    assert!(notice.to_string().contains("inbox updated"));
+    assert_eq!(hook(&mesh, "claude", "end", claude), json!({}));
+    assert!(!mesh.ok(&["list"]).to_string().contains("claude-b"));
+}
+
+#[test]
+fn monitor_only_notifies_the_bound_claude_session() {
+    use std::process::Stdio;
+    let mesh = Mesh::start("");
+    let dir = mesh.home.path();
+    let input = json!({"session_id":"one","cwd":dir});
+    hook(&mesh, "claude", "start", input.clone());
+    mesh.send("claude-one");
+    let unbound = cli(dir)
+        .env_remove("CLAUDE_CODE_SESSION_ID")
+        .arg("monitor")
+        .output()
+        .unwrap();
+    assert!(unbound.status.success() && unbound.stdout.is_empty());
+    let file = dir.join("notify");
+    let mut child = cli(dir)
+        .env("CLAUDE_CODE_SESSION_ID", "one")
+        .arg("monitor")
+        .stdout(Stdio::from(fs::File::create(&file).unwrap()))
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + WAIT;
+    while file.metadata().unwrap().len() == 0 && Instant::now() < deadline {
+        sleep(Duration::from_millis(25));
+    }
+    let _ = child.kill();
+    child.wait().unwrap();
+    let notice = fs::read_to_string(file).unwrap();
+    assert!(notice.contains("--as claude-one") && !notice.contains(MESSAGE));
+    assert_eq!(hook(&mesh, "claude", "prompt", input), json!({}));
+    assert_eq!(
+        mesh.ok(&["--as", "claude-one", "inbox"])[0]["text"],
+        MESSAGE
+    );
+}
+
+#[test]
+fn disabled_registration_and_passive_overrides_are_respected() {
+    let mesh = Mesh::start("[discovery]\nauto_register=false");
+    assert_eq!(hook(&mesh, "agy", "start", json!({})), json!({}));
+    assert_eq!(mesh.ok(&["list"]).as_array().unwrap().len(), 1);
+    let mesh = Mesh::start("[notifications]\nmode='passive'");
+    hook(
+        &mesh,
+        "codex",
+        "start",
+        json!({"session_id":"quiet","cwd":mesh.home.path()}),
+    );
+    assert_eq!(mesh.ok(&["inspect", "codex-quiet"])["wake"], "none");
+}

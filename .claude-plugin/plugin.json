@@ -1,6 +1,18 @@
 {
   "name": "agent-mesh",
   "version": "0.1.0",
-  "author": { "name": "Agent Mesh" },
-  "description": "Connect agent sessions, delegate work and reply through the agent-mesh CLI."
+  "author": {
+    "name": "Agent Mesh"
+  },
+  "description": "Connect agent sessions, delegate work and reply through the agent-mesh CLI.",
+  "hooks": "./integrations/claude.json",
+  "experimental": {
+    "monitors": [
+      {
+        "name": "agent-mesh-inbox",
+        "description": "Notify this Claude session of new messages",
+        "command": "sh \"${CLAUDE_PLUGIN_ROOT}/bin/agent-mesh\" monitor"
+      }
+    ]
+  }
 }
