@@ -19,11 +19,22 @@ export XDG_CONFIG_HOME="$HOME/.config" XDG_CACHE_HOME="$HOME/.cache" XDG_DATA_HO
 export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 AGENT_HOME="$tmp/state"
 unset AGENT_ID AGENT_MESH_WAKE
 mkdir -p "$TMPDIR" "$CODEX_HOME" "$CLAUDE_CONFIG_DIR" "$HOME/.local/bin"
+cli="$HOME/.local/bin/agent-mesh"
+printf 'unrelated file' > "$cli"
+if sh "$tmp/install-local.sh" 2>"$tmp/conflict"; then exit 1; fi
+grep -F 'Existing' "$tmp/conflict"
+grep -Fx 'unrelated file' "$cli"
+mv "$cli" "$tmp/unrelated"
 sh "$tmp/install-local.sh"
+printf 'previous build' >> "$cli"
+sh "$tmp/install-local.sh"
+cmp "$cli" "$tmp/agent-mesh"
+cmp "$root/README.md" "$HOME/.local/share/agent-mesh/marketplace/README.md"
+echo 'Archive upgrade checks passed'
 claude plugin validate "$root" --strict --json
 agy plugin validate "$root" --strict --json
-for plugin in "$CLAUDE_CONFIG_DIR/plugins/cache/agent-mesh/agent-mesh/0.5.0" \
-              "$CODEX_HOME/plugins/cache/agent-mesh/agent-mesh/0.5.0" \
+for plugin in "$CLAUDE_CONFIG_DIR/plugins/cache/agent-mesh/agent-mesh/0.5.1" \
+              "$CODEX_HOME/plugins/cache/agent-mesh/agent-mesh/0.5.1" \
               "$HOME/.gemini/config/plugins/agent-mesh"; do
     for item in skills/agent-communication/SKILL.md bin/agent-mesh install.sh integrations/claude.json integrations/codex.json hooks.json; do
         cmp "$root/$item" "$plugin/$item"
@@ -33,10 +44,9 @@ for plugin in "$CLAUDE_CONFIG_DIR/plugins/cache/agent-mesh/agent-mesh/0.5.0" \
 done
 echo 'Three native plugin installs passed'
 mv "$root" "$tmp/moved"
-cli="$HOME/.local/bin/agent-mesh"
 "$cli" setup --notifications passive --yes
-claude="$CLAUDE_CONFIG_DIR/plugins/cache/agent-mesh/agent-mesh/0.5.0"
-codex="$CODEX_HOME/plugins/cache/agent-mesh/agent-mesh/0.5.0"
+claude="$CLAUDE_CONFIG_DIR/plugins/cache/agent-mesh/agent-mesh/0.5.1"
+codex="$CODEX_HOME/plugins/cache/agent-mesh/agent-mesh/0.5.1"
 agy="$HOME/.gemini/config/plugins/agent-mesh"
 git init -q "$tmp/service"
 printf '{"session_id":"one","cwd":"%s"}' "$tmp" | sh "$claude/bin/agent-mesh" hook claude start | grep -F -- '--as claude-one'

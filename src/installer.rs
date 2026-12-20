@@ -1,6 +1,55 @@
 use anyhow::{Context, Result, ensure};
 use std::{env, fs, path::PathBuf};
 
+pub fn package(cli_only: bool, all: bool, providers: &[String]) -> Result<()> {
+    let exe = env::current_exe()?;
+    #[cfg(unix)]
+    let dir = PathBuf::from(env::var_os("HOME").context("HOME is unset")?).join(".local/bin");
+    #[cfg(windows)]
+    let dir = crate::marketplace::root()?;
+    ensure!(
+        dir.is_absolute(),
+        "expected an absolute installation directory"
+    );
+    fs::create_dir_all(&dir)?;
+    let dest = dir.join(format!("agent-mesh{}", env::consts::EXE_SUFFIX));
+    ensure!(!dest.is_symlink(), "refusing to replace {}", dest.display());
+    if dest.try_exists()? {
+        // Older packages did not include an ownership record. Never run an unknown file to identify it.
+        let bytes = fs::read(&dest)?;
+        let marker = b"name: agent-communication";
+        ensure!(
+            bytes.windows(marker.len()).any(|s| s == marker)
+                && bytes.starts_with(&fs::read(&exe)?[..4]),
+            "Existing {} differs. Refusing to replace an unrecognized binary.",
+            dest.display()
+        );
+    }
+    let stage = tempfile::TempDir::new_in(&dir)?;
+    let staged = stage.path().join("agent-mesh");
+    fs::copy(&exe, &staged)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&staged, fs::Permissions::from_mode(0o700))?;
+    }
+    if !cli_only {
+        crate::integrations::bundle(all, providers, &exe.with_file_name("plugin"))?;
+    }
+    fs::rename(staged, &dest).with_context(|| {
+        format!(
+            "cannot replace {}. Close the running daemon and retry",
+            dest.display()
+        )
+    })?;
+    eprintln!(
+        "Installed agent-mesh {} at {}",
+        env!("CARGO_PKG_VERSION"),
+        dest.display()
+    );
+    Ok(())
+}
+
 pub struct Installer {
     staged: PathBuf,
     pub binary: PathBuf,

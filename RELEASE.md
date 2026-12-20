@@ -10,10 +10,11 @@ cargo build --release --locked
 sh tests/installer.sh
 sh tests/processes.sh
 sh tests/plugins.sh
+sh tests/upgrade.sh
 sh examples/demo.sh
 ```
 
-最後一組 Plugin 測試需要本機有 Claude Code、Codex 和 agy。它會隔離 HOME，從 tarball 安裝，搬走原目錄後執行三個 launcher、測試收發並移除 Plugin。測試使用合成事件，不呼叫模型。
+Plugin 安裝與升級測試需要本機有 Claude Code、Codex 和 agy。它會隔離 HOME，從 tarball 安裝，搬走原目錄後執行三個 launcher、測試收發並移除 Plugin。升級測試從舊版來源開始，比對更新前後的 marketplace 登記、設定、三個平台的 Skill 與 Hook，再以本機 Git repo 驗證 Claude 和 Codex 的更新。測試使用合成事件，不呼叫模型。
 
 ## Windows x64 建置與升級
 
@@ -30,7 +31,7 @@ cargo build --release --locked
 
 從其他平台交叉打包時，先建置相同版本的本機 release 和 `x86_64-pc-windows-msvc` release，再執行 `pwsh -File scripts/package-windows.ps1 -CrossBuild`。此模式只檢查版本與內嵌 Skill，Windows CI 另行執行 EXE 與安裝測試。
 
-Windows 升級前，依上方回復步驟停止登入啟動和 daemon，保留 AGENT_HOME。用舊版 CLI 解除已安裝的 Plugin，確認同名 marketplace 僅屬於舊安裝，再用下方 Claude Code 和 Codex 的 marketplace remove 指令移除對應來源。備份 `%LOCALAPPDATA%\Programs\agent-mesh`，將舊 EXE 移出原路徑。解壓新版 ZIP，執行 `.\install-local.ps1`。若要回復，使用已驗證的備份和同一套移除流程。
+Windows 升級時，等待進行中的任務結束，關閉使用中的 Agent 與 daemon，從新版 ZIP 的解壓目錄執行 `.\install-local.ps1`。`-CliOnly` 僅更新共用 CLI。完成後重開 Agent 並檢查 Hook 權限。
 
 ## 發布
 
@@ -38,40 +39,28 @@ Windows 升級前，依上方回復步驟停止登入啟動和 daemon，保留 A
 
 自管 marketplace 由 [Claude Code](https://code.claude.com/docs/en/plugin-marketplaces) 和 [Codex](https://developers.openai.com/plugins/build/plugins) 的 catalog 提供。[Antigravity](https://antigravity.google/docs/build-plugins/) 可用 GitHub URL 安裝。各家的官方目錄有獨立審核流程。Codex 公開目錄對 lifecycle hooks 有限制，這份套件以本機 CLI 和 repo marketplace 為目標。
 
-## 回復
-
-升級前先等任務結束，停止 daemon 並備份整個 AGENT_HOME。若已設定登入啟動，使用原 binary 切換至 on-demand。用 uninstall 移除對應 Plugin，保存目前 binary 與設定，安裝已驗證的前版。若需要還原資料，使用另外一個私有目錄載入備份並核對歷史後再切換。不要覆寫仍在使用的 SQLite。
-
 <a id="local-upgrade"></a>
-## macOS / Linux 從 0.4.0 本機原始碼安裝升級到 0.5.0
+## 直接升級
 
-完成進行中的任務後，關閉使用中的 Agent。若啟用了登入服務，先用舊 CLI 切換至 `setup --startup on-demand --yes`。若 daemon 正在執行，用 `~/.local/bin/agent-mesh stop` 停止，備份原 CLI 與整個 AGENT_HOME。保留原本的設定和 SQLite。
+從 0.5.1 開始，安裝器可直接更新 0.4.0、0.5.0 及後續版本的本機安裝。升級前等進行中的任務完成，備份 CLI、marketplace 來源目錄和 AGENT_HOME。若有執行中的 daemon，用 `agent-mesh stop` 停止，升級後依原本的啟動模式重新啟動。
 
-本機 marketplace 的來源路徑包含版本。請先確認 Claude Code 和 Codex 的 `agent-mesh` marketplace 指向 `~/.local/share/agent-mesh/plugin-0.4.0`。同名 marketplace 指向其他來源時不要移除。直接執行新版安裝器可能會更新 CLI 後才遇到 marketplace 來源衝突。以下以三者都有安裝為例，只對已安裝的 CLI 執行對應步驟。從新版 repo 根目錄執行。
+| 來源 | 執行位置與指令 |
+| --- | --- |
+| macOS / Linux 原始碼 | 新版 checkout 執行 `sh install.sh --local`，選原本的平台和 `quick` |
+| GitHub Release | 使用新版本的 `sh install.sh` |
+| macOS / Linux 安裝包 | 新版解壓目錄執行 `sh install-local.sh`，可在後方指定平台名稱 |
+| Windows ZIP | 新版解壓目錄執行 `.\install-local.ps1` |
 
-```sh
-~/.local/bin/agent-mesh uninstall claude codex agy --yes
-claude plugin marketplace remove agent-mesh --scope user
-codex plugin marketplace remove agent-mesh
-sh install.sh --local
-```
+新安裝將 marketplace 維持在固定目錄。macOS / Linux 使用 `~/.local/share/agent-mesh/marketplace`，Windows 使用 `%LOCALAPPDATA%\Programs\agent-mesh\marketplace`。舊版已登記的 `plugin-<版本>` 目錄會原地更新。名稱中的舊版本只代表最初的註冊路徑，實際版本請用 `claude plugin list --json`、`codex plugin list` 或 `agy plugin list --json` 查看。若多個平台共用來源目錄，建議一起升級。
 
-重開各 CLI，檢查 Hook 權限，在原工作目錄恢復原對話。用 `agent-mesh list --all` 核對 ID 與狀態。舊版沒有記錄行程啟動時間，會等到下次 join 或啟動、輸入事件才重新綁定。已離線的歷史紀錄不會自動改判為在線。若先前使用登入啟動，按原設定恢復。
+### GitHub marketplace
 
-## macOS / Linux 從 0.3.0 本機安裝包升級到 0.4.0
+若是直接從 `benwu95/agent-mesh` 安裝 Plugin，先以新版 `sh install.sh --cli-only` 更新共用 CLI。再用 `agent-mesh install claude codex agy --yes` 更新所需的平台。Claude Code 會更新 marketplace 與使用者層級的 Plugin，Codex 會更新 Git snapshot 再套用 Plugin。agy 透過原生 install 更新。自訂本機 marketplace 請先更新該來源，再以 `agent-mesh install claude codex --source PATH --yes` 指定同一路徑。
 
-這個流程只適用於用 install-local.sh 安裝的版本。先完成進行中的任務，關閉使用中的 Agent，停止 daemon 並備份 AGENT_HOME。若有啟用登入服務，先用舊 CLI 執行 `setup --startup on-demand --yes`。升級不需要清空 inbox 或重新建立資料庫。
+同名 marketplace 指向其他來源時，安裝器會停止。請核對 `claude plugin marketplace list --json` 或 `codex plugin marketplace list --json`，沿用原本來源。若原生更新指令失敗，安裝器會還原受管理的本機來源，保留舊 CLI。各平台自行管理快取，已成功更新的平台可能保留新版。排除失敗原因後可重跑相同升級指令。
 
-確認要替換的是自己安裝的 agent-mesh marketplace，且來源是舊版 `~/.local/share/agent-mesh/plugin-0.3.0`。Claude Code、Codex 在移除 Plugin 後仍會記住這個來源。以下以三者都有安裝為例，只對已安裝的 CLI 執行對應步驟。在新版安裝包解壓目錄執行，確認備份檔名尚未被使用。
+### 驗證與回復
 
-```sh
-cli="$HOME/.local/bin/agent-mesh"
-"$cli" uninstall claude codex agy --yes
-claude plugin marketplace remove agent-mesh --scope user
-codex plugin marketplace remove agent-mesh
-mv -n "$cli" "$cli.0.3.0"
-sh install-local.sh
-"$cli" --version
-```
+重開各 Agent，檢查 Hook 權限，在原工作目錄恢復原對話。用 `agent-mesh --version` 核對 CLI，並用 `agent-mesh list --all` 核對身分。0.4.0 未記錄行程啟動時間，會等下次 join 或啟動、輸入事件才重新綁定，已離線的歷史紀錄不會自動改判為在線。
 
-重新開啟各 CLI，確認 Hook 信任狀態。請原本的 agent「列出所有使用過 Agent Mesh 的 session」檢查本機歷史，再以 discover 檢查未配對行程。0.4.0 的 CLI、daemon 和 Plugin 都要更新。先前未記錄的時間與 PID 會缺少，重新加入後才會取得新資料。
+需要回復時先停止服務，保留目前的設定與資料，再還原升級前備份的 CLI 和對應的 marketplace 來源。若需要還原資料，請在另一個私有目錄載入備份，核對歷史後再切換。不要覆寫使用中的 SQLite。

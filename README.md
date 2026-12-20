@@ -29,7 +29,7 @@ agent-mesh list --all
 
 Windows 請使用 ZIP 的 Plugin。Claude Code 和 Codex Hook 使用 PowerShell，agy 使用 cmd.exe。若平台未啟用 Hook 或使用其他 shell，可在原生 terminal 手動執行 `agent-mesh join codex SESSION`。在另一個 repo 用 `agent-mesh --as ID list --repo 'C:\work\my project'` 查詢已註冊的 session。
 
-預設按需啟動 daemon，資料保存在 `%USERPROFILE%\.agent-mesh`。自訂 AGENT_HOME 時建議指定尚未建立的本機目錄，讓程式建立專用 ACL。請勿直接使用共用資料夾、junction 或符號連結。若已有其他版本，先依 [升級指引](RELEASE.md) 備份和移除。
+預設按需啟動 daemon，資料保存在 `%USERPROFILE%\.agent-mesh`。自訂 AGENT_HOME 時建議指定尚未建立的本機目錄，讓程式建立專用 ACL。請勿直接使用共用資料夾、junction 或符號連結。升級時在新版 ZIP 的解壓目錄重跑 `.\install-local.ps1`，沿用原有 Plugin 登記。詳見[升級指引](RELEASE.md#local-upgrade)。
 
 ### macOS / Linux
 
@@ -37,7 +37,7 @@ Windows 請使用 ZIP 的 Plugin。Claude Code 和 Codex Hook 使用 PowerShell�
 
 #### 互動式安裝 CLI 和 Plugin
 
-從 0.4.0 本機安裝升級時，先依[升級步驟](RELEASE.md#local-upgrade)處理舊版 marketplace，避免 CLI 已更新但 Plugin 安裝失敗。
+已安裝的使用者可直接重跑原指令升級，保留原有的 marketplace 登記、設定和 inbox。原始碼安裝請在新版 checkout 執行 `sh install.sh --local`，選要更新的 Agent 和 `quick`。若有執行中的 daemon，等任務結束後重新啟動。詳見[升級指引](RELEASE.md#local-upgrade)。
 
 首次安裝可在 terminal 執行一個指令安裝 CLI、共用 Skill 和 Hook。先安裝想使用的 Claude Code、Codex CLI 或 Antigravity CLI，讓安裝程式能從 PATH 找到它們。
 
@@ -80,7 +80,18 @@ agy plugin install https://github.com/benwu95/agent-mesh
 sh install-local.sh
 ```
 
-這會將 CLI 放在 `~/.local/bin/agent-mesh`，Plugin 來源放在 `~/.local/share/agent-mesh/`，並安裝到 PATH 找得到的三種 CLI。只想用其中兩個可執行 `sh install-local.sh claude codex`。已有不同版本的 CLI 時會停下來，請先看[升級與回復](RELEASE.md)。從 repo 自行產生安裝包可執行 `cargo build --release --locked && sh scripts/bundle.sh`。
+這會將 CLI 放在 `~/.local/bin/agent-mesh`，Plugin 來源放在 `~/.local/share/agent-mesh/`，並安裝到 PATH 找得到的三種 CLI。只想用其中兩個可執行 `sh install-local.sh claude codex`。升級時從新版安裝包重跑相同指令。從 repo 自行產生安裝包可執行 `cargo build --release --locked && sh scripts/bundle.sh`。
+
+#### 升級既有 Plugin
+
+| 原本的安裝來源 | 升級方式 |
+| --- | --- |
+| 本機開發 | 在新版 checkout 重跑 `sh install.sh --local` |
+| GitHub Release | 執行新版 `sh install.sh`，或從新版安裝包重跑 `sh install-local.sh` |
+| Windows ZIP | 在新版解壓目錄重跑 `.\install-local.ps1` |
+| GitHub marketplace | 用新版 CLI 執行 `agent-mesh install claude codex agy --yes`，只列出想更新的平台 |
+
+marketplace 安裝的 Plugin 與共用 CLI 可分開更新。若共用 CLI 仍是舊版，請用新版安裝腳本執行 `sh install.sh --cli-only` 更新 CLI，再更新 GitHub marketplace 的 Plugin。若只更新本機來源的 Plugin，請沿用原本安裝來源。更新後重開對應 Agent 並確認 Hook 權限。
 
 #### 確認 Plugin 和 session
 
@@ -315,7 +326,7 @@ cargo test --locked
 
 ### CLI 安裝與背景服務
 
-在 macOS 或 glibc Linux（arm64、x86_64），`sh install.sh` 預設從 GitHub Release 下載對應版本，即使在 repo 內也一樣。安裝程式會核對 SHA256SUMS 與版本，下載失敗時保留現有 CLI。開發者在原始碼目錄執行 `sh install.sh --local`，用 Cargo 依 Cargo.lock 建置，目前版本無須先發布。首次建置可能需要下載 Rust 相依套件。兩種方式都會將 CLI 安裝到 `~/.local/bin/agent-mesh`，並將選用的 Plugin 來源保留在 `~/.local/share/agent-mesh/plugin-<版本>`。請保留此目錄供 marketplace 使用。
+在 macOS 或 glibc Linux（arm64、x86_64），`sh install.sh` 預設從 GitHub Release 下載對應版本，即使在 repo 內也一樣。安裝程式會核對 SHA256SUMS 與版本，下載失敗時保留現有 CLI。開發者在原始碼目錄執行 `sh install.sh --local`，用 Cargo 依 Cargo.lock 建置，目前版本無須先發布。首次建置可能需要下載 Rust 相依套件。兩種方式都會將 CLI 安裝到 `~/.local/bin/agent-mesh`，並將選用的 Plugin 來源保留在 `~/.local/share/agent-mesh/marketplace`。舊版已登記的 `plugin-<版本>` 目錄會在原位更新。請保留這些目錄供 marketplace 使用。
 
 第一次連線會按需啟動本機 daemon，閒置 1800 秒後停止。`agent-mesh --no-start list` 僅查詢執行中的服務，`agent-mesh stop` 停止服務。若要完全手動管理，在 config.toml 的 `[daemon]` 設定 `startup = "manual"`。前景 `agent-mesh daemon` 不會因閒置自動停止。只有手動加上 `--listen` 或設定 `[a2a]` 的 `enabled = true` 才會開啟 HTTP。
 
@@ -353,7 +364,7 @@ agy plugin install "$src"
 
 ### 設定與移除
 
-`agent-mesh setup` 會詢問要安裝的 CLI、探索範圍、通知與啟動模式。互動式設定會要求最後確認。批次設定可用下方指令。不加 `--yes` 時 install 和 uninstall 只列出將執行的指令。
+`agent-mesh setup` 會詢問要安裝的 CLI、探索範圍、通知與啟動模式。互動式設定會要求最後確認。批次設定可用下方指令。不加 `--yes` 時 install 和 uninstall 只預覽初次安裝或移除指令，不執行平台 CLI。套用時會先查詢已登記的 marketplace，依現有來源改用更新指令。
 
 ```sh
 agent-mesh install --all --yes
@@ -363,7 +374,7 @@ agent-mesh doctor
 agent-mesh uninstall claude codex agy --yes
 ```
 
-`install --all` 偵測 PATH 內的三種 CLI。Windows 預設讀取 CLI 旁的版本化 Plugin 目錄。macOS 和 Linux 預設下載 GitHub 來源，本機可指定 `--source "$PWD/target/agent-mesh-plugin"`。uninstall 保留共用 CLI、設定與 SQLite。若要移除登入啟動，先用同一個執行檔執行 `agent-mesh setup --startup on-demand --yes`。用 `agent-mesh stop` 停止舊 daemon，之後可移除自己安裝的 CLI。
+`install --all` 偵測 PATH 內的三種 CLI。Windows 預設讀取 CLI 旁的 marketplace 目錄。macOS 和 Linux 預設下載 GitHub 來源，本機可指定 `--source "$PWD/target/agent-mesh-plugin"`。uninstall 保留共用 CLI、設定與 SQLite。若要移除登入啟動，先用同一個執行檔執行 `agent-mesh setup --startup on-demand --yes`。用 `agent-mesh stop` 停止舊 daemon，之後可移除自己安裝的 CLI。
 
 `--startup login` 建立 Windows Task Scheduler 目前使用者的登入工作、macOS LaunchAgent 或 Linux systemd user unit，從下次登入生效。登入服務的 PATH 和 token 可能與 shell 不同，依需求使用絕對路徑或手動啟動。修改設定後，若 `restart_required` 為 true，等目前工作完成再停止 daemon，手動與登入模式可用 `agent-mesh daemon` 立即啟動。
 

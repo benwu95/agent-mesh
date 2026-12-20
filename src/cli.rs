@@ -37,7 +37,15 @@ struct Cli {
 #[derive(Subcommand, Serialize)]
 #[serde(tag = "op", rename_all = "kebab-case")]
 enum Command {
-    /// Preview native plugin installs. Pass --yes to apply
+    #[command(hide = true)]
+    InstallBundle {
+        #[arg(long, conflicts_with_all = ["providers","all"])]
+        cli_only: bool,
+        #[arg(long, conflicts_with = "providers")]
+        all: bool,
+        providers: Vec<String>,
+    },
+    /// Install or update native plugins. Pass --yes to apply
     Install {
         #[arg(long)]
         all: bool,
@@ -440,6 +448,14 @@ fn dashboard(snapshot: &Value, live: bool) {
 
 pub async fn run() -> Result<()> {
     let cli = Cli::parse();
+    if let Command::InstallBundle {
+        cli_only,
+        all,
+        providers,
+    } = &cli.command
+    {
+        return crate::installer::package(*cli_only, *all, providers);
+    }
     if matches!(cli.command, Command::Skill) {
         let skill = include_str!("../skills/agent-communication/SKILL.md");
         if cli.json {

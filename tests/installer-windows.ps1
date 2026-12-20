@@ -50,7 +50,28 @@ try {
     if ($dir -notin ($env:Path -split ';')) { throw 'Missing PATH entry' }
 
     $stub = Join-Path $work 'stub.rs'
-    [IO.File]::WriteAllText($stub, 'fn main() { assert_eq!(std::env::args().nth(1).unwrap(), "plugin"); }')
+    [IO.File]::WriteAllText($stub, @'
+fn main() {
+    let args: Vec<_> = std::env::args().collect();
+    assert_eq!(args[1], "plugin");
+    assert!(!args.iter().any(|v| v=="remove" || v=="uninstall"));
+    let legacy = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap())
+        .join("Programs/agent-mesh/plugin-0.4.0");
+    let path = legacy.to_string_lossy().replace('\\', "/");
+    if args[2] == "marketplace" && args[3] == "list" {
+        match (args[0].ends_with("codex.exe"), legacy.exists()) {
+            (true,true) => println!(r#"{{"marketplaces":[{{"name":"agent-mesh","marketplaceSource":{{"sourceType":"local","source":"{path}"}}}}]}}"#),
+            (true,false) => println!("{{\"marketplaces\":[]}}"),
+            (false,true) => println!(r#"[{{"name":"agent-mesh","source":"directory","path":"{path}"}}]"#),
+            (false,false) => println!("[]"),
+        }
+    } else if args[2]=="list" {
+        println!(r#"[{{"id":"agent-mesh@agent-mesh","scope":"user"}}]"#);
+    } else if legacy.exists() && args[2]=="marketplace" {
+        assert_ne!(args[3],"add");
+    }
+}
+'@)
     $stubExe = Join-Path $work 'codex.exe'
     & rustc $stub -o $stubExe
     if ($LASTEXITCODE) { throw 'Failed to build test provider' }
@@ -58,10 +79,16 @@ try {
     Copy-Item -LiteralPath $stubExe -Destination (Join-Path $work 'agy.exe')
     $env:Path = "$work;$dir;$env:SystemRoot\System32"
     & $installer -SessionPathOnly
+    $legacy = Join-Path $dir 'plugin-0.4.0'
+    Move-Item -LiteralPath (Join-Path $dir 'marketplace') -Destination $legacy
+    [IO.File]::WriteAllText((Join-Path $legacy 'README.md'), 'old source')
+    [IO.File]::AppendAllText($exe, 'previous build')
     & $installer -SessionPathOnly
+    if ((Get-FileHash -LiteralPath $exe).Hash -ne (Get-FileHash -LiteralPath (Join-Path $stage 'agent-mesh.exe')).Hash) { throw 'Upgrade failed' }
+    if ((Get-FileHash -LiteralPath (Join-Path $legacy 'README.md')).Hash -ne (Get-FileHash -LiteralPath (Join-Path $stage 'plugin/README.md')).Hash) { throw 'Legacy marketplace upgrade failed' }
     $preview = & $exe --json install --all | ConvertFrom-Json
     if ($LASTEXITCODE -or $preview.providers.Count -ne 3 -or $preview.applied) { throw 'Windows provider preview failed' }
-    $plugin = (Get-ChildItem -LiteralPath $dir -Directory -Filter 'plugin-*').FullName
+    $plugin = Join-Path $dir 'marketplace'
     foreach ($file in @('hooks.json', 'integrations/claude.json', 'integrations/codex.json', '.claude-plugin/plugin.json')) {
         $json = [IO.File]::ReadAllText((Join-Path $plugin $file))
         $null = $json | ConvertFrom-Json
@@ -93,8 +120,9 @@ try {
         & $installer -SessionPathOnly -CliOnly
         throw 'Replaced a different binary'
     } catch {
-        if ($_.Exception.Message -notlike 'Existing * differs.*') { throw }
+        if ($_.Exception.Message -notlike 'Agent Mesh installation failed*') { throw }
     }
+    if ([IO.File]::ReadAllText($exe) -ne 'existing user file') { throw 'Unrelated file was changed' }
 } finally {
     $env:LOCALAPPDATA, $env:Path, $env:AGENT_HOME, $env:USERPROFILE, $env:AGENT_ID, $env:AGENT_MESH_WAKE = $saved
     if ([IO.Directory]::Exists($work)) { [IO.Directory]::Delete($work, $true) }
