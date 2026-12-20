@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+bin="$HOME/.local/bin/agent-mesh"
+if [ -x "$bin" ] && [ ! "$bin" -ef "$0" ]; then
+    exec "$bin" "$@"
+fi
+candidate=$(command -v agent-mesh || true)
+if [ -x "$candidate" ] && [ ! "$candidate" -ef "$0" ]; then
+    exec "$candidate" "$@"
+fi
+sh "$(dirname "$0")/../install.sh"
+exec "$bin" "$@"

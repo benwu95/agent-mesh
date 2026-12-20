@@ -25,6 +25,9 @@ struct Cli {
     /// Local session ID making the request
     #[arg(long = "as", global = true, env = "AGENT_ID")]
     agent: Option<String>,
+    /// Never launch a missing daemon
+    #[arg(long, global = true)]
+    no_start: bool,
     /// Print machine-readable JSON
     #[arg(long, global = true)]
     json: bool,
@@ -41,7 +44,11 @@ enum Command {
         listen: Option<SocketAddr>,
         #[arg(long, requires = "listen")]
         public_url: Option<String>,
+        #[arg(long, hide = true, conflicts_with = "listen")]
+        on_demand: bool,
     },
+    /// Stop the daemon for this home
+    Stop,
     /// Print the shared agent-communication Skill without contacting a daemon
     Skill,
     /// Register a local session in the current workspace
@@ -134,14 +141,59 @@ fn request(command: &Command, agent: Option<String>) -> Result<Value> {
     Ok(data)
 }
 
-async fn call(home: &Path, payload: &[u8]) -> Result<Value> {
+async fn connect(home: &Path, start: bool) -> Result<UnixStream> {
+    use std::{
+        io::ErrorKind,
+        os::unix::process::CommandExt,
+        process::{Command, Stdio},
+    };
     let path = home.join("agent.sock");
-    let mut stream = UnixStream::connect(&path).await.with_context(|| {
-        format!(
-            "Cannot connect to {}. Start `agent-mesh daemon` with the same home",
-            path.display()
-        )
-    })?;
+    match UnixStream::connect(&path).await {
+        Ok(stream) => return Ok(stream),
+        Err(e)
+            if start && matches!(e.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) => {}
+        Err(e) => {
+            return Err(e).with_context(|| {
+                format!(
+                    "Cannot connect to {}. Start agent-mesh daemon",
+                    path.display()
+                )
+            });
+        }
+    }
+    let providers = crate::wake::Providers::load(home)?;
+    anyhow::ensure!(
+        !providers.manual(),
+        "manual startup configured. Start agent-mesh daemon"
+    );
+    let mut child = Command::new(env::current_exe()?)
+        .arg("--home")
+        .arg(std::path::absolute(home)?)
+        .args(["daemon", "--on-demand"])
+        .current_dir("/")
+        .process_group(0)
+        .env_remove("AGENT_ID")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    for attempt in 0..150 {
+        sleep(Duration::from_millis(20)).await;
+        if let Ok(stream) = UnixStream::connect(&path).await {
+            return Ok(stream);
+        }
+        if attempt > 25 && child.try_wait()?.is_some() {
+            break;
+        }
+    }
+    bail!(
+        "Cannot start daemon for {}. Run agent-mesh daemon in the foreground to diagnose",
+        home.display()
+    )
+}
+
+pub(crate) async fn call(home: &Path, payload: &[u8], start: bool) -> Result<Value> {
+    let mut stream = connect(home, start).await?;
     stream.write_all(payload).await?;
     let mut response = String::new();
     BufReader::new(stream).read_line(&mut response).await?;
@@ -238,8 +290,13 @@ pub async fn run() -> Result<()> {
         .home
         .or_else(|| env::home_dir().map(|p| p.join(".agent-mesh")))
         .context("Specify --home or AGENT_HOME")?;
-    if let Command::Daemon { listen, public_url } = cli.command {
-        return crate::serve(home, listen, public_url).await;
+    if let Command::Daemon {
+        listen,
+        public_url,
+        on_demand,
+    } = cli.command
+    {
+        return crate::serve(home, listen, public_url, on_demand).await;
     }
 
     let watch = matches!(cli.command, Command::Watch { .. });
@@ -247,9 +304,16 @@ pub async fn run() -> Result<()> {
     let mut payload = serde_json::to_vec(&request(&cli.command, cli.agent)?)?;
     payload.push(b'\n');
     loop {
-        let data = timeout(Duration::from_secs(60), call(&home, &payload))
-            .await
-            .context("Timed out waiting for the daemon")??;
+        let data = timeout(
+            Duration::from_secs(60),
+            call(
+                &home,
+                &payload,
+                !cli.no_start && !matches!(cli.command, Command::Stop),
+            ),
+        )
+        .await
+        .context("Timed out waiting for the daemon")??;
         if cli.json {
             println!("{data}");
         } else if watch {

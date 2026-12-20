@@ -14,7 +14,16 @@ const WEBHOOK_PREFIX: &str = "AGENT_WAKE_";
 #[serde(deny_unknown_fields)]
 struct Config {
     #[serde(default)]
+    daemon: DaemonConfig,
+    #[serde(default)]
     providers: HashMap<String, Adapter>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DaemonConfig {
+    startup: Option<String>,
+    idle_timeout: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -46,6 +55,20 @@ fn valid_name(name: &str) -> bool {
 impl Config {
     fn parse(source: &str) -> Result<Self> {
         let mut config: Self = toml::from_str(source)?;
+        ensure!(
+            matches!(
+                config.daemon.startup.as_deref(),
+                None | Some("manual" | "on-demand")
+            ),
+            "invalid daemon.startup"
+        );
+        ensure!(
+            config
+                .daemon
+                .idle_timeout
+                .is_none_or(|n| (1..=86400).contains(&n)),
+            "invalid daemon.idle_timeout"
+        );
         for (name, adapter) in &mut config.providers {
             ensure!(
                 valid_name(name) && !matches!(name.as_str(), "none" | "remote"),
@@ -106,6 +129,12 @@ pub struct Providers {
 }
 
 impl Providers {
+    pub fn manual(&self) -> bool {
+        self.configured.daemon.startup.as_deref() == Some("manual")
+    }
+    pub fn idle_timeout(&self) -> Duration {
+        Duration::from_secs(self.configured.daemon.idle_timeout.unwrap_or(1800))
+    }
     pub fn load(home: &Path) -> Result<Self> {
         let path = home.join("config.toml");
         let source = match fs::read_to_string(&path) {

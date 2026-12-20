@@ -34,7 +34,7 @@ impl Home {
     fn start(&self) -> Daemon {
         let mut daemon = Daemon(self.command().arg("daemon").spawn().unwrap());
         let deadline = Instant::now() + Duration::from_secs(5);
-        while !self.output(&["list"]).status.success() {
+        while !self.output(&["--no-start", "list"]).status.success() {
             assert_eq!(daemon.0.try_wait().unwrap(), None, "daemon exited");
             assert!(Instant::now() < deadline, "daemon startup timed out");
             sleep(Duration::from_millis(25));
@@ -223,7 +223,7 @@ agent-mesh reply "$message" "ok $AGENT_ID"
             .unwrap(),
     );
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !home.output(&["list"]).status.success() {
+    while !home.output(&["--no-start", "list"]).status.success() {
         assert!(Instant::now() < deadline);
         sleep(Duration::from_millis(25));
     }
@@ -271,4 +271,32 @@ fn four_simultaneous_readers_cannot_claim_the_same_message() {
             .sum::<usize>()
     });
     assert_eq!(received, 1);
+}
+
+#[test]
+fn first_use_starts_one_local_daemon_and_respects_manual_mode() {
+    let home = Home::new();
+    home.fails(&["--no-start", "list"]);
+    std::thread::scope(|scope| {
+        for id in ["one", "two", "three", "four"] {
+            let home = &home;
+            scope.spawn(move || home.register(&[id]));
+        }
+    });
+    assert_eq!(home.ok(&["list"]).as_array().unwrap().len(), 4);
+    home.ok(&["stop"]);
+    let dir = home.0.path().join("state");
+    let wait = || {
+        let until = Instant::now() + Duration::from_secs(4);
+        while dir.join("agent.sock").exists() {
+            assert!(Instant::now() < until);
+            sleep(Duration::from_millis(25));
+        }
+    };
+    wait();
+    std::fs::write(dir.join("config.toml"), "[daemon]\nstartup='manual'").unwrap();
+    home.fails(&["list"]);
+    std::fs::write(dir.join("config.toml"), "[daemon]\nidle_timeout=1").unwrap();
+    assert_eq!(home.ok(&["list"]).as_array().unwrap().len(), 4);
+    wait();
 }

@@ -163,3 +163,9 @@ cargo test --locked
 ```
 
 測試需要開啟 Unix socket 與 loopback listener。12 個方向的通訊矩陣使用四個 session 或四個真正的 daemon，provider 行程測試使用替身，不使用模型額度。
+
+### CLI 安裝與背景服務
+
+發行版本可在 macOS 與 glibc Linux 的 arm64、x86_64 執行 `sh install.sh`，從 GitHub Release 下載對應版本，核對 SHA256SUMS 後安裝到 `~/.local/bin/agent-mesh`。從原始碼建置不需下載 release。
+
+第一次連線會按需啟動本機 daemon，閒置 1800 秒後停止。`agent-mesh --no-start list` 僅查詢執行中的服務，`agent-mesh stop` 停止服務。若要完全手動管理，在 config.toml 的 `[daemon]` 設定 `startup = "manual"`。前景 `agent-mesh daemon` 不會因閒置自動停止。只有手動加上 `--listen` 才會開啟 HTTP。

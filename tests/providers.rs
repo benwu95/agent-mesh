@@ -58,7 +58,7 @@ impl Mesh {
         let mut mesh = Self { daemon, home };
         let deadline = Instant::now() + WAIT;
         while !cli(mesh.home.path())
-            .arg("list")
+            .args(["--no-start", "list"])
             .output()
             .unwrap()
             .status

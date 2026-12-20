@@ -32,6 +32,7 @@ async fn serve(
     home: PathBuf,
     listen: Option<SocketAddr>,
     public_url: Option<String>,
+    on_demand: bool,
 ) -> Result<()> {
     fs::DirBuilder::new()
         .recursive(true)
@@ -62,16 +63,33 @@ async fn serve(
             std::future::pending::<Result<()>>().await
         }
     };
+    let (stop, mut stopped) = tokio::sync::watch::channel(false);
     let local = async {
         loop {
-            let (stream, _) = listener.accept().await?;
-            tokio::spawn(handle(stream, db.clone(), providers.clone()));
+            let accepted = if on_demand {
+                match timeout(providers.idle_timeout(), listener.accept()).await {
+                    Ok(a) => a?,
+                    Err(_) if Arc::strong_count(&providers) == 1 && db.jobs()?.is_empty() => {
+                        return Ok(());
+                    }
+                    Err(_) => continue,
+                }
+            } else {
+                listener.accept().await?
+            };
+            tokio::spawn(handle(
+                accepted.0,
+                db.clone(),
+                providers.clone(),
+                stop.clone(),
+            ));
         }
     };
     let result = tokio::select! {
         result = local => result,
         result = http => result,
         result = background(&db, &home, &providers) => result,
+        _ = stopped.changed() => Ok(()),
         _ = term.recv() => Ok(()),
         _ = tokio::signal::ctrl_c() => Ok(()),
     };
@@ -79,19 +97,33 @@ async fn serve(
     result
 }
 
-async fn handle(mut stream: UnixStream, db: Store, providers: Arc<wake::Providers>) {
+async fn handle(
+    mut stream: UnixStream,
+    db: Store,
+    providers: Arc<wake::Providers>,
+    stop: tokio::sync::watch::Sender<bool>,
+) {
+    let mut shutdown = false;
     let req = async {
         let mut line = String::new();
         let mut reader = BufReader::new((&mut stream).take(131072));
         timeout(Duration::from_secs(5), reader.read_line(&mut line)).await??;
         ensure!(line.ends_with('\n'), "incomplete or oversized request");
-        dispatch(&db, &providers, serde_json::from_str(&line)?).await
+        let req: Value = serde_json::from_str(&line)?;
+        if req["op"] == "stop" {
+            shutdown = true;
+            return Ok(json!({"stopped":true}));
+        }
+        dispatch(&db, &providers, req).await
     };
     let reply = match req.await {
         Ok(data) => json!({"ok":true,"data":data}),
         Err(e) => json!({"ok":false,"error":e.to_string()}),
     };
     let _ = stream.write_all(format!("{reply}\n").as_bytes()).await;
+    if shutdown {
+        let _ = stop.send(true);
+    }
 }
 
 async fn dispatch(db: &Store, providers: &wake::Providers, mut req: Value) -> Result<Value> {
