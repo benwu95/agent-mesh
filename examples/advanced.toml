@@ -1,0 +1,25 @@
+[daemon]
+startup = "on-demand"
+idle_timeout = 1800
+
+[discovery]
+scope = "workspace"
+auto_register = true
+
+[session]
+auto_cleanup = true
+idle_timeout = 1800
+heartbeat_interval = 30
+
+[notifications]
+mode = "notify"
+
+[a2a]
+enabled = false
+listen = "127.0.0.1:8101"
+
+[providers.claude]
+wake = "monitor"
+
+[providers.agy]
+wake = "passive"

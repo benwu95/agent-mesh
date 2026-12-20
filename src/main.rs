@@ -2,6 +2,9 @@ mod a2a;
 mod cli;
 mod hooks;
 mod http;
+mod integrations;
+mod login;
+mod manage;
 mod remote;
 mod store;
 mod wake;
@@ -35,14 +38,7 @@ async fn serve(
     public_url: Option<String>,
     on_demand: bool,
 ) -> Result<()> {
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&home)?;
-    ensure!(
-        home.symlink_metadata()?.is_dir() && home.metadata()?.permissions().mode() & 0o077 == 0,
-        "AGENT_HOME must be a private directory (chmod 700)"
-    );
+    private_home(&home)?;
     let home = home.canonicalize()?;
     let lock = File::create(home.join("daemon.lock"))?;
     lock.try_lock().context("another daemon owns AGENT_HOME")?;
@@ -52,6 +48,7 @@ async fn serve(
         fs::remove_file(&path)?;
     }
     let providers = Arc::new(wake::Providers::load(&home)?);
+    let listen = listen.or_else(|| providers.listener());
     let db = Store::open(&home)?;
     let listener = UnixListener::bind(&path)?;
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
@@ -67,7 +64,7 @@ async fn serve(
     let (stop, mut stopped) = tokio::sync::watch::channel(false);
     let local = async {
         loop {
-            let accepted = if on_demand {
+            let accepted = if on_demand && listen.is_none() {
                 match timeout(providers.idle_timeout(), listener.accept()).await {
                     Ok(a) => a?,
                     Err(_) if Arc::strong_count(&providers) == 1 && db.jobs()?.is_empty() => {
@@ -128,6 +125,7 @@ async fn handle(
 }
 
 async fn dispatch(db: &Store, providers: &wake::Providers, mut req: Value) -> Result<Value> {
+    req["remote_scope"] = json!(providers.scope_remote());
     req["local_scope"] = json!(providers.scope_local());
     req["ttl"] = json!(providers.session_ttl());
     if req["op"] == "join" {
@@ -248,4 +246,16 @@ async fn background(db: &Store, home: &Path, providers: &Arc<wake::Providers>) -
             });
         }
     }
+}
+
+fn private_home(home: &Path) -> Result<()> {
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(home)?;
+    ensure!(
+        home.symlink_metadata()?.is_dir() && home.metadata()?.permissions().mode() & 0o077 == 0,
+        "AGENT_HOME must be a private directory (chmod 700)"
+    );
+    Ok(())
 }

@@ -180,7 +180,8 @@ impl Store {
         }
         let visible = |dst: &Value| {
             actor.as_ref().is_none_or(|src| {
-                r["local_scope"] == true
+                (dst["provider"] == "remote" && r["remote_scope"] == true)
+                    || (dst["provider"] != "remote" && r["local_scope"] == true)
                     || (src["managed"] != true && dst["managed"] != true)
                     || (dst["provider"] != "remote" && src["workspace"] == dst["workspace"])
             })

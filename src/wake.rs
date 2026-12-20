@@ -14,6 +14,8 @@ const WEBHOOK_PREFIX: &str = "AGENT_WAKE_";
 #[serde(deny_unknown_fields)]
 struct Config {
     #[serde(default)]
+    a2a: Network,
+    #[serde(default)]
     notifications: Notifications,
     #[serde(default)]
     discovery: Discovery,
@@ -23,6 +25,14 @@ struct Config {
     daemon: DaemonConfig,
     #[serde(default)]
     providers: HashMap<String, Adapter>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Network {
+    #[serde(default)]
+    enabled: bool,
+    listen: Option<std::net::SocketAddr>,
 }
 
 #[derive(Default, Deserialize)]
@@ -87,7 +97,7 @@ impl Config {
         ensure!(
             matches!(
                 config.daemon.startup.as_deref(),
-                None | Some("manual" | "on-demand")
+                None | Some("manual" | "on-demand" | "login")
             ),
             "invalid daemon.startup"
         );
@@ -101,9 +111,13 @@ impl Config {
         ensure!(
             matches!(
                 config.discovery.scope.as_deref(),
-                None | Some("workspace" | "local")
+                None | Some("workspace" | "local" | "remote")
             ),
             "invalid discovery.scope"
+        );
+        ensure!(
+            config.a2a.listen.is_none_or(|addr| addr.ip().is_loopback()),
+            "a2a.listen requires loopback"
         );
         let interval = config.session.heartbeat_interval.unwrap_or(30);
         let ttl = config.session.idle_timeout.unwrap_or(1800);
@@ -214,6 +228,9 @@ impl Providers {
         }
     }
 
+    pub fn scope_remote(&self) -> bool {
+        self.configured.discovery.scope.as_deref() == Some("remote")
+    }
     pub fn scope_local(&self) -> bool {
         self.configured.discovery.scope.as_deref() == Some("local")
     }
@@ -230,8 +247,26 @@ impl Providers {
             .unwrap_or(true)
             .then(|| self.configured.session.idle_timeout.unwrap_or(1800))
     }
+    pub fn listener(&self) -> Option<std::net::SocketAddr> {
+        let net = &self.configured.a2a;
+        net.enabled
+            .then(|| net.listen.unwrap_or(([127, 0, 0, 1], 8101).into()))
+    }
+    pub fn summary(&self) -> serde_json::Value {
+        let c = &self.configured;
+        let mut names = c.providers.keys().collect::<Vec<_>>();
+        names.sort();
+        json!({"startup":c.daemon.startup.as_deref().unwrap_or("on-demand"),
+            "idle_timeout":self.idle_timeout().as_secs(),"scope":c.discovery.scope.as_deref().unwrap_or("workspace"),
+            "notifications":c.notifications.mode.as_deref().unwrap_or("notify"),"auto_register":self.auto_register(),
+            "session_timeout":self.session_ttl(),"heartbeat_interval":self.heartbeat(),
+            "a2a_listener":self.listener(),"providers":names})
+    }
     pub fn manual(&self) -> bool {
-        self.configured.daemon.startup.as_deref() == Some("manual")
+        matches!(
+            self.configured.daemon.startup.as_deref(),
+            Some("manual" | "login")
+        )
     }
     pub fn idle_timeout(&self) -> Duration {
         Duration::from_secs(self.configured.daemon.idle_timeout.unwrap_or(1800))
@@ -246,7 +281,7 @@ impl Providers {
         Self::parse(&source).with_context(|| format!("invalid {}", path.display()))
     }
 
-    fn parse(source: &str) -> Result<Self> {
+    pub fn parse(source: &str) -> Result<Self> {
         Ok(Self {
             configured: Config::parse(source)?,
             presets: Config::parse(include_str!("wake-presets.toml"))?,

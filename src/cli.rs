@@ -38,7 +38,40 @@ struct Cli {
 #[derive(Subcommand, Serialize)]
 #[serde(tag = "op", rename_all = "kebab-case")]
 enum Command {
-    /// Run in the foreground. A2A HTTP is disabled unless --listen is supplied
+    /// Preview native plugin installs. Pass --yes to apply
+    Install {
+        #[arg(long)]
+        all: bool,
+        providers: Vec<String>,
+        #[arg(long)]
+        yes: bool,
+        #[arg(long)]
+        source: Option<String>,
+    },
+    /// Remove native plugins, keeping the CLI, settings and inbox
+    Uninstall {
+        #[arg(long)]
+        all: bool,
+        providers: Vec<String>,
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Configure discovery, notifications and startup
+    Setup {
+        #[arg(long)]
+        scope: Option<String>,
+        #[arg(long)]
+        notifications: Option<String>,
+        #[arg(long)]
+        startup: Option<String>,
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Check the installation and daemon without starting it
+    Doctor,
+    /// Validate config.toml and show effective settings without secrets
+    Config,
+    /// Run in the foreground. A2A HTTP requires --listen or [a2a] enabled
     Daemon {
         #[arg(long)]
         listen: Option<SocketAddr>,
@@ -183,7 +216,7 @@ async fn connect(home: &Path, start: bool) -> Result<UnixStream> {
     let providers = crate::wake::Providers::load(home)?;
     anyhow::ensure!(
         !providers.manual(),
-        "manual startup configured. Start agent-mesh daemon"
+        "on-demand startup disabled. Start agent-mesh daemon"
     );
     let mut child = Command::new(env::current_exe()?)
         .arg("--home")
@@ -309,6 +342,51 @@ pub async fn run() -> Result<()> {
         .home
         .or_else(|| env::home_dir().map(|p| p.join(".agent-mesh")))
         .context("Specify --home or AGENT_HOME")?;
+    let managed = match &cli.command {
+        Command::Install {
+            all,
+            providers,
+            yes,
+            source,
+        } => Some(crate::integrations::run(
+            true,
+            *all,
+            providers,
+            *yes,
+            source.as_deref(),
+        )?),
+        Command::Uninstall {
+            all,
+            providers,
+            yes,
+        } => Some(crate::integrations::run(
+            false, *all, providers, *yes, None,
+        )?),
+        Command::Setup {
+            scope,
+            notifications,
+            startup,
+            yes,
+        } => Some(crate::manage::setup(
+            &home,
+            scope.as_deref(),
+            notifications.as_deref(),
+            startup.as_deref(),
+            *yes,
+        )?),
+        Command::Doctor | Command::Config => {
+            Some(crate::manage::inspect(&home, matches!(cli.command, Command::Doctor)).await?)
+        }
+        _ => None,
+    };
+    if let Some(result) = managed {
+        if cli.json {
+            println!("{result}");
+        } else {
+            display(&result);
+        }
+        return Ok(());
+    }
     match &cli.command {
         Command::Hook { provider, event } => {
             return crate::hooks::run(&home, provider, event, !cli.no_start).await;

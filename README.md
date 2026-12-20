@@ -168,7 +168,7 @@ cargo test --locked
 
 發行版本可在 macOS 與 glibc Linux 的 arm64、x86_64 執行 `sh install.sh`，從 GitHub Release 下載對應版本，核對 SHA256SUMS 後安裝到 `~/.local/bin/agent-mesh`。從原始碼建置不需下載 release。
 
-第一次連線會按需啟動本機 daemon，閒置 1800 秒後停止。`agent-mesh --no-start list` 僅查詢執行中的服務，`agent-mesh stop` 停止服務。若要完全手動管理，在 config.toml 的 `[daemon]` 設定 `startup = "manual"`。前景 `agent-mesh daemon` 不會因閒置自動停止。只有手動加上 `--listen` 才會開啟 HTTP。
+第一次連線會按需啟動本機 daemon，閒置 1800 秒後停止。`agent-mesh --no-start list` 僅查詢執行中的服務，`agent-mesh stop` 停止服務。若要完全手動管理，在 config.toml 的 `[daemon]` 設定 `startup = "manual"`。前景 `agent-mesh daemon` 不會因閒置自動停止。只有手動加上 `--listen` 或設定 `[a2a]` 的 `enabled = true` 才會開啟 HTTP。
 
 ### Session 管理
 
@@ -199,3 +199,21 @@ agy plugin install "$src"
 - agy 在下一次 PreInvocation 提醒，不需要另起新對話。Claude Code 和 Codex 的 SessionEnd 會離線，agy 依閒置時間離線。
 
 `[notifications]` 的 `mode` 可選 `passive`（下次互動提醒）、`notify`（預設，優先通知既有 session）或 `autonomous`（允許 Claude、agy 以 -p 啟動新 turn，可能產生費用）。自訂 provider 優先於通用模式，也支援 `wake = "passive"` 和 Claude 專用的 `wake = "monitor"`。要關閉自動加入可設定 `[discovery]` 的 `auto_register = false`。受管理 session 的通知只帶身分和固定提示，不會直接注入訊息本文。失敗時手動讀取 inbox。
+
+### 設定與移除
+
+`agent-mesh setup` 會詢問要安裝的 CLI、探索範圍、通知與啟動模式。互動式設定會要求最後確認。批次設定可用下方指令。不加 `--yes` 時 install 和 uninstall 只列出將執行的指令。
+
+```sh
+agent-mesh install --all --yes
+agent-mesh setup --scope workspace --notifications notify --startup on-demand --yes
+agent-mesh config
+agent-mesh doctor
+agent-mesh uninstall claude codex agy --yes
+```
+
+`install --all` 偵測 PATH 內的三種 CLI。預設下載 GitHub 來源，本機可指定 `--source "$PWD/target/agent-mesh-plugin"`。uninstall 保留共用 CLI、設定與 SQLite。若要移除登入啟動，先用同一個執行檔執行 `agent-mesh setup --startup on-demand --yes`。用 `agent-mesh stop` 停止舊 daemon，之後可移除自己安裝的 CLI。
+
+`--startup login` 建立 macOS LaunchAgent 或 Linux systemd user unit，從下次登入生效。登入服務的 PATH 和 token 可能與 shell 不同，依需求使用絕對路徑或手動啟動。修改設定後，若 `restart_required` 為 true，等目前工作完成再停止 daemon，手動與登入模式可用 `agent-mesh daemon` 立即啟動。
+
+`--scope remote` 允許自動加入的 session 與明確設定的 A2A peer 通訊，本機仍限同一工作目錄。這個選項不會開啟 HTTP。接收入站 A2A 需另外設定 AGENT_TOKEN 並開啟 listener。可參考 [進階設定](examples/advanced.toml)。config 和 doctor 只顯示設定摘要，doctor 不啟動服務。
