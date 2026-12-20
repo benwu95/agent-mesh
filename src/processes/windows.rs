@@ -1,4 +1,4 @@
-use super::{Entry, Table, retain_local, windows_provider};
+use super::{Entry, Lifetime, Table, retain_local, windows_provider};
 use crate::windows_identity::user_sid;
 use std::{
     io,
@@ -6,7 +6,10 @@ use std::{
     process,
 };
 use windows_sys::Win32::{
-    Foundation::{ERROR_NO_MORE_FILES, HANDLE, INVALID_HANDLE_VALUE},
+    Foundation::{
+        ERROR_INVALID_PARAMETER, ERROR_NO_MORE_FILES, FILETIME, HANDLE, INVALID_HANDLE_VALUE,
+        STILL_ACTIVE,
+    },
     System::{
         Diagnostics::ToolHelp::{
             CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
@@ -14,8 +17,8 @@ use windows_sys::Win32::{
         },
         RemoteDesktop::ProcessIdToSessionId,
         Threading::{
-            GetCurrentProcess, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-            QueryFullProcessImageNameW,
+            GetCurrentProcess, GetExitCodeProcess, GetProcessTimes, OpenProcess,
+            PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
         },
     },
 };
@@ -26,6 +29,34 @@ fn session(pid: u32) -> io::Result<u32> {
         return Err(io::Error::last_os_error());
     }
     Ok(value)
+}
+
+fn open(pid: u32) -> io::Result<OwnedHandle> {
+    let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if raw.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(unsafe { OwnedHandle::from_raw_handle(raw) })
+}
+
+pub(super) fn gone(pid: u32) -> bool {
+    open(pid).is_err_and(|e| e.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32))
+}
+
+fn lifetime(handle: HANDLE) -> Option<Lifetime> {
+    let [mut creation, mut exit, mut kernel, mut user] = [FILETIME::default(); 4];
+    if unsafe { GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user) } == 0 {
+        return None;
+    }
+    let mut status = 0;
+    if unsafe { GetExitCodeProcess(handle, &mut status) } == 0 {
+        return None;
+    }
+    if status != STILL_ACTIVE as u32 {
+        return Some(Lifetime::Exited);
+    }
+    let ticks = (u64::from(creation.dwHighDateTime) << 32) | u64::from(creation.dwLowDateTime);
+    Some(Lifetime::Started(ticks.to_string()))
 }
 
 fn image_provider(handle: HANDLE) -> Option<&'static str> {
@@ -60,6 +91,7 @@ pub(super) fn snapshot() -> anyhow::Result<Table> {
         table.insert(
             item.th32ProcessID,
             Entry {
+                lifetime: None,
                 parent: item.th32ParentProcessID,
                 tty: String::new(),
                 provider: windows_provider(&String::from_utf16_lossy(name)),
@@ -72,15 +104,16 @@ pub(super) fn snapshot() -> anyhow::Result<Table> {
         return Err(error.into());
     }
     retain_local(&mut table, me, |pid, entry| {
-        let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
-        if raw.is_null() {
+        let Ok(handle) = open(pid) else { return false };
+        let raw = handle.as_raw_handle();
+        if session(pid).ok() != Some(login)
+            || user_sid(raw).ok().as_ref() != Some(&sid)
+            || (entry.provider.is_some() && image_provider(raw) != entry.provider)
+        {
             return false;
         }
-        let handle = unsafe { OwnedHandle::from_raw_handle(raw) };
-        session(pid).ok() == Some(login)
-            && user_sid(handle.as_raw_handle()).is_ok_and(|owner| owner == sid)
-            && (entry.provider.is_none()
-                || image_provider(handle.as_raw_handle()) == entry.provider)
+        entry.lifetime = lifetime(raw);
+        true
     });
     Ok(table)
 }
@@ -92,6 +125,9 @@ mod tests {
     #[test]
     fn snapshot_includes_the_calling_test_process() {
         let table = snapshot().unwrap();
-        assert!(table.contains_key(&process::id()));
+        assert!(matches!(
+            table[&process::id()].lifetime,
+            Some(Lifetime::Started(_))
+        ));
     }
 }

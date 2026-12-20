@@ -65,7 +65,11 @@ pub async fn run(home: &Path, provider: &str, event: &str, start: bool) -> Resul
         } else {
             json!({"op":"heartbeat","agent":id,"activity":"idle"})
         };
-        let _ = timeout(Duration::from_secs(1), rpc(home, request, false)).await;
+        let _ = timeout(
+            Duration::from_secs(1),
+            rpc(home, request, start && event == "end"),
+        )
+        .await;
         println!("{{}}");
         return Ok(());
     }
@@ -79,10 +83,11 @@ pub async fn run(home: &Path, provider: &str, event: &str, start: bool) -> Resul
         "expected absolute workspace"
     );
     let activity = if event == "start" { "idle" } else { "working" };
+    let (pid, token) = crate::processes::host_identity(provider).unzip();
     let joined = rpc(
         home,
         json!({"op":"join","provider":provider,"session":session,
-        "workspace":workspace,"automatic":true,"host_pid":crate::processes::host_pid(provider),
+        "workspace":workspace,"automatic":true,"host_pid":pid,"host_start":token,
         "discovered_skills":crate::skills::discover(provider,workspace),"activity":activity}),
         start,
     )

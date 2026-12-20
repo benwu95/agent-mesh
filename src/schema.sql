@@ -36,3 +36,8 @@ SELECT a.id, a.remote, iif(a.remote,a.data,json_set(a.data,'$.mesh_tasks',(
     FROM tasks t JOIN messages m ON m.id=t.id
     WHERE t.dst=a.id AND t.state='working' AND t.route!='out'
 ))) AS data FROM agent_json a;
+CREATE VIEW IF NOT EXISTS inactive_sessions AS
+SELECT id, json_remove(json_set(profile,'$.status',
+    iif(profile->>'unknown_at' IS NULL,'offline','unknown')),
+    '$.activity','$.activity_source','$.activity_at','$.summary','$.tool') AS data
+FROM agents WHERE NOT active AND NOT remote;

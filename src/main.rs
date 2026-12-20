@@ -9,6 +9,7 @@ mod ipc;
 #[cfg_attr(windows, path = "login_windows.rs")]
 mod login;
 mod manage;
+mod presence;
 mod processes;
 mod remote;
 mod repo;
@@ -72,6 +73,7 @@ async fn serve(
     let providers = Arc::new(wake::Providers::load(&home)?);
     let listen = listen.or_else(|| providers.listener());
     let db = Store::open(&home)?;
+    db.check_hosts().await?;
     let mut listener = ipc::Listener::bind(&home)?;
     let http = async {
         if let Some(addr) = listen {
@@ -253,9 +255,14 @@ async fn job(db: Store, home: PathBuf, providers: Arc<wake::Providers>, item: Va
 }
 
 async fn background(db: &Store, home: &Path, providers: &Arc<wake::Providers>) -> Result<()> {
+    let mut next_probe = tokio::time::Instant::now() + Duration::from_secs(3);
     let mut running = std::collections::HashMap::<String, tokio::task::JoinHandle<()>>::new();
     loop {
         sleep(Duration::from_millis(500)).await;
+        if tokio::time::Instant::now() >= next_probe {
+            db.check_hosts().await?;
+            next_probe = tokio::time::Instant::now() + Duration::from_secs(3);
+        }
         running.retain(|_, job| !job.is_finished());
         for item in db.jobs()? {
             let key = format!("{}:{}", item["route"], field(&item, "id")?);

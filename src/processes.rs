@@ -10,7 +10,7 @@ use std::{collections::BTreeMap, path::Path};
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-use windows::snapshot;
+use windows::{gone, snapshot};
 
 #[derive(Serialize)]
 pub struct Process {
@@ -19,7 +19,14 @@ pub struct Process {
     pub cwd: Option<String>,
 }
 
+#[derive(Debug, PartialEq)]
+enum Lifetime {
+    Started(String),
+    Exited,
+}
+
 struct Entry {
+    lifetime: Option<Lifetime>,
     parent: u32,
     tty: String,
     provider: Option<&'static str>,
@@ -54,7 +61,7 @@ fn windows_provider(image: &str) -> Option<&'static str> {
 }
 
 #[cfg(any(windows, test))]
-fn retain_local(table: &mut Table, mut pid: u32, mut allowed: impl FnMut(u32, &Entry) -> bool) {
+fn retain_local(table: &mut Table, mut pid: u32, mut allowed: impl FnMut(u32, &mut Entry) -> bool) {
     // Only query tokens for possible agents and the hook's ancestor chain.
     let mut parents = std::collections::BTreeSet::new();
     while let Some(entry) = table.get(&pid) {
@@ -87,6 +94,7 @@ fn parse(uid: &str, ps: &str) -> Table {
             Some((
                 pid,
                 Entry {
+                    lifetime: None,
                     parent,
                     tty,
                     provider: provider(rest.trim()),
@@ -94,6 +102,61 @@ fn parse(uid: &str, ps: &str) -> Table {
             ))
         })
         .collect()
+}
+
+#[cfg(unix)]
+fn gone(pid: u32) -> bool {
+    // An inaccessible process may be missing from ps. Signal 0 only checks existence.
+    i32::try_from(pid).is_ok_and(|pid| {
+        pid > 0
+            && unsafe { libc::kill(pid, 0) } == -1
+            && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn lifetime(pid: u32) -> Option<Lifetime> {
+    let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::uninit();
+    let size = size_of::<libc::proc_bsdinfo>() as i32;
+    let read = unsafe {
+        libc::proc_pidinfo(
+            pid.try_into().ok()?,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            info.as_mut_ptr().cast(),
+            size,
+        )
+    };
+    if read != size {
+        return None;
+    }
+    // Only a full PROC_PIDTBSDINFO result initializes every field.
+    let info = unsafe { info.assume_init() };
+    if info.pbi_status == libc::SZOMB {
+        return Some(Lifetime::Exited);
+    }
+    Some(Lifetime::Started(format!(
+        "{}:{}",
+        info.pbi_start_tvsec, info.pbi_start_tvusec
+    )))
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn linux_lifetime(stat: &str, boot: &str) -> Option<Lifetime> {
+    // The process name in field 2 can contain spaces and closing parentheses.
+    let mut fields = stat.rsplit_once(')')?.1.split_ascii_whitespace();
+    if matches!(fields.next()?, "Z" | "X") {
+        return Some(Lifetime::Exited);
+    }
+    let ticks = fields.nth(22 - 4)?.parse::<u64>().ok()?;
+    Some(Lifetime::Started(format!("{boot}:{ticks}")))
+}
+
+#[cfg(target_os = "linux")]
+fn lifetime(pid: u32) -> Option<Lifetime> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
+    linux_lifetime(&stat, boot.trim())
 }
 
 #[cfg(unix)]
@@ -110,7 +173,14 @@ fn snapshot() -> Result<Table> {
         .output()
         .context("cannot inspect local processes")?;
     ensure!(ps.status.success(), "local process listing unavailable");
-    Ok(parse(uid, &String::from_utf8_lossy(&ps.stdout)))
+    let mut table = parse(uid, &String::from_utf8_lossy(&ps.stdout));
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    for (&pid, entry) in &mut table {
+        if entry.provider.is_some() {
+            entry.lifetime = lifetime(pid);
+        }
+    }
+    Ok(table)
 }
 
 fn root(table: &Table, mut pid: u32) -> Option<u32> {
@@ -143,8 +213,40 @@ fn ancestor(table: &Table, mut pid: u32, provider: &str) -> Option<u32> {
     None
 }
 
-pub fn host_pid(provider: &str) -> Option<u32> {
-    ancestor(&snapshot().ok()?, std::process::id(), provider)
+pub fn host_identity(provider: &str) -> Option<(u32, String)> {
+    let table = snapshot().ok()?;
+    let pid = ancestor(&table, std::process::id(), provider)?;
+    let entry = table.get(&pid)?;
+    if entry.tty.starts_with('?') {
+        return None;
+    }
+    match &entry.lifetime {
+        Some(Lifetime::Started(token)) => Some((pid, token.clone())),
+        _ => None,
+    }
+}
+
+pub struct Hosts(Table);
+
+impl Hosts {
+    pub fn snapshot() -> Result<Self> {
+        snapshot().map(Self)
+    }
+
+    pub fn alive(&self, provider: &str, pid: u32, token: &str) -> Option<bool> {
+        if token.is_empty() || pid == 0 {
+            return None;
+        }
+        let Some(entry) = self.0.get(&pid) else {
+            return gone(pid).then_some(false);
+        };
+        match entry.lifetime.as_ref()? {
+            Lifetime::Started(current) => {
+                Some(token == current && entry.provider == Some(provider))
+            }
+            Lifetime::Exited => Some(false),
+        }
+    }
 }
 
 fn candidates(table: &Table) -> Vec<Process> {
@@ -252,6 +354,48 @@ mod tests {
     use super::*;
 
     #[test]
+    fn distinguishes_pid_reuse_and_exit_from_missing_evidence() {
+        let mut hosts = Hosts(parse("502", ROWS));
+        assert_eq!(hosts.alive("claude", 10, "original"), None);
+        hosts.0.get_mut(&10).unwrap().lifetime = Some(Lifetime::Started("original".into()));
+        assert_eq!(hosts.alive("claude", 10, "original"), Some(true));
+        assert_eq!(hosts.alive("claude", 10, "prior"), Some(false));
+        assert_eq!(hosts.alive("agy", 10, "original"), Some(false));
+        assert_eq!(hosts.alive("claude", 10, ""), None);
+        hosts.0.get_mut(&10).unwrap().lifetime = Some(Lifetime::Exited);
+        assert_eq!(hosts.alive("claude", 10, "original"), Some(false));
+        let missing = Hosts(Table::new());
+        assert_eq!(missing.alive("codex", std::process::id(), "hidden"), None);
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn native_process_identity_survives_probes_and_detects_exit() {
+        let me = std::process::id();
+        let start = lifetime(me);
+        assert!(matches!(start, Some(Lifetime::Started(_))));
+        assert_eq!(start, lifetime(me));
+        let mut child = Command::new("/usr/bin/true").spawn().unwrap();
+        child.wait().unwrap();
+        assert!(gone(child.id()));
+    }
+
+    #[test]
+    fn linux_start_time_handles_parentheses_boot_identity_and_zombies() {
+        let stat = "123 (shell ) test) S 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 498 23";
+        assert_eq!(
+            linux_lifetime(stat, "boot"),
+            Some(Lifetime::Started("boot:498".into()))
+        );
+        assert_ne!(linux_lifetime(stat, "boot"), linux_lifetime(stat, "new"));
+        assert_eq!(
+            linux_lifetime("123 (shell) Z", "boot"),
+            Some(Lifetime::Exited)
+        );
+        assert_eq!(linux_lifetime("123 (shell) S 1 2", "boot"), None);
+    }
+
+    #[test]
     fn matches_windows_images_without_command_lines() {
         for name in ["claude", "codex", "agy", "copilot", "opencode", "gemini"] {
             assert_eq!(
@@ -273,7 +417,7 @@ mod tests {
 
     #[test]
     fn inaccessible_windows_ancestry_does_not_bind_a_hook() {
-        let local = |pid: u32, _: &Entry| matches!(pid, 10..=13);
+        let local = |pid: u32, _: &mut Entry| matches!(pid, 10..=13);
         let mut table = parse("502", ROWS);
         retain_local(&mut table, 13, local);
         assert_eq!(ancestor(&table, 13, "claude"), Some(10));

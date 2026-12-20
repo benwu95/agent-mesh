@@ -129,12 +129,15 @@ enum Command {
     Unregister,
     /// Show local sessions and remote peers
     List {
-        /// Include offline sessions across all local workspaces, excluding peers
-        #[arg(long, conflicts_with = "offline")]
+        /// Include offline and unknown sessions across all local workspaces
+        #[arg(long, conflicts_with_all = ["offline", "unknown"])]
         all: bool,
         /// Only offline sessions across all local workspaces
         #[arg(long)]
         offline: bool,
+        /// Only sessions with uncertain presence, across all local workspaces
+        #[arg(long, conflicts_with_all = ["offline", "activity"])]
+        unknown: bool,
         /// Target a local Git worktree by path or exact directory name
         #[arg(long)]
         repo: Option<String>,
@@ -142,7 +145,7 @@ enum Command {
         #[arg(long)]
         skill: Option<String>,
         /// Only list sessions with this activity
-        #[arg(long, value_parser = ["working", "idle", "unknown"], conflicts_with = "offline")]
+        #[arg(long, value_parser = ["working", "idle", "away", "unknown"], conflicts_with = "offline")]
         activity: Option<String>,
         /// Only list sessions for this provider
         #[arg(long)]
@@ -256,8 +259,13 @@ fn request(command: &Command, agent: Option<String>) -> Result<Value> {
         Command::Peer(peer) => serde_json::to_value(peer)?,
         _ => serde_json::to_value(command)?,
     };
-    if let Command::List { all, offline, .. } = command
-        && (*all || *offline)
+    if let Command::List {
+        all,
+        offline,
+        unknown,
+        ..
+    } = command
+        && (*all || *offline || *unknown)
     {
         data["op"] = Value::String("sessions".into());
     }
@@ -269,7 +277,10 @@ fn request(command: &Command, agent: Option<String>) -> Result<Value> {
     }
     if let Command::Register { provider, .. } | Command::Join { provider, .. } = command {
         let cwd = env::current_dir()?;
-        data["host_pid"] = serde_json::to_value(crate::processes::host_pid(provider))?;
+        if let Some((pid, start)) = crate::processes::host_identity(provider) {
+            data["host_pid"] = pid.into();
+            data["host_start"] = start.into();
+        }
         data["discovered_skills"] = serde_json::to_value(crate::skills::discover(
             provider,
             cwd.to_str().context("non-UTF-8 workspace")?,
@@ -546,7 +557,7 @@ pub async fn run() -> Result<()> {
         {
             rows.retain(|a| {
                 a["provider"] != "remote"
-                    && a["status"] != "offline"
+                    && !matches!(a["status"].as_str(), Some("offline" | "unknown"))
                     && a["activity"].as_str().unwrap_or("unknown") == state
             });
         }

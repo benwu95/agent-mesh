@@ -394,7 +394,7 @@ fn managed_sessions_resume_without_crossing_workspaces() {
 }
 
 #[test]
-fn presence_expires_without_removing_manual_agents() {
+fn missing_signals_become_unknown_and_heartbeat_restores_presence() {
     let home = Home::new();
     let dir = home.0.path().join("state");
     home.ok(&["setup", "--yes"]);
@@ -411,12 +411,20 @@ fn presence_expires_without_removing_manual_agents() {
     let agents = home.ok(&["list"]);
     assert_eq!(agents.as_array().unwrap().len(), 1);
     assert_eq!(agents[0]["id"], "manual");
-    let offline = &home.ok(&["list", "--offline"])[0];
-    assert_eq!(offline["status"], "offline");
+    assert_eq!(home.ok(&["list", "--offline"]), json!([]));
+    let row = &home.ok(&["list", "--unknown"])[0];
+    assert_eq!(row["id"], "codex-thread");
+    assert_eq!(row["status"], "unknown");
+    assert!(row["offline_at"].is_null() && row["activity"].is_null());
+    assert_eq!(row["unknown_at"], row["last_seen"].as_i64().unwrap() + 1);
     assert_eq!(
-        offline["offline_at"].as_i64().unwrap(),
-        offline["last_seen"].as_i64().unwrap() + 1
+        home.ok(&["--as", "codex-thread", "heartbeat"])["status"],
+        "online"
     );
+    assert_eq!(home.ok(&["list", "--unknown"]), json!([]));
+    home.ok(&["--as", "codex-thread", "leave"]);
+    home.fails(&["--as", "codex-thread", "heartbeat"]);
+    assert_eq!(home.ok(&["list", "--offline"])[0]["id"], "codex-thread");
 }
 
 fn git(dir: &std::path::Path, args: &[&str]) {

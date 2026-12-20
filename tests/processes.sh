@@ -22,6 +22,9 @@ fn main() {
 }
 RS
 export HOME="$tmp"
+mkdir -m 700 "$AGENT_HOME"
+umask 077
+printf '[session]\nidle_timeout=1\nheartbeat_interval=1\n' > "$AGENT_HOME/config.toml"
 cat > fixture.sh <<'SH'
 set -eu
 discover() {
@@ -34,7 +37,14 @@ printf '{"conversationId":"sample","cwd":"%s"}' "$PWD" | "$CLI" hook agy start >
 test "$(discover)" = '[]'
 "$CLI" --as agy-sample leave >/dev/null
 discover | grep -F "\"pid\":$HOST_PID" >/dev/null
-touch passed
+printf '{"conversationId":"idle","cwd":"%s"}' "$PWD" | "$CLI" hook agy start >/dev/null
+for _ in 1 2 3 4 5 6; do
+    if "$CLI" --json list --activity away | grep -F '"id":"agy-idle"' >/dev/null; then
+        touch passed
+        break
+    fi
+    sleep 1
+done
 SH
 case "$(uname -s)" in
     Darwin) script -q /dev/null ./agy </dev/null ;;
@@ -42,4 +52,11 @@ case "$(uname -s)" in
     *) exit 1 ;;
 esac
 test -f passed
-echo 'Terminal discovery and hook PID correlation passed'
+for _ in 1 2 3 4 5 6; do
+    if "$CLI" --json list --offline | grep -F '"id":"agy-idle"' >/dev/null; then
+        echo 'Terminal discovery, expiry with a live process and exit detection passed'
+        exit 0
+    fi
+    sleep 1
+done
+exit 1

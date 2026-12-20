@@ -38,7 +38,7 @@ pub fn candidates(req: &Value, mut agents: Vec<Value>) -> Result<Vec<Value>> {
         if a["provider"] == "remote" {
             return false;
         }
-        let path = if a["status"] == "offline" {
+        let path = if matches!(a["status"].as_str(), Some("offline" | "unknown")) {
             a["repo"].as_str().map(PathBuf::from)
         } else {
             a["workspace"].as_str().and_then(|w| root(Path::new(w)))

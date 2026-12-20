@@ -23,6 +23,9 @@ toml_edit = { version = "0.25", default-features = false, features = ["parse", "
 tower = { version = "0.5", features = ["util"] }
 uuid = { version = "1", features = ["v4"] }
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [target.'cfg(windows)'.dependencies]
 dunce = "1"
 windows-sys = { version = "0.61.2", features = [

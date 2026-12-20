@@ -1,4 +1,4 @@
-use crate::repo;
+use crate::{presence, repo};
 use anyhow::{Context, Result, bail, ensure};
 use rusqlite::{Connection, OptionalExtension, Params, params};
 use serde_json::{Value, json};
@@ -92,14 +92,6 @@ fn set_activity(c: &Connection, id: &str, req: &Value) -> Result<()> {
     Ok(())
 }
 
-fn expire(c: &Connection) -> Result<()> {
-    c.execute(
-        "UPDATE agents SET active=0,profile=json_set(profile,'$.offline_at',presence.expires)
-         FROM presence WHERE agents.id=presence.id AND agents.active AND presence.expires<=unixepoch()", [],
-    )?;
-    Ok(())
-}
-
 fn register(c: &Connection, profile: Value, remote: bool) -> Result<Value> {
     let id = field(&profile, "id")?;
     check_id(id)?;
@@ -180,6 +172,21 @@ impl Store {
         tx.commit()?;
         Ok(Self(Arc::new(Mutex::new(db))))
     }
+    pub async fn check_hosts(&self) -> Result<()> {
+        let tracked = self.tx(presence::tracked)?;
+        if tracked.is_empty() {
+            return Ok(());
+        }
+        let snapshot = tokio::task::spawn_blocking(crate::processes::Hosts::snapshot)
+            .await?
+            .ok();
+        self.tx(|c| {
+            presence::reconcile(c, &tracked, |provider, pid, token| {
+                snapshot.as_ref()?.alive(provider, pid, token)
+            })
+        })
+    }
+
     fn tx<T>(&self, action: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
         let mut db = self.0.lock().expect("database lock");
         let tx = db.transaction()?;
@@ -204,11 +211,14 @@ impl Store {
         let id = || field(r, "id");
         let text = || field(r, "text");
 
-        expire(c)?;
+        presence::expire(c)?;
         let caller = r["agent"].as_str();
         let actor = if matches!(op, "register" | "join" | "peer-remove" | "watch") {
             None
         } else {
+            if let Some(id) = caller {
+                presence::renew(c, id)?;
+            }
             caller.map(|id| profile(c, id)).transpose()?
         };
         if let Some(own) = &actor
@@ -266,7 +276,8 @@ impl Store {
                     r["skills"].clone()
                 };
                 let data = json!({"id":id,"provider":provider,"activity":"unknown","skills":declared,
-                    "host_pid":r["host_pid"],"discovered_skills":r["discovered_skills"],"wake":field(r,"wake")?,
+                    "host_pid":r["host_pid"],"host_start":r["host_start"],
+                    "discovered_skills":r["discovered_skills"],"wake":field(r,"wake")?,
                     "target":r["target"],"workspace":workspace,"repo":repo::root(&workspace),"managed":true,"status":"online",
                     "monitor":r["monitor"],"session":field(r,"session")?,"heartbeat_interval":r["heartbeat_interval"]});
                 let changed=c.execute("INSERT INTO agents(id,profile,remote) VALUES(?,json_set(?,'$.last_seen',unixepoch()),0)
@@ -320,11 +331,13 @@ impl Store {
                         c,
                         "SELECT data FROM session_json WHERE NOT remote AND NOT ?1
                          UNION ALL
-                         SELECT json_remove(json_set(profile,'$.status','offline'),
-                             '$.activity','$.activity_source','$.activity_at','$.summary','$.tool') AS data FROM agents
-                         WHERE NOT active AND NOT remote",
+                         SELECT data FROM inactive_sessions
+                         WHERE NOT ?1 OR data->>'status'='offline'",
                         [r["offline"] == true],
                     )?;
+                    if r["unknown"] == true {
+                        local.retain(|a| a["status"] == "unknown");
+                    }
                     if op == "repo-sessions" {
                         local = repo::candidates(r, local)?;
                     }
@@ -548,7 +561,7 @@ impl Store {
 
     pub fn jobs(&self) -> Result<Vec<Value>> {
         self.tx(|c| {
-            expire(c)?;
+            presence::expire(c)?;
             let mut jobs = rows(
                 c,
                 "SELECT data FROM agent_json WHERE NOT remote AND json_extract(profile,'$.wake')!='none'
