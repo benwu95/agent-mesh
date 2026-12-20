@@ -28,8 +28,9 @@ pub fn running(home: &Path) -> bool {
     home.join("agent.sock").exists()
 }
 
-pub fn background(cmd: &mut Command) {
+pub fn background(cmd: &mut Command) -> io::Result<()> {
     cmd.current_dir("/").process_group(0);
+    Ok(())
 }
 
 pub async fn connect(home: &Path) -> io::Result<Client> {

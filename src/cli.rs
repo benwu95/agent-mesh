@@ -344,7 +344,7 @@ async fn connect(home: &Path, start: bool) -> Result<crate::ipc::Client> {
         "on-demand startup disabled. Start agent-mesh daemon"
     );
     let mut command = Command::new(env::current_exe()?);
-    crate::ipc::background(&mut command);
+    crate::ipc::background(&mut command).context("prepare background daemon")?;
     let mut child = command
         .arg("--home")
         .arg(std::path::absolute(home)?)

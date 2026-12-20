@@ -356,15 +356,21 @@ fn on_demand_start_waits_for_a_retiring_daemon_lock() {
 fn first_use_starts_one_local_daemon_and_respects_manual_mode() {
     let home = Home::new();
     home.fails(&["--no-start", "list"]);
+    home.ok(&["setup", "--yes"]);
+    let dir = home.0.path().join("state");
+    // Bound a leaked output pipe by the daemon lifetime, then require the original listener.
+    std::fs::write(dir.join("config.toml"), "[daemon]\nidle_timeout=10").unwrap();
     std::thread::scope(|scope| {
         for id in ["one", "two", "three", "four"] {
             let home = &home;
             scope.spawn(move || home.register(&[id]));
         }
     });
-    assert_eq!(home.ok(&["list"]).as_array().unwrap().len(), 4);
+    assert_eq!(
+        home.ok(&["--no-start", "list"]).as_array().unwrap().len(),
+        4
+    );
     home.ok(&["stop"]);
-    let dir = home.0.path().join("state");
     let wait = || {
         let until = Instant::now() + Duration::from_secs(4);
         let lock = std::fs::File::options()

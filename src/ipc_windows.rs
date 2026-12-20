@@ -15,7 +15,11 @@ use tokio::net::windows::named_pipe::{
     ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions,
 };
 use windows_sys::Win32::{
-    Foundation::{ERROR_BROKEN_PIPE, ERROR_NO_DATA, ERROR_PIPE_BUSY},
+    Foundation::{
+        ERROR_BROKEN_PIPE, ERROR_NO_DATA, ERROR_PIPE_BUSY, HANDLE_FLAG_INHERIT,
+        SetHandleInformation,
+    },
+    Storage::FileSystem::{FILE_TYPE_PIPE, GetFileType},
     System::{
         Pipes::{GetNamedPipeServerProcessId, WaitNamedPipeW},
         Threading::{CREATE_NO_WINDOW, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
@@ -41,11 +45,25 @@ pub fn running(home: &Path) -> bool {
     unsafe { WaitNamedPipeW(wide.as_ptr(), 1) != 0 }
 }
 
-pub fn background(cmd: &mut Command) {
+pub fn background(cmd: &mut Command) -> io::Result<()> {
+    // Stdio::null replaces the child's standard streams but CreateProcess can still
+    // inherit the original pipe handles, keeping the caller's capture open.
+    for handle in [
+        io::stdin().as_raw_handle(),
+        io::stdout().as_raw_handle(),
+        io::stderr().as_raw_handle(),
+    ] {
+        if unsafe { GetFileType(handle) } == FILE_TYPE_PIPE
+            && unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+    }
     cmd.creation_flags(CREATE_NO_WINDOW);
     if let Some(root) = std::env::var_os("SystemRoot") {
         cmd.current_dir(root);
     }
+    Ok(())
 }
 
 fn verify_server(client: &Client) -> io::Result<()> {

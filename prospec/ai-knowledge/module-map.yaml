@@ -24,8 +24,8 @@ modules:
     relationships:
       depends_on: [ sessions, networking, runtime, distribution ]
       used_by: [ tests ]
-    last_verified: 2026-12-20T17:19:48.347Z
-    source_digest: source-v1:893cbf8601c42b9c4a1973e27d289b9511ca2bdea278b868ce5bd823584db5c2
+    last_verified: 2026-12-20T17:43:39.121Z
+    source_digest: source-v1:7ca950c4a936040e2306b82544c6965c99a87f0f520486db014b3b1a570d28fa
   - name: sessions
     category: [ Application ]
     description: Stores profiles, messages, tasks and host presence in SQLite.
@@ -124,5 +124,5 @@ modules:
     relationships:
       depends_on: [ cli-daemon, sessions, networking, runtime, distribution ]
       used_by: []
-    last_verified: 2026-12-20T17:19:48.347Z
-    source_digest: source-v1:ae8e139504ad65e0ac3064d527e455fdde89dc6d300cc47a30b5491107344443
+    last_verified: 2026-12-20T17:43:39.121Z
+    source_digest: source-v1:9bb8f675a0df8018b1271e9c359692910a58d0aed1b5b5b628625357fd2b2aa0

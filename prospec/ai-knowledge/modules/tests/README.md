@@ -6,7 +6,7 @@
 ## Key Files
 | File | Purpose |
 |------|---------|
-| `tests/local.rs` | Route messages by worktree, check presence and restart daemons. |
+| `tests/local.rs` | Check routing, presence and concurrent startup. Captured clients must return while the original daemon is still running. |
 | `tests/a2a.rs` | Exchange remote tasks and probe JSON-RPC over loopback. |
 | `tests/providers.rs` | Exercise hooks, wake delivery, activity and discovered skills. |
 | `tests/managed.rs` | Drive a simulated ACP child, including cancellation and exit. |
