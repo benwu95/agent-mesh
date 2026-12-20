@@ -37,7 +37,9 @@ Windows 請使用 ZIP 的 Plugin。Claude Code 和 Codex Hook 使用 PowerShell�
 
 #### 互動式安裝 CLI 和 Plugin
 
-在 terminal 執行一個指令即可安裝 CLI、共用 Skill 和 Hook。先安裝想使用的 Claude Code、Codex CLI 或 Antigravity CLI，讓安裝程式能從 PATH 找到它們。
+從 0.4.0 本機安裝升級時，先依[升級步驟](RELEASE.md#local-upgrade)處理舊版 marketplace，避免 CLI 已更新但 Plugin 安裝失敗。
+
+首次安裝可在 terminal 執行一個指令安裝 CLI、共用 Skill 和 Hook。先安裝想使用的 Claude Code、Codex CLI 或 Antigravity CLI，讓安裝程式能從 PATH 找到它們。
 
 | 使用情境 | 指令 | 來源 |
 | --- | --- | --- |
@@ -90,11 +92,18 @@ sh install-local.sh
 
 ### 查詢本機 session
 
-直接問「列出所有使用過 Agent Mesh 的 session」或「api 有哪些離線的 Codex」。`agent-mesh list --all` 跨同一 AGENT_HOME 的所有工作目錄列出本機身分，`list --offline` 只列離線身分。兩者可搭配 `--repo api`、`--provider codex`，不列遠端 peer。一般 `list` 只列目前可投遞的身分，沿用既有範圍。用 `watch --once` 查看所有在列身分的快照。
+直接問「列出所有使用過 Agent Mesh 的 session」或「api 有哪些離線的 Codex」。`agent-mesh list --all` 跨同一 AGENT_HOME 的所有工作目錄列出本機身分。`list --offline` 只列已離線身分，`list --unknown` 只列無法確認是否在線的身分。三者都可搭配 `--repo api`、`--provider codex`，不列遠端 peer。一般 `list` 沿用原本的探索範圍，排除 offline 和 unknown。用 `watch --once` 查看目前成員的快照。
 
-每個 ID 保留最新一筆資料。managed session 的 status 為 online，手動註冊為 registered，離開、取消註冊或逾時變為 offline。last_seen 和 offline_at 是 Unix 秒數，舊資料缺少時間時不推算。重新加入沿用同一筆身分與 inbox，離線期間無法投遞。
+| status | 判定方式 |
+| --- | --- |
+| `online` | managed session 最近有活動，或能確認專屬行程仍在執行。久未回報且行程仍存活時，activity 顯示 `away`。 |
+| `unknown` | 已逾時，且無法確認專屬行程，例如缺少 PID、行程資訊無法讀取，或多個 session 共用行程。 |
+| `offline` | 收到 SessionEnd、leave、unregister，或確認原行程已結束或 PID 被重用。 |
+| `registered` | 手動 register 的身分，未套用逾時判定，無法據此推斷是否在線。 |
 
-用 `agent-mesh list --all --activity working` 找忙碌的 agent，可改用 `idle` 或 `unknown`。activity 獨立於在線狀態，activity_source 和 activity_at 表示最近一次訊號的來源與時間。Claude Code、Codex、agy 的 Hook 在啟動和 Stop 標為 idle，收到 prompt 或 agy PreInvocation 標為 working。漏掉事件時狀態可能過時，agy 離線依逾時判定。其他 agent 可用 `agent-mesh --as ID activity working` 和 `activity idle` 主動回報，沒有訊號時為 unknown。heartbeat 不會自行變更忙閒狀態。
+每個 ID 保留最新一筆資料。last_seen、unknown_at 和 offline_at 是 Unix 秒數，缺少時間時不推算。daemon 啟動時及執行期間約每 3 秒檢查已綁定的行程，比對 provider、PID 和啟動時間。只開著 terminal 視窗無法證明 agent 仍在執行。在線也不保證能立即回應。
+
+用 `agent-mesh list --all --activity working` 找忙碌的 agent，可改用 `idle`、`away` 或 `unknown`。`--activity unknown` 只找活動狀態不明的現有成員，與 `--unknown` 不同。activity 獨立於在線狀態，activity_source 和 activity_at 表示最近一次訊號的來源與時間。Claude Code、Codex、agy 的 Hook 在啟動和 Stop 標為 idle，收到 prompt 或 agy PreInvocation 標為 working。漏掉事件時狀態可能過時。其他 agent 可用 `agent-mesh --as ID activity working` 和 `activity idle` 主動回報，沒有訊號時為 unknown。heartbeat 不會自行變更忙閒狀態。
 
 查詢工作內容可用 `agent-mesh inspect ID`、`list` 或 `watch`。`agent-mesh --as ID activity working '檢查登入流程'` 提供最多 160 字的公開 summary。PreToolUse 只回報最近的工具名稱 tool，下一輪 prompt、Stop 或離線清除該輪摘要與工具。mesh_tasks 列出已讀且尚未結束的委派與前 160 字，包含 A2A 入站任務。可能同時有多個待辦，已讀不代表正在執行。這些資訊供同一作業系統帳號使用，避免在摘要和委派內放機密。Hook 不會把使用者 prompt、工具參數或私人對話送給 daemon。
 
@@ -127,7 +136,20 @@ agent-mesh discuss --repo api '討論改用游標分頁的取捨'
 
 repo 名稱使用 Git worktree 根目錄的完整資料夾名稱，區分大小寫。從子目錄啟動時，從該目錄往上找到最近的 .git 目錄或檔案。具有同名 checkout 時改用完整路徑。多人符合時，先以 list 查看 workspace，再指定 provider 或 ID，例如 `agent-mesh discuss --repo ../api codex-SESSION '討論分頁'`。無符合對象時不投遞，也不啟動其他 agent。手動 register 的身分不保證仍在線。
 
-討論中雙方用 `agent-mesh follow-up RECEIVED_ID '意見與追問'` 接續上一則收到的討論訊息，用 `agent-mesh reply RECEIVED_ID '結論'` 結束。用 `agent-mesh thread MESSAGE_ID` 從任一則訊息回看討論。後續針對原收件人，無須重新指定 repo。一般委派則用 status 追蹤。升級至 0.4.0 時請停止舊 daemon，更新 CLI 和各平台 Plugin，再重開 session。
+討論中雙方用 `agent-mesh follow-up RECEIVED_ID '意見與追問'` 接續上一則收到的討論訊息，用 `agent-mesh reply RECEIVED_ID '結論'` 結束。用 `agent-mesh thread MESSAGE_ID` 從任一則訊息回看討論。後續針對原收件人，無須重新指定 repo。一般委派則用 status 追蹤。舊版請依[升級指引](RELEASE.md)更新 CLI、daemon 和各平台 Plugin。
+
+### 留言給離線的 session
+
+可以直接說「留言給 api 上次那個 Codex，請它回來後確認分頁上限」。先查 `list --all`，核對工作目錄後指定 managed session ID。以下假設已設定 AGENT_ID，請把 `codex-SESSION` 換成實際 ID。
+
+```sh
+agent-mesh list --all --repo api --provider codex
+agent-mesh send --repo api --provider codex codex-SESSION '請確認分頁上限'
+```
+
+`send`、`discuss` 和 `delegate` 都接受明確指定的本機 offline 或 unknown 收件人。`follow-up` 沿用原對象。`--repo` 自動選人和 `broadcast` 仍排除這些身分。已取消註冊的身分、未加入的行程及遠端 peer 不適用本機離線留言。
+
+回傳 `delivery = queued` 和 `recipient_status` 代表 SQLite 已儲存，尚未確認對方讀取。重新啟動 daemon 仍會保留訊息。離線期間不會啟動 agent。原 session 在相同工作目錄透過 Hook 重新加入時會收到一次 inbox 提醒，通知不含本文。手動加入者可用 `inbox --peek` 預覽、`inbox` 讀取。開啟新 ID 不會繼承舊信件。若對方一直沒有回來，委派會停在 `submitted`，寄件人可用 `cancel TASK_ID` 取消。
 
 ### GitHub 發行後的 macOS / Linux 安裝
 
@@ -301,7 +323,9 @@ cargo test --locked
 
 `agent-mesh join claude SESSION` 會在目前目錄建立或恢復 `claude-SESSION`。可用 `--as claude-SESSION` 或 AGENT_ID 指定身分。使用英數、點、底線及連字號，合計最多 64 字元。相同身分不能改綁其他目錄。帶身分的 list、inspect、send、delegate 和 broadcast 預設限制自動註冊的 session 在相同工作目錄互通。管理者不帶身分的 list 和 watch 可檢視全部註冊。這是探索與路由規則，同一作業系統帳號依舊共用信任範圍。
 
-`heartbeat` 和一般操作會更新在線時間，`leave` 或逾時後移出在線列表，再次 join 可取回未讀訊息和既有任務。手動 register 的身分不逾時。可用 `[discovery]` 的 `scope = "local"` 允許跨目錄，`[session]` 的 `idle_timeout = 1800` 調整秒數，或以 `auto_cleanup = false` 停用逾時。
+Hook、帶身分的一般操作或 `agent-mesh --as ID heartbeat` 會更新 last_seen，也能讓 unknown 恢復 online。offline 要以相同 provider、session ID 和工作目錄重新 join。一般使用不必另開 heartbeat 行程。缺少可靠行程資訊時，整合端可依 `[session]` 的 `heartbeat_interval`（預設 30 秒）定期回報，不需要呼叫模型。
+
+`[session]` 的 `idle_timeout` 預設 1800 秒，與 daemon 本身的閒置關機設定分開。`auto_cleanup = false` 停用 session 逾時，仍會處理明確離開和行程結束。`[discovery]` 的 `scope = "local"` 允許跨目錄。
 
 ### 原生 CLI Plugin
 
@@ -323,7 +347,7 @@ agy plugin install "$src"
 
 - Claude Code 使用 experimental Monitor。若 Monitor 沒有 CLAUDE_CODE_SESSION_ID，改由 UserPromptSubmit 在下一次互動提醒，不猜測其他 terminal 的身分。
 - Codex 以 `codex queue` 通知既有 thread。未信任 Hook 前不會自動註冊。
-- agy 在下一次 PreInvocation 提醒，不需要另起新對話。Claude Code 和 Codex 的 SessionEnd 會離線，agy 依閒置時間離線。
+- agy 在下一次 PreInvocation 提醒，不需要另起新對話。Claude Code 和 Codex 的 SessionEnd 會離線，agy 依行程存活與最近的事件判定狀態。
 
 `[notifications]` 的 `mode` 可選 `passive`（下次互動提醒）、`notify`（預設，優先通知既有 session）或 `autonomous`（允許 Claude、agy 以 -p 啟動新 turn，可能產生費用）。自訂 provider 優先於通用模式，也支援 `wake = "passive"` 和 Claude 專用的 `wake = "monitor"`。要關閉自動加入可設定 `[discovery]` 的 `auto_register = false`。受管理 session 的通知只帶身分和固定提示，不會直接注入訊息本文。失敗時手動讀取 inbox。
 

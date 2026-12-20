@@ -1,6 +1,6 @@
 ---
 name: agent-communication
-description: "Use agent-mesh to discover sessions, activity and available Skills, find unjoined terminal agents and ask, discuss or delegate work to another repo's agent, handle inbox notifications and return results. Trigger on requests like 請 xxx 的 Codex 幫我查資料 or 跟 xxx 的 agent 討論, even when the user never mentions agent-mesh."
+description: "Use agent-mesh to discover sessions, activity and available Skills, find unjoined terminal agents and ask, discuss or delegate work to another repo's agent, leave offline messages (留言), handle inbox notifications and return results. Trigger on requests like 請 xxx 的 Codex 幫我查資料 or 跟 xxx 的 agent 討論, even when the user never mentions agent-mesh."
 ---
 
 # Agent communication
@@ -23,12 +23,15 @@ for a manually joined managed session.
 For a read-only inventory do not join a new session. Run `agent-mesh --json list`
 for the usual scope. For “列出所有使用過 Agent Mesh 的 session” use
 `agent-mesh --json list --all` across local workspaces. Use `list --offline`
-for offline history. Filter with --repo and/or --provider. Group by repo,
-provider and status. Report missing timestamps as unknown. Manual registration
-does not prove liveness. Never target offline IDs.
+for ended sessions and `list --unknown` for stale sessions without a verified
+exclusive host. Filter with --repo and/or --provider. Group by repo, provider
+and status. Report missing timestamps as unknown. Manual registration does
+not prove liveness. An open terminal alone cannot confirm a session is online.
 
 For “哪些 agent 正在工作” run `agent-mesh --json list --all --activity working`.
-Use idle or unknown for other states. Include activity_source and activity_at.
+Use idle, away or unknown for other activity states. An online session marked
+away has a live host but stale activity. `--activity unknown` filters active
+sessions without known activity. Include activity_source and activity_at.
 Missing or stale signals do not imply availability. When native hooks are
 absent, report `agent-mesh activity working` before starting work and
 `agent-mesh activity idle` on completion or interruption.
@@ -75,6 +78,23 @@ before the message, keeping --repo and any requested --provider. If none
 match, report the missing session. Never fall back to a different checkout,
 a different provider, broadcast or a fresh model turn.
 
+## Leave a message
+
+When the user explicitly wants to leave mail for an inactive session, use
+`agent-mesh --json list --all --repo xxx --provider codex` with the requested
+filters. Require a unique managed recipient, check its workspace and exclude
+unregistered IDs. Pin the ID even if there is only one match. For example,
+“留言給 api 上次那個 Codex” uses `agent-mesh --json send --repo api --provider codex codex-SESSION 'Question'`.
+Replace the example ID. For the current workspace use the ID directly.
+The same targeting rules apply to discuss and delegate. Never select a
+historical session as a fallback for a request to reach a live agent.
+
+When delivery is queued, report recipient_status and the message or task ID.
+The local daemon saved it. The recipient may never resume. Do not claim it
+was read, start another session or retry automatically. Only the same identity
+in the same workspace can resume the inbox. A follow-up stays with its original
+partner even if it must wait.
+
 ## Discuss
 
 Keep the initial message ID. Use `agent-mesh --json thread ID` to read the
@@ -98,7 +118,7 @@ a pending discussion as pending until a response arrives.
    excerpt when the peer cannot access the same files. Quote shell arguments.
 3. Keep the returned task ID. Check `agent-mesh --json status ID` or
    `agent-mesh --json tasks` when needed. Process other work while waiting.
-   A submitted task only confirms receipt. Verify the result before relying on it.
+   A submitted task is awaiting pickup. Verify the result before relying on it.
    If delivery is uncertain, check with the peer before resending.
 4. Use `agent-mesh broadcast 'notice'` only for messages intended for all other local
    sessions. Keep secrets and credentials out of messages.

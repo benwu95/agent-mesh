@@ -22,8 +22,8 @@ mkdir -p "$TMPDIR" "$CODEX_HOME" "$CLAUDE_CONFIG_DIR" "$HOME/.local/bin"
 sh "$tmp/install-local.sh"
 claude plugin validate "$root" --strict --json
 agy plugin validate "$root" --strict --json
-for plugin in "$CLAUDE_CONFIG_DIR/plugins/cache/agent-mesh/agent-mesh/0.4.0" \
-              "$CODEX_HOME/plugins/cache/agent-mesh/agent-mesh/0.4.0" \
+for plugin in "$CLAUDE_CONFIG_DIR/plugins/cache/agent-mesh/agent-mesh/0.5.0" \
+              "$CODEX_HOME/plugins/cache/agent-mesh/agent-mesh/0.5.0" \
               "$HOME/.gemini/config/plugins/agent-mesh"; do
     for item in skills/agent-communication/SKILL.md bin/agent-mesh install.sh integrations/claude.json integrations/codex.json hooks.json; do
         cmp "$root/$item" "$plugin/$item"
@@ -35,8 +35,8 @@ echo 'Three native plugin installs passed'
 mv "$root" "$tmp/moved"
 cli="$HOME/.local/bin/agent-mesh"
 "$cli" setup --notifications passive --yes
-claude="$CLAUDE_CONFIG_DIR/plugins/cache/agent-mesh/agent-mesh/0.4.0"
-codex="$CODEX_HOME/plugins/cache/agent-mesh/agent-mesh/0.4.0"
+claude="$CLAUDE_CONFIG_DIR/plugins/cache/agent-mesh/agent-mesh/0.5.0"
+codex="$CODEX_HOME/plugins/cache/agent-mesh/agent-mesh/0.5.0"
 agy="$HOME/.gemini/config/plugins/agent-mesh"
 git init -q "$tmp/service"
 printf '{"session_id":"one","cwd":"%s"}' "$tmp" | sh "$claude/bin/agent-mesh" hook claude start | grep -F -- '--as claude-one'
@@ -58,6 +58,12 @@ discussion=$(printf '%s\n' "$opening" | sed -E 's/.*"id":"([^"]+)".*/\1/')
 "$cli" --as claude-one send agy-three 'Check UI'
 printf '{"conversationId":"three","cwd":"%s"}' "$tmp" | sh "$agy/bin/agent-mesh" hook agy prompt | grep -F 'inbox updated'
 "$cli" --as agy-three inbox | grep -F 'Check UI'
+printf '{"session_id":"two","cwd":"%s"}' "$tmp/service" | sh "$codex/bin/agent-mesh" hook codex end >/dev/null
+"$cli" --as claude-one --json send --repo service --provider codex codex-two 'Resume this review' | grep -F '"delivery":"queued"'
+"$cli" stop
+printf '{"session_id":"two","cwd":"%s"}' "$tmp/service" | sh "$codex/bin/agent-mesh" hook codex start | grep -F 'inbox updated'
+"$cli" --as codex-two inbox | grep -F 'Resume this review'
+echo 'Pinned offline delivery passed'
 "$cli" stop
 "$HOME/.local/bin/agent-mesh" uninstall --all --yes
 echo 'Three native plugin removals passed'
