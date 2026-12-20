@@ -1,0 +1,8 @@
+{
+  "name": "agent-mesh",
+  "owner": { "name": "Agent Mesh" },
+  "metadata": { "description": "Agent communication through the agent-mesh CLI." },
+  "plugins": [
+    { "name": "agent-mesh", "source": "./" }
+  ]
+}

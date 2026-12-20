@@ -175,3 +175,17 @@ cargo test --locked
 `agent-mesh join claude SESSION` 會在目前目錄建立或恢復 `claude-SESSION`。可用 `--as claude-SESSION` 或 AGENT_ID 指定身分。使用英數、點、底線及連字號，合計最多 64 字元。相同身分不能改綁其他目錄。帶身分的 list、inspect、send、delegate 和 broadcast 預設限制自動註冊的 session 在相同工作目錄互通。管理者不帶身分的 list 和 watch 可檢視全部註冊。這是探索與路由規則，同一 Unix 帳號依舊共用信任範圍。
 
 `heartbeat` 和一般操作會更新在線時間，`leave` 或逾時後移出在線列表，再次 join 可取回未讀訊息和既有任務。手動 register 的身分不逾時。可用 `[discovery]` 的 `scope = "local"` 允許跨目錄，`[session]` 的 `idle_timeout = 1800` 調整秒數，或以 `auto_cleanup = false` 停用逾時。
+
+### 原生 CLI Plugin
+
+本機測試使用 `sh scripts/package.sh` 建立乾淨的 `target/agent-mesh-plugin`，目錄必須尚未存在。以下指令依需求選用。讓本機 marketplace 的來源目錄保持可用，避免直接安裝包含編譯輸出的工作目錄。
+
+```sh
+src="$PWD/target/agent-mesh-plugin"
+claude plugin install agent-mesh --marketplace "$src"
+codex plugin marketplace add "$src"
+codex plugin add agent-mesh@agent-mesh
+agy plugin install "$src"
+```
+
+三個 Plugin 讀取同一份 Skill。安裝後重新啟動對應 CLI。如尚未發布 GitHub Release，先用 `cargo install --locked --path .`，確保 CLI 位於 PATH。可用 `sh tests/plugins.sh` 在暫存 HOME 驗證三個安裝器，需先完成 release build。

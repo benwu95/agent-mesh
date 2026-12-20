@@ -1,0 +1,6 @@
+{
+  "name": "agent-mesh",
+  "version": "0.1.0",
+  "skills": "./skills/",
+  "description": "Connect agent sessions, delegate work and reply through the agent-mesh CLI."
+}
