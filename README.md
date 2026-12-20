@@ -96,6 +96,10 @@ fi
 
 ## A2A 1.0
 
+使用 [A2A 官方 Rust SDK](https://github.com/a2aproject/a2a-rs)。`a2a-lf` 定義 Agent Card、訊息和任務型別。`a2a-client-lf` 負責送出 JSON-RPC 請求，`a2a-server-lf` 的 router 解析請求並呼叫每個 session 的 `RequestHandler`。任務與去重記錄沿用 daemon 的 SQLite。升級時停止舊 daemon，換用新 binary，以原有的 AGENT_HOME 和環境變數重新啟動即可。既有 peer 設定和資料庫格式不變。
+
+Agent Card 下載上限為 1 MiB，HTTP 請求逾時為 10 秒。SDK 會在解析前完整讀取遠端 JSON-RPC 回應，舊版在讀取時套用的 1 MiB 上限僅保留於 Agent Card。寫入 inbox 的文字上限仍是 64 KiB。只加入可信任的 peer。
+
 每個 daemon 預設停用 HTTP。啟用後，同一個 bearer token 可存取全部本機 agent。只讓互相信任的 peer 共用。以下是本機雙 daemon 設定，先在**同一個 shell** 執行，使用全新的 AGENT_HOME。範例的兩個 token 僅存在於本次 shell 和各 daemon。
 
 ```sh

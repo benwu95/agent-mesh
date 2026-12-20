@@ -392,9 +392,17 @@ impl Store {
         })
     }
 
-    pub fn receive(&self, to: &str, msg: &Value, text: &str) -> Result<Value> {
-        let mid = field(msg, "messageId")?;
-        ensure!(mid.len() <= 256, "messageId too long");
+    pub fn receive(
+        &self,
+        to: &str,
+        mid: &str,
+        context: Option<String>,
+        text: &str,
+    ) -> Result<Value> {
+        ensure!(
+            !mid.trim().is_empty() && mid.len() <= 256,
+            "invalid messageId"
+        );
         self.tx(|c| {
             if let Some(t) = rows(
                 c,
@@ -406,10 +414,7 @@ impl Store {
                 return Ok(t);
             }
             let id = uuid();
-            let context = msg["contextId"]
-                .as_str()
-                .map(str::to_owned)
-                .unwrap_or_else(uuid);
+            let context = context.unwrap_or_else(uuid);
             ensure!(
                 !context.is_empty() && context.len() <= 256,
                 "invalid context"

@@ -5,6 +5,7 @@ mod store;
 mod wake;
 
 use anyhow::{Context, Result, bail, ensure};
+use remote::Operation;
 use serde_json::{Value, json};
 use std::{
     fs::{self, File},
@@ -104,9 +105,11 @@ async fn dispatch(db: &Store, req: Value) -> Result<Value> {
     match op {
         "send" | "delegate" => {
             let id = field(&t, "id")?;
-            let params = json!({"message":{"messageId":id,"role":"ROLE_USER","parts":[{"text":req["text"]}]},
-                "configuration":{"returnImmediately":true}});
-            match exchange(db, &t, "SendMessage", params).await {
+            let op = Operation::Send {
+                id,
+                text: field(&req, "text")?,
+            };
+            match exchange(db, &t, op).await {
                 Ok(value) => Ok(value),
                 Err(e) => {
                     db.update_remote(
@@ -125,22 +128,20 @@ async fn dispatch(db: &Store, req: Value) -> Result<Value> {
                 "task is already closed"
             );
             let rid = field(&t, "remote_id").context("delivery still pending")?;
-            exchange(db, &t, "CancelTask", json!({"id":rid})).await
+            exchange(db, &t, Operation::Cancel(rid)).await
         }
         _ => Ok(t),
     }
 }
 
-async fn exchange(db: &Store, t: &Value, method: &str, params: Value) -> Result<Value> {
+async fn exchange(db: &Store, t: &Value, operation: Operation<'_>) -> Result<Value> {
     let peer = db.query(&json!({"op":"inspect","id":t["to"]}))?;
-    let res = remote::call(
+    let (rid, state, body) = remote::call(
         field(&peer, "endpoint")?,
         peer["token_env"].as_str(),
-        method,
-        params,
+        operation,
     )
     .await?;
-    let (rid, state, body) = remote::outcome(method, &res)?;
     db.update_remote(field(t, "id")?, rid.as_deref(), &state, &body)
 }
 
@@ -148,7 +149,7 @@ async fn job(db: Store, home: PathBuf, item: Value) -> Result<()> {
     let id = field(&item, "id")?;
     let poll = item["route"] == "out";
     let res = if poll {
-        exchange(&db, &item, "GetTask", json!({"id":item["remote_id"]}))
+        exchange(&db, &item, Operation::Get(field(&item, "remote_id")?))
             .await
             .map(|_| ())
     } else if db.claim(id)? {

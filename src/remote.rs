@@ -1,11 +1,19 @@
 use std::{env, net::Ipv4Addr, time::Duration};
 
-use anyhow::{Context, Result, bail, ensure};
-use reqwest::{Client, Url, redirect};
+use ::a2a::{
+    AgentCard, CancelTaskRequest, GetTaskRequest, Message, Part, Role, SendMessageConfiguration,
+    SendMessageRequest, SendMessageResponse, TRANSPORT_PROTOCOL_JSONRPC, TaskState, VERSION,
+};
+use a2a_client::{A2AClient, jsonrpc::JsonRpcTransport};
+use anyhow::{Context, Result, anyhow, bail, ensure};
+use reqwest::{
+    Client, Url,
+    header::{AUTHORIZATION, HeaderMap, HeaderValue},
+    redirect,
+};
 use serde_json::{Value, json};
-use uuid::Uuid;
 
-const MAX_RESPONSE: usize = 1024 * 1024;
+const MAX_CARD_SIZE: usize = 1024 * 1024;
 
 fn checked_url(raw: &str) -> Result<Url> {
     let url = Url::parse(raw).context("invalid A2A URL")?;
@@ -41,21 +49,32 @@ fn token(name: &str) -> Result<String> {
     Ok(value)
 }
 
-async fn request(url: Url, token_env: Option<&str>, body: Option<Value>) -> Result<Value> {
-    let client = Client::builder()
+fn http_client(token_env: Option<&str>) -> Result<Client> {
+    let mut headers = HeaderMap::new();
+    if let Some(name) = token_env {
+        let mut bearer = HeaderValue::from_str(&format!("Bearer {}", token(name)?))?;
+        bearer.set_sensitive(true);
+        headers.insert(AUTHORIZATION, bearer);
+    }
+    Ok(Client::builder()
+        .default_headers(headers)
         .redirect(redirect::Policy::none())
         .no_proxy()
         .timeout(Duration::from_secs(10))
-        .build()?;
-    let mut req = match body {
-        Some(body) => client.post(url).json(&body),
-        None => client.get(url),
+        .build()?)
+}
+
+pub async fn discover(url: &str, token_env: Option<&str>) -> Result<Value> {
+    let mut url = checked_url(url)?;
+    if url.path() == "/" {
+        url.set_path("/.well-known/agent-card.json");
     }
-    .header("A2A-Version", "1.0");
-    if let Some(name) = token_env {
-        req = req.bearer_auth(token(name)?);
-    }
-    let mut response = req.send().await.map_err(reqwest::Error::without_url)?;
+    let mut response = http_client(token_env)?
+        .get(url.clone())
+        .header(::a2a::SVC_PARAM_VERSION, VERSION)
+        .send()
+        .await
+        .map_err(reqwest::Error::without_url)?;
     ensure!(
         response.status().is_success(),
         "A2A HTTP {}",
@@ -64,109 +83,124 @@ async fn request(url: Url, token_env: Option<&str>, body: Option<Value>) -> Resu
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await? {
         ensure!(
-            bytes.len() + chunk.len() <= MAX_RESPONSE,
-            "A2A response exceeds 1 MiB"
+            bytes.len() + chunk.len() <= MAX_CARD_SIZE,
+            "A2A card exceeds 1 MiB"
         );
         bytes.extend_from_slice(&chunk);
     }
-    serde_json::from_slice(&bytes).context("invalid JSON from A2A peer")
-}
-
-pub async fn discover(url: &str, token_env: Option<&str>) -> Result<Value> {
-    let mut url = checked_url(url)?;
-    if url.path() == "/" {
-        url.set_path("/.well-known/agent-card.json");
-    }
-    let card = request(url.clone(), token_env, None).await?;
-    let endpoint = card["supportedInterfaces"]
-        .as_array()
-        .context("missing A2A supportedInterfaces")?
+    let card: AgentCard = serde_json::from_slice(&bytes).context("invalid A2A Agent Card")?;
+    let endpoint = card
+        .supported_interfaces
         .iter()
         .filter(|i| {
-            i["protocolBinding"] == "JSONRPC"
-                && i["protocolVersion"] == "1.0"
-                && i["tenant"].as_str().is_none_or(str::is_empty)
+            i.protocol_binding == TRANSPORT_PROTOCOL_JSONRPC
+                && i.protocol_version == VERSION
+                && i.tenant.as_deref().is_none_or(str::is_empty)
         })
-        .filter_map(|i| checked_url(i["url"].as_str()?).ok())
+        .filter_map(|i| checked_url(&i.url).ok())
         .find(|u| u.origin() == url.origin())
         .context("no same-origin A2A JSONRPC 1.0 interface")?;
     Ok(json!({"endpoint": endpoint.as_str(), "card": card}))
 }
 
+pub enum Operation<'a> {
+    Send { id: &'a str, text: &'a str },
+    Get(&'a str),
+    Cancel(&'a str),
+}
+
 pub async fn call(
     endpoint: &str,
     token_env: Option<&str>,
-    method: &str,
-    params: Value,
-) -> Result<Value> {
-    let id = Uuid::new_v4().to_string();
-    let body = json!({"jsonrpc":"2.0", "id":id, "method":method, "params":params});
-    let mut reply = request(checked_url(endpoint)?, token_env, Some(body)).await?;
-    ensure!(
-        reply["jsonrpc"] == "2.0" && reply["id"] == id,
-        "invalid A2A JSON-RPC envelope"
-    );
-    if let Some(error) = reply.get("error") {
-        let code = error["code"]
-            .as_i64()
-            .context("invalid A2A JSON-RPC error")?;
-        bail!("A2A {method} failed with JSON-RPC code {code}");
-    }
-    ensure!(reply["result"].is_object(), "missing A2A JSON-RPC result");
-    Ok(reply["result"].take())
+    operation: Operation<'_>,
+) -> Result<(Option<String>, String, String)> {
+    let url = checked_url(endpoint)?;
+    let client = A2AClient::new(JsonRpcTransport::new(http_client(token_env)?, url.into()));
+    let response = match operation {
+        Operation::Send { id, text } => {
+            let mut message = Message::new(Role::User, vec![Part::text(text)]);
+            message.message_id = id.to_owned();
+            client
+                .send_message(&SendMessageRequest {
+                    message,
+                    configuration: Some(SendMessageConfiguration {
+                        accepted_output_modes: Some(vec!["text/plain".into()]),
+                        task_push_notification_config: None,
+                        history_length: Some(0),
+                        return_immediately: Some(true),
+                    }),
+                    metadata: None,
+                    tenant: None,
+                })
+                .await
+        }
+        Operation::Get(id) => client
+            .get_task(&GetTaskRequest {
+                id: id.to_owned(),
+                history_length: Some(0),
+                tenant: None,
+            })
+            .await
+            .map(SendMessageResponse::Task),
+        Operation::Cancel(id) => client
+            .cancel_task(&CancelTaskRequest {
+                id: id.to_owned(),
+                metadata: None,
+                tenant: None,
+            })
+            .await
+            .map(SendMessageResponse::Task),
+    };
+    // The SDK may include raw HTTP response bodies in error messages.
+    outcome(response.map_err(|e| anyhow!("A2A request failed (code {})", e.code))?)
 }
 
-fn text(value: &Value) -> String {
-    value["parts"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|part| part["text"].as_str())
+fn text(parts: &[Part]) -> String {
+    parts
+        .iter()
+        .filter_map(Part::as_text)
         .collect::<Vec<_>>()
         .join("\n")
 }
 
-pub fn outcome(method: &str, result: &Value) -> Result<(Option<String>, String, String)> {
-    let task = match method {
-        "SendMessage" => {
-            if let Some(message) = result.get("message") {
-                ensure!(result.get("task").is_none(), "ambiguous A2A response");
-                let answer = text(message);
-                ensure!(!answer.is_empty(), "no text in A2A response");
-                return Ok((None, "completed".into(), answer));
-            }
-            &result["task"]
+fn outcome(response: SendMessageResponse) -> Result<(Option<String>, String, String)> {
+    let task = match response {
+        SendMessageResponse::Message(m) => {
+            let answer = text(&m.parts);
+            ensure!(!answer.trim().is_empty(), "no text in A2A response");
+            return Ok((None, "completed".into(), answer));
         }
-        "GetTask" | "CancelTask" => result,
-        _ => bail!("unsupported A2A result type"),
+        SendMessageResponse::Task(task) => task,
     };
-    let id = task["id"]
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .context("missing A2A task id")?;
-    let state = match task["status"]["state"].as_str() {
-        Some("TASK_STATE_SUBMITTED") => "submitted",
-        Some("TASK_STATE_WORKING") => "working",
-        Some("TASK_STATE_COMPLETED") => "completed",
-        Some("TASK_STATE_CANCELED") => "canceled",
-        Some("TASK_STATE_FAILED") => "failed",
-        Some("TASK_STATE_REJECTED") => "rejected",
-        Some("TASK_STATE_INPUT_REQUIRED") => "input-required",
-        Some("TASK_STATE_AUTH_REQUIRED") => "auth-required",
-        _ => bail!("invalid A2A task state"),
+    ensure!(
+        !task.id.is_empty() && task.id.len() <= 256,
+        "invalid A2A task id"
+    );
+    let state = match task.status.state {
+        TaskState::Submitted => "submitted",
+        TaskState::Working => "working",
+        TaskState::Completed => "completed",
+        TaskState::Canceled => "canceled",
+        TaskState::Failed => "failed",
+        TaskState::Rejected => "rejected",
+        TaskState::InputRequired => "input-required",
+        TaskState::AuthRequired => "auth-required",
+        TaskState::Unspecified => bail!("unspecified A2A task state"),
     };
-    let mut answer = task["artifacts"]
-        .as_array()
-        .into_iter()
+    let mut answer = task
+        .artifacts
+        .iter()
         .flatten()
-        .map(text)
+        .map(|artifact| text(&artifact.parts))
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join("\n");
-    if answer.is_empty() {
-        answer = text(&task["status"]["message"]);
+    if answer.is_empty()
+        && let Some(message) = task.status.message
+    {
+        answer = text(&message.parts);
     }
-    Ok((Some(id.to_owned()), state.into(), answer))
+    Ok((Some(task.id), state.into(), answer))
 }
 
 #[cfg(test)]
@@ -205,9 +239,11 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
         let card = |endpoint: &str| {
-            Json(json!({"supportedInterfaces":[
-                {"url":endpoint, "protocolBinding":"JSONRPC", "protocolVersion":"1.0"}
-            ]}))
+            Json(
+                json!({"name":"test","version":"1.0","capabilities":{}, "supportedInterfaces":[
+                    {"url":endpoint, "protocolBinding":"JSONRPC", "protocolVersion":"1.0"}
+                ]}),
+            )
         };
         let local = card(&format!("{origin}/rpc"));
         let foreign = card("https://example.org/rpc");
@@ -218,10 +254,14 @@ mod tests {
                 get(|| async { Redirect::temporary("/.well-known/agent-card.json") }),
             )
             .route("/foreign", get(|| async { foreign }))
-            .route("/large", get(|| async { " ".repeat(MAX_RESPONSE + 1) }))
+            .route("/large", get(|| async { " ".repeat(MAX_CARD_SIZE + 1) }))
             .route(
                 "/rpc",
-                post(|| async { Json(json!({"jsonrpc":"2.0","id":"wrong","result":{}})) }),
+                post(|| async {
+                    Json(json!({"jsonrpc":"2.0","id":"wrong","result":{
+                        "id":"t","contextId":"c","status":{"state":"TASK_STATE_WORKING"}
+                    }}))
+                }),
             );
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let peer = discover(&origin, None).await.unwrap();
@@ -229,30 +269,35 @@ mod tests {
         for path in ["foreign", "redirect", "large"] {
             assert!(discover(&format!("{origin}/{path}"), None).await.is_err());
         }
-        let error = call(&format!("{origin}/rpc"), None, "GetTask", json!({"id":"t"}))
-            .await
-            .unwrap_err();
-        assert!(error.to_string().contains("envelope"));
+        assert!(
+            call(&format!("{origin}/rpc"), None, Operation::Get("t"))
+                .await
+                .is_err()
+        );
         server.abort();
     }
 
     #[test]
     fn accepts_direct_messages_and_tasks() {
-        let message = json!({"message": {"parts":[{"text":"hello"},{"text":"world"}]}});
+        let message = Message::new(Role::Agent, vec![Part::text("hello"), Part::text("world")]);
         assert_eq!(
-            outcome("SendMessage", &message).unwrap(),
+            outcome(SendMessageResponse::Message(message)).unwrap(),
             (None, "completed".into(), "hello\nworld".into())
         );
-        let task = json!({"id":"t", "status":{"state":"TASK_STATE_INPUT_REQUIRED","message":{"parts":[{"text":"why?"}]}}});
+        let task = serde_json::from_value(json!({"task":{
+            "id":"t", "contextId":"context",
+            "status":{"state":"TASK_STATE_INPUT_REQUIRED","message":{
+                "role":"ROLE_AGENT","messageId":"m","parts":[{"text":"why?"}]
+            }}
+        }}))
+        .unwrap();
         let expected = (Some("t".into()), "input-required".into(), "why?".into());
-        assert_eq!(
-            outcome("SendMessage", &json!({"task":task})).unwrap(),
-            expected
-        );
-        assert_eq!(outcome("GetTask", &task).unwrap(), expected);
-        let done = json!({"id":"t","status":{"state":"TASK_STATE_COMPLETED"},"artifacts":[{"parts":[{"text":"ok"}]}]});
-        assert_eq!(outcome("GetTask", &done).unwrap().2, "ok");
-        assert!(outcome("SendMessage", &done).is_err());
-        assert!(outcome("GetTask", &json!({"id":"t","status":{"state":"made-up"}})).is_err());
+        assert_eq!(outcome(task).unwrap(), expected);
+        let done = serde_json::from_value(json!({"task":{
+            "id":"t","contextId":"context","status":{"state":"TASK_STATE_COMPLETED"},
+            "artifacts":[{"artifactId":"reply","parts":[{"text":"ok"}]}]
+        }}))
+        .unwrap();
+        assert_eq!(outcome(done).unwrap().2, "ok");
     }
 }

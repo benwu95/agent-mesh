@@ -280,3 +280,73 @@ fn four_daemons_exchange_tasks_in_all_twelve_directions() {
         }
     }
 }
+
+#[tokio::test]
+async fn blocking_send_waits_for_a_reply_and_preserves_context() {
+    let node = Node::start("worker");
+    let client = Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(8))
+        .build()
+        .unwrap();
+    let request = client
+        .post(format!("{}/a2a", node.base))
+        .bearer_auth(TOKEN)
+        .header("A2A-Version", "1.0")
+        .json(&json!({
+            "jsonrpc":"2.0","id":"blocking","method":"SendMessage","params":{
+                "message":{"messageId":"first","contextId":"existing","role":"ROLE_USER",
+                    "parts":[{"text":"one"},{"text":"two"}]}
+            }
+        }));
+    let response = tokio::spawn(request.send());
+    let handler = tokio::task::spawn_blocking(move || {
+        let id = node.receive("one\ntwo");
+        node.ok(&["reply", &id, "done"]);
+        (node, id)
+    });
+    let (_node, id) = handler.await.unwrap();
+    let result: Value = response.await.unwrap().unwrap().json().await.unwrap();
+    let task = &result["result"]["task"];
+    assert_eq!(task["id"], id);
+    assert_eq!(task["contextId"], "existing");
+    assert_eq!(task["status"]["state"], "TASK_STATE_COMPLETED");
+    assert_eq!(task["artifacts"][0]["parts"][0]["text"], "done");
+}
+
+#[tokio::test]
+async fn sdk_rejects_unsupported_operations_without_creating_work() {
+    let node = Node::start("worker");
+    let client = Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    for (method, params, code) in [
+        ("ListTasks", json!({}), -32004),
+        ("GetTask", json!({"id":"missing"}), -32001),
+        ("CancelTask", json!({"id":"missing"}), -32001),
+        (
+            "SendMessage",
+            json!({"configuration":{"returnImmediately":true},
+            "message":{"messageId":"file","role":"ROLE_USER","parts":[{"url":"https://example.org/file"}]}}),
+            -32005,
+        ),
+    ] {
+        let response: Value = client
+            .post(format!("{}/a2a", node.base))
+            .bearer_auth(TOKEN)
+            .header("A2A-Version", "1.0")
+            .json(&json!({
+                "jsonrpc":"2.0","id":1,"method":method,"params":params
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(response["error"]["code"], code, "{method}: {response}");
+    }
+    assert_eq!(node.ok(&["inbox"]), json!([]));
+}

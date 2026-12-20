@@ -1,17 +1,25 @@
-use crate::store::{Store, field};
+use crate::store::Store;
+use ::a2a::*;
+use a2a_server::{RequestHandler, ServiceParams, jsonrpc::jsonrpc_router};
 use anyhow::{Context, Result, ensure};
+use async_trait::async_trait;
 use axum::{
     Json, Router,
+    body::Bytes,
     extract::{DefaultBodyLimit, Path, State},
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, Request, StatusCode},
     middleware::{self, Next},
+    response::Response,
     routing::{get, post},
 };
+use futures::stream::BoxStream;
 use serde_json::{Value, json};
+use std::sync::Arc;
 use tokio::{
     net::TcpListener,
     time::{Duration, sleep},
 };
+use tower::ServiceExt;
 
 #[derive(Clone)]
 struct Network {
@@ -70,110 +78,270 @@ pub async fn serve(listener: TcpListener, db: Store, public: Option<String>) -> 
     Ok(())
 }
 
-fn local(net: &Network, id: &str) -> Result<Value, StatusCode> {
-    match net.db.query(&json!({"op":"inspect","id":id})) {
-        Ok(a) if a["provider"] != "remote" => Ok(a),
-        _ => Err(StatusCode::NOT_FOUND),
+impl Network {
+    fn local(&self, id: &str) -> Option<Value> {
+        self.db
+            .query(&json!({"op":"inspect","id":id}))
+            .ok()
+            .filter(|a| a["provider"] != "remote")
+    }
+}
+
+fn skill(id: &str, description: &str) -> AgentSkill {
+    AgentSkill {
+        id: id.into(),
+        name: id.into(),
+        description: description.into(),
+        tags: vec!["text".into()],
+        examples: None,
+        input_modes: None,
+        output_modes: None,
+        security_requirements: None,
     }
 }
 
 async fn card(
     State(net): State<Network>,
     Path(id): Path<String>,
-) -> Result<Json<Value>, StatusCode> {
-    let a = local(&net, &id)?;
-    let mut skills =
-        vec![json!({"id":"chat","name":"Text","description":"Send a request","tags":["text"]})];
-    for s in a["skills"].as_array().into_iter().flatten() {
-        skills.push(json!({"id":s,"name":s,"description":s,"tags":["text"]}));
+) -> Result<Json<AgentCard>, StatusCode> {
+    let agent = net.local(&id).ok_or(StatusCode::NOT_FOUND)?;
+    let mut skills = vec![AgentSkill {
+        name: "Text".into(),
+        ..skill("chat", "Send a request")
+    }];
+    for s in agent["skills"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        skills.push(skill(s, s));
     }
-    Ok(Json(json!({
-        "name":id,"version":env!("CARGO_PKG_VERSION"),"description":format!("Agent Mesh session {id}"),
-        "supportedInterfaces":[{"url":format!("{}/agents/{id}/a2a",net.base),"protocolBinding":"JSONRPC","protocolVersion":"1.0"}],
-        "capabilities":{"streaming":false,"pushNotifications":false},
-        "securitySchemes":{"bearer":{"httpAuthSecurityScheme":{"scheme":"Bearer"}}},
-        "securityRequirements":[{"schemes":{"bearer":{"list":[]}}}],
-        "defaultInputModes":["text/plain"],"defaultOutputModes":["text/plain"],"skills":skills
-    })))
+    let bearer = SecurityScheme::HttpAuth(HttpAuthSecurityScheme {
+        scheme: "Bearer".into(),
+        description: None,
+        bearer_format: None,
+    });
+    Ok(Json(AgentCard {
+        version: env!("CARGO_PKG_VERSION").into(),
+        description: format!("Agent Mesh session {id}"),
+        supported_interfaces: vec![AgentInterface {
+            url: format!("{}/agents/{id}/a2a", net.base),
+            protocol_binding: TRANSPORT_PROTOCOL_JSONRPC.into(),
+            protocol_version: VERSION.into(),
+            tenant: None,
+        }],
+        name: id,
+        capabilities: AgentCapabilities {
+            streaming: Some(false),
+            push_notifications: Some(false),
+            ..Default::default()
+        },
+        security_schemes: Some([("bearer".into(), bearer)].into()),
+        security_requirements: Some(vec![[("bearer".into(), Vec::new())].into()]),
+        default_input_modes: vec!["text/plain".into()],
+        default_output_modes: vec!["text/plain".into()],
+        skills,
+        provider: None,
+        documentation_url: None,
+        icon_url: None,
+        signatures: None,
+    }))
 }
 
-fn wire(t: &Value) -> Value {
-    let state = t["state"].as_str().unwrap_or("failed").to_uppercase();
-    let mut task = json!({"id":t["id"],"contextId":t["context"],"status":{"state":format!("TASK_STATE_{state}")}});
-    if state == "COMPLETED" {
-        task["artifacts"] = json!([{"artifactId":t["id"],"parts":[{"text":t["result"]}]}]);
-    }
-    task
+struct Session {
+    network: Network,
+    to: String,
 }
 
-type Fault = (i32, &'static str);
-const INVALID: Fault = (-32602, "Invalid params");
-const MISSING: Fault = (-32001, "Task not found");
-
-async fn execute(db: &Store, to: &str, body: &Value) -> Result<Value, Fault> {
-    let p = &body["params"];
-    let method = body["method"].as_str().ok_or(INVALID)?;
-    match method {
-        "SendMessage" => {
-            let msg = &p["message"];
-            if msg["role"] != "ROLE_USER" || msg.get("taskId").is_some() {
-                return Err((-32004, "Only new user requests are supported"));
-            }
-            let parts = msg["parts"].as_array().ok_or(INVALID)?;
-            let text = parts
-                .iter()
-                .map(|part| part["text"].as_str().ok_or((-32005, "Text parts required")))
-                .collect::<Result<Vec<_>, _>>()?
-                .join("\n");
-            let mut task = db.receive(to, msg, &text).map_err(|_| INVALID)?;
-            if p["configuration"]["returnImmediately"] != true {
-                while matches!(task["state"].as_str(), Some("submitted" | "working")) {
-                    sleep(Duration::from_millis(250)).await;
-                    task = db
-                        .incoming(to, task["id"].as_str().ok_or(INVALID)?, false)
-                        .map_err(|_| MISSING)?;
-                }
-            }
-            Ok(json!({"task":wire(&task)}))
-        }
-        "GetTask" | "CancelTask" => {
-            let id = field(p, "id").map_err(|_| INVALID)?;
-            let mut task = db.incoming(to, id, false).map_err(|_| MISSING)?;
-            if method == "CancelTask" {
-                task = db
-                    .incoming(to, id, true)
-                    .map_err(|_| (-32002, "Task not cancelable"))?;
-            }
-            Ok(wire(&task))
-        }
-        _ => Err((-32601, "Method not found")),
-    }
-}
-
+// The SDK binds POST / to one handler. Select the session from the authenticated route,
+// keeping the outer body limit and never trusting a caller-supplied tenant for routing.
 async fn rpc(
-    State(net): State<Network>,
+    State(network): State<Network>,
     Path(to): Path<String>,
     headers: HeaderMap,
-    body: axum::body::Bytes,
-) -> Result<Json<Value>, StatusCode> {
-    let parsed = serde_json::from_slice::<Value>(&body);
-    let body = parsed.as_ref().unwrap_or(&Value::Null);
-    let res = if parsed.is_err() {
-        Err((-32700, "Parse error"))
-    } else if body["jsonrpc"] != "2.0" || !(body["id"].is_string() || body["id"].is_number()) {
-        Err((-32600, "Invalid request"))
-    } else if headers.get("a2a-version").is_none_or(|v| v != "1.0") {
-        Err((-32009, "A2A-Version: 1.0 required"))
-    } else {
-        if body["method"] == "SendMessage" {
-            local(&net, &to)?;
-        }
-        execute(&net.db, &to, body).await
+    body: Bytes,
+) -> Response {
+    let mut request = Request::new(axum::body::Body::from(body));
+    *request.method_mut() = axum::http::Method::POST;
+    *request.headers_mut() = headers;
+    jsonrpc_router(Arc::new(Session { network, to }))
+        .oneshot(request)
+        .await
+        .unwrap()
+}
+
+type Rpc<T> = Result<T, A2AError>;
+type Events = BoxStream<'static, Rpc<StreamResponse>>;
+
+fn task(row: Value) -> Rpc<Task> {
+    let field = |key: &str| {
+        row[key]
+            .as_str()
+            .ok_or_else(|| A2AError::internal("Invalid stored task"))
     };
-    let mut reply = json!({"jsonrpc":"2.0","id":body["id"]});
-    match res {
-        Ok(result) => reply["result"] = result,
-        Err((code, message)) => reply["error"] = json!({"code":code,"message":message}),
+    let state = match field("state")? {
+        "submitted" => TaskState::Submitted,
+        "working" => TaskState::Working,
+        "completed" => TaskState::Completed,
+        "canceled" => TaskState::Canceled,
+        _ => return Err(A2AError::internal("Unknown incoming task state")),
+    };
+    let id = field("id")?.to_owned();
+    let artifacts = if state == TaskState::Completed {
+        Some(vec![Artifact {
+            artifact_id: id.clone(),
+            parts: vec![Part::text(field("result")?)],
+            name: None,
+            description: None,
+            metadata: None,
+            extensions: None,
+        }])
+    } else {
+        None
+    };
+    Ok(Task {
+        id,
+        context_id: field("context")?.into(),
+        status: TaskStatus {
+            state,
+            message: None,
+            timestamp: None,
+        },
+        artifacts,
+        history: None,
+        metadata: None,
+    })
+}
+
+impl Session {
+    fn lookup(&self, id: &str) -> Rpc<Task> {
+        task(
+            self.network
+                .db
+                .incoming(&self.to, id, false)
+                .map_err(|_| A2AError::task_not_found(id))?,
+        )
     }
-    Ok(Json(reply))
+}
+
+#[async_trait]
+impl RequestHandler for Session {
+    async fn send_message(
+        &self,
+        _: &ServiceParams,
+        req: SendMessageRequest,
+    ) -> Rpc<SendMessageResponse> {
+        self.network
+            .local(&self.to)
+            .ok_or_else(|| A2AError::invalid_params("Unknown agent"))?;
+        let msg = req.message;
+        if msg.role != Role::User || msg.task_id.is_some() {
+            return Err(A2AError::unsupported_operation(
+                "Only new user requests are supported",
+            ));
+        }
+        if req
+            .configuration
+            .as_ref()
+            .is_some_and(|c| c.task_push_notification_config.is_some())
+        {
+            return Err(A2AError::push_notification_not_supported());
+        }
+        let text = msg
+            .parts
+            .iter()
+            .map(Part::as_text)
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(A2AError::content_type_not_supported)?
+            .join("\n");
+        let row = self
+            .network
+            .db
+            .receive(&self.to, &msg.message_id, msg.context_id, &text)
+            .map_err(|_| A2AError::invalid_params("Invalid message or context"))?;
+        let mut result = task(row)?;
+        if req.configuration.and_then(|c| c.return_immediately) != Some(true) {
+            while matches!(
+                result.status.state,
+                TaskState::Submitted | TaskState::Working
+            ) {
+                sleep(Duration::from_millis(250)).await;
+                result = self.lookup(&result.id)?;
+            }
+        }
+        Ok(SendMessageResponse::Task(result))
+    }
+
+    async fn get_task(&self, _: &ServiceParams, req: GetTaskRequest) -> Rpc<Task> {
+        self.lookup(&req.id)
+    }
+
+    async fn cancel_task(&self, _: &ServiceParams, req: CancelTaskRequest) -> Rpc<Task> {
+        self.lookup(&req.id)?;
+        task(
+            self.network
+                .db
+                .incoming(&self.to, &req.id, true)
+                .map_err(|_| A2AError::task_not_cancelable(&req.id))?,
+        )
+    }
+
+    async fn list_tasks(&self, _: &ServiceParams, _: ListTasksRequest) -> Rpc<ListTasksResponse> {
+        Err(A2AError::unsupported_operation(
+            "Task listing is local only",
+        ))
+    }
+
+    async fn send_streaming_message(
+        &self,
+        _: &ServiceParams,
+        _: SendMessageRequest,
+    ) -> Rpc<Events> {
+        Err(A2AError::unsupported_operation("Streaming unavailable"))
+    }
+
+    async fn subscribe_to_task(&self, _: &ServiceParams, _: SubscribeToTaskRequest) -> Rpc<Events> {
+        Err(A2AError::unsupported_operation("Streaming unavailable"))
+    }
+
+    async fn create_push_config(
+        &self,
+        _: &ServiceParams,
+        _: TaskPushNotificationConfig,
+    ) -> Rpc<TaskPushNotificationConfig> {
+        Err(A2AError::push_notification_not_supported())
+    }
+
+    async fn get_push_config(
+        &self,
+        _: &ServiceParams,
+        _: GetTaskPushNotificationConfigRequest,
+    ) -> Rpc<TaskPushNotificationConfig> {
+        Err(A2AError::push_notification_not_supported())
+    }
+
+    async fn list_push_configs(
+        &self,
+        _: &ServiceParams,
+        _: ListTaskPushNotificationConfigsRequest,
+    ) -> Rpc<ListTaskPushNotificationConfigsResponse> {
+        Err(A2AError::push_notification_not_supported())
+    }
+
+    async fn delete_push_config(
+        &self,
+        _: &ServiceParams,
+        _: DeleteTaskPushNotificationConfigRequest,
+    ) -> Rpc<()> {
+        Err(A2AError::push_notification_not_supported())
+    }
+
+    async fn get_extended_agent_card(
+        &self,
+        _: &ServiceParams,
+        _: GetExtendedAgentCardRequest,
+    ) -> Rpc<AgentCard> {
+        Err(A2AError::extended_card_not_configured())
+    }
 }
