@@ -9,6 +9,7 @@ mod ipc;
 #[cfg_attr(windows, path = "login_windows.rs")]
 mod login;
 mod manage;
+mod marketplace;
 mod presence;
 mod processes;
 mod remote;

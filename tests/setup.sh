@@ -9,8 +9,7 @@ export XDG_CONFIG_HOME="$HOME/.config"
 mkdir -p "$HOME" "$tmp/mock"
 cli="$HOME/.local/bin/agent-mesh"
 config="$AGENT_HOME/config.toml"
-version=$(target/release/agent-mesh --version)
-plugin="$HOME/.local/share/agent-mesh/plugin-${version#agent-mesh }"
+plugin="$HOME/.local/share/agent-mesh/marketplace"
 
 cat > "$tmp/mock/cargo" <<'MOCK'
 #!/bin/sh
@@ -18,7 +17,15 @@ test -x target/release/agent-mesh
 MOCK
 cat > "$tmp/mock/codex" <<'MOCK'
 #!/bin/sh
+if [ "$*" = 'plugin marketplace list --json' ]; then
+    case "$0" in
+        *codex) echo '{"marketplaces":[]}' ;;
+        *claude) echo '[]' ;;
+    esac
+    exit 0
+fi
 echo "${0##*/} $*" >> "$HOME/calls"
+test -z "${PLUGIN_FAIL:-}"
 MOCK
 cp "$tmp/mock/codex" "$tmp/mock/claude"
 chmod +x "$tmp/mock/"*
@@ -66,12 +73,24 @@ esac
 grep -F '/.local/bin/agent-mesh' "$unit"
 cp "$config" "$tmp/saved"
 printf '\n\ny\n' | wizard > "$tmp/transcript"
-grep -F 'claude plugin install agent-mesh --marketplace' "$HOME/calls" | grep -F "plugin-${version#agent-mesh }"
+grep -F 'claude plugin install agent-mesh --marketplace' "$HOME/calls" | grep -F "/agent-mesh/marketplace"
 cmp "$config" "$tmp/saved"
 test "$(wc -l < "$HOME/calls")" -eq 5
 sh install.sh --yes --local </dev/null 2>"$tmp/transcript"
 if grep -E '^\? |\[Enter for ' "$tmp/transcript"; then exit 1; fi
 test "$(wc -l < "$HOME/calls")" -eq 8
+printf 'older cli' > "$cli"
+printf 'older source' > "$plugin/README.md"
+if PLUGIN_FAIL=1 sh install.sh --local --yes </dev/null 2>"$tmp/transcript"; then exit 1; fi
+grep -F 'failed' "$tmp/transcript"
+grep -Fx 'older cli' "$cli"
+grep -Fx 'older source' "$plugin/README.md"
+cmp "$config" "$tmp/saved"
+printf 'private' > "$plugin/custom.txt"
+if sh install.sh --local --yes </dev/null 2>"$tmp/transcript"; then exit 1; fi
+grep -F 'custom.txt' "$tmp/transcript"
+grep -Fx 'private' "$plugin/custom.txt"
+grep -Fx 'older cli' "$cli"
 mkdir "$tmp/release"
 cp target/release/agent-mesh "$tmp/release/"
 sh scripts/package.sh "$tmp/release/plugin"

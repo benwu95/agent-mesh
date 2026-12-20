@@ -163,7 +163,7 @@ pub fn setup(
         let selected = match option {
             Some(v) => v.to_owned(),
             None if advanced => choose(question, current, choices, help)?,
-            None if installer => current.to_owned(),
+            None if installer && !path.exists() => current.to_owned(),
             None => continue,
         };
         if selected == current && doc.get(section).and_then(|s| s.get(key)).is_some() {
@@ -226,7 +226,7 @@ pub fn setup(
             "config changed during setup"
         );
         let exe = if let Some(bundle) = &bundle {
-            bundle.apply(!install.is_empty())?;
+            bundle.apply(&install)?;
             bundle.binary.canonicalize()?
         } else {
             std::env::current_exe()?
@@ -249,12 +249,8 @@ pub fn setup(
             let _ = fs::remove_file(&tmp);
             return Err(e);
         }
-        if !install.is_empty() {
-            let local = bundle
-                .as_ref()
-                .map(|b| b.plugins.to_str().context("non-UTF-8 source path"))
-                .transpose()?;
-            integrations::run(true, false, &install, true, local)
+        if bundle.is_none() && !install.is_empty() {
+            integrations::run(true, false, &install, true, None)
                 .context("config saved but plugin installation failed")?;
         }
         if let Some(bundle) = &bundle {

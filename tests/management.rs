@@ -15,7 +15,14 @@ test -z "${AGENT_TOKEN:-}${AGENT_PEER_TEST_TOKEN:-}"
 printf '%s' "${0##*/}" >> "$HOME/calls"
 printf '|%s' "$@" >> "$HOME/calls"
 printf '\n' >> "$HOME/calls"
-echo 'native output'
+if [ "$3" = list ]; then
+    case "$0" in
+        *claude) echo "$CLAUDE_LIST" ;;
+        *codex) echo "$CODEX_LIST" ;;
+    esac
+elif [ "$2" = list ]; then
+    echo '[{"id":"agent-mesh@agent-mesh","scope":"user"}]'
+fi
 test "${FAIL:-}" != "${0##*/}"
 "#,
         )
@@ -32,6 +39,8 @@ fn cli(dir: &Path) -> Command {
         .env("HOME", dir)
         .env("PATH", dir)
         .env("AGENT_HOME", dir.join("state"))
+        .env("CLAUDE_LIST", "[]")
+        .env("CODEX_LIST", r#"{"marketplaces":[]}"#)
         .env("AGENT_TOKEN", "test-secret")
         .env("AGENT_PEER_TEST_TOKEN", "test-secret")
         .arg("--json");
@@ -57,11 +66,40 @@ fn install_previews_before_running_only_detected_providers() {
     assert_eq!(applied["applied"], true);
     assert_eq!(
         fs::read_to_string(dir.join("calls")).unwrap(),
-        "claude|plugin|install|agent-mesh|--marketplace|benwu95/agent-mesh\n\
+        "claude|plugin|marketplace|list|--json\n\
+         codex|plugin|marketplace|list|--json\n\
+         claude|plugin|install|agent-mesh|--marketplace|benwu95/agent-mesh\n\
          codex|plugin|marketplace|add|benwu95/agent-mesh\n\
          codex|plugin|add|agent-mesh@agent-mesh\n\
          agy|plugin|install|https://github.com/benwu95/agent-mesh\n"
     );
+}
+
+#[test]
+fn existing_github_marketplaces_refresh_without_removing_plugins() {
+    let home = fixture(&["claude", "codex"]);
+    let output=cli(home.path())
+        .env("CLAUDE_LIST",r#"[{"name":"agent-mesh","source":"github","repo":"benwu95/agent-mesh"}]"#)
+        .env("CODEX_LIST",r#"{"marketplaces":[{"name":"agent-mesh","marketplaceSource":{"sourceType":"git","source":"https://github.com/benwu95/agent-mesh.git"}}]}"#)
+        .args(["install","--all","--yes"]).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let calls = fs::read_to_string(home.path().join("calls")).unwrap();
+    assert!(calls.contains("claude|plugin|marketplace|update|agent-mesh"));
+    assert!(calls.contains("claude|plugin|update|agent-mesh@agent-mesh|--scope|user"));
+    assert!(calls.contains("codex|plugin|marketplace|upgrade|agent-mesh"));
+    assert!(calls.contains("codex|plugin|add|agent-mesh@agent-mesh"));
+    assert!(!calls.contains("remove") && !calls.contains("uninstall"));
+}
+
+#[test]
+fn reject_unrelated_sources_before_installing_any_plugin() {
+    let home = fixture(&["claude", "codex"]);
+    let output=cli(home.path())
+        .env("CODEX_LIST",r#"{"marketplaces":[{"name":"agent-mesh","root":"/third-party","marketplaceSource":{"sourceType":"local","source":"/third-party"}}]}"#)
+        .args(["install","--all","--yes"]).output().unwrap();
+    assert!(!output.status.success());
+    let calls = fs::read_to_string(home.path().join("calls")).unwrap();
+    assert!(calls.lines().all(|line| line.ends_with("list|--json")));
 }
 
 #[test]
@@ -129,7 +167,7 @@ fn preflights_selection_and_stops_on_native_failure() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("codex"));
     assert_eq!(
         fs::read_to_string(dir.join("calls")).unwrap(),
-        "codex|plugin|marketplace|add|benwu95/agent-mesh\n"
+        "codex|plugin|marketplace|list|--json\n"
     );
 }
 

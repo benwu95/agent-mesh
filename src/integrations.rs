@@ -1,7 +1,9 @@
+use crate::marketplace::{self, Publication};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{
     env,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 
@@ -51,12 +53,119 @@ pub fn detect() -> Vec<String> {
         .collect()
 }
 
+fn command(provider: &str) -> Result<Command> {
+    #[cfg(windows)]
+    let provider = executable(provider).context("provider missing from PATH")?;
+    let mut cmd = Command::new(provider);
+    for key in env::vars_os().map(|(k, _)| k) {
+        if key
+            .to_string_lossy()
+            .to_ascii_uppercase()
+            .starts_with("AGENT_")
+        {
+            cmd.env_remove(key);
+        }
+    }
+    cmd.stdin(Stdio::null());
+    Ok(cmd)
+}
+
+fn inventory(provider: &str, args: &[&str]) -> Result<Value> {
+    let out = command(provider)?
+        .args(args)
+        .stderr(Stdio::inherit())
+        .output()?;
+    ensure!(out.status.success(), "{provider} {args:?} failed");
+    serde_json::from_slice(&out.stdout)
+        .with_context(|| format!("invalid {provider} plugin inventory"))
+}
+
+fn registered(provider: &str) -> Result<Option<Value>> {
+    let data = inventory(provider, &["plugin", "marketplace", "list", "--json"])?;
+    let list = if provider == "codex" {
+        &data["marketplaces"]
+    } else {
+        &data
+    };
+    let mut matches = list
+        .as_array()
+        .context("expected a marketplace list")?
+        .iter()
+        .filter(|m| m["name"] == "agent-mesh");
+    let first = matches.next().cloned();
+    ensure!(
+        matches.next().is_none(),
+        "multiple agent-mesh marketplaces for {provider}"
+    );
+    Ok(first)
+}
+
+fn local_path(entry: &Value) -> Option<&Path> {
+    let source = &entry["marketplaceSource"];
+    if entry["source"] == "directory" {
+        entry["path"].as_str().map(Path::new)
+    } else if source["sourceType"] == "local" {
+        source["source"].as_str().map(Path::new)
+    } else {
+        None
+    }
+}
+
+fn from_github(entry: &Value) -> bool {
+    let source = &entry["marketplaceSource"];
+    let repo = if entry["source"] == "github" {
+        entry["repo"].as_str()
+    } else if source["sourceType"] == "git" {
+        source["source"].as_str()
+    } else {
+        None
+    };
+    repo.is_some_and(|repo| {
+        let repo = repo.trim_end_matches(".git");
+        repo == REPO
+            || repo == format!("https://github.com/{REPO}")
+            || repo == format!("git@github.com:{REPO}")
+    })
+}
+
+pub fn bundle(all: bool, providers: &[String], source: &Path) -> Result<Value> {
+    let dir = marketplace::root()?.join("marketplace");
+    execute(
+        true,
+        all,
+        providers,
+        true,
+        Some(dir.to_str().context("non-UTF-8 path")?),
+        Some(source),
+    )
+}
+
 pub fn run(
     install: bool,
     all: bool,
     providers: &[String],
     yes: bool,
     source: Option<&str>,
+) -> Result<Value> {
+    #[cfg(windows)]
+    let bundled;
+    #[cfg(windows)]
+    let source = if install && source.is_none() {
+        bundled = marketplace::root()?.join("marketplace");
+        Some(bundled.to_str().context("non-UTF-8 path")?)
+    } else {
+        source
+    };
+    execute(install, all, providers, yes, source, None)
+}
+
+fn execute(
+    install: bool,
+    all: bool,
+    providers: &[String],
+    yes: bool,
+    source: Option<&str>,
+    bundled: Option<&Path>,
 ) -> Result<Value> {
     ensure!(
         all == providers.is_empty(),
@@ -72,47 +181,6 @@ pub fn run(
         !providers.is_empty(),
         "no supported CLI found on PATH (claude, codex, agy)"
     );
-    #[cfg(windows)]
-    let bundled;
-    #[cfg(windows)]
-    let source = if install && source.is_none() {
-        bundled =
-            env::current_exe()?.with_file_name(format!("plugin-{}", env!("CARGO_PKG_VERSION")));
-        ensure!(
-            bundled.is_dir(),
-            "run install-local.ps1 from the Windows ZIP, or specify --source for a Windows plugin directory"
-        );
-        Some(bundled.to_str().context("non-UTF-8 plugin path")?)
-    } else {
-        source
-    };
-    let local;
-    let github = format!("https://github.com/{REPO}");
-    let (marketplace, agy_source) = if let Some(path) = source {
-        #[cfg(windows)]
-        let canonical = dunce::canonicalize(path);
-        #[cfg(unix)]
-        let canonical = std::path::Path::new(path).canonicalize();
-        local = canonical.context("cannot resolve --source")?;
-        ensure!(local.is_dir(), "--source must be a local directory");
-        ensure!(
-            ![".git", ".tasks", "target"]
-                .iter()
-                .any(|name| local.join(name).exists()),
-            "use a clean plugin source from scripts/package.sh"
-        );
-        #[cfg(windows)]
-        ensure!(
-            !local.join("bin/agent-mesh").exists(),
-            "use the Windows plugin directory from the ZIP"
-        );
-        let path = local.to_str().context("non-UTF-8 source path")?;
-        (path, path)
-    } else {
-        (REPO, github.as_str())
-    };
-
-    let mut commands = Vec::new();
     for (i, provider) in providers.iter().enumerate() {
         ensure!(
             available.contains(provider),
@@ -122,6 +190,111 @@ pub fn run(
             !providers[..i].contains(provider),
             "duplicate provider: {provider}"
         );
+    }
+
+    let local;
+    let github = format!("https://github.com/{REPO}");
+    let (marketplace, agy_source) = if let Some(path) = source {
+        if bundled.is_some() {
+            (path, path)
+        } else {
+            local = marketplace::canonical(Path::new(path)).context("cannot resolve --source")?;
+            ensure!(local.is_dir(), "--source must be a local directory");
+            ensure!(
+                ![".git", ".tasks", "target"]
+                    .iter()
+                    .any(|name| local.join(name).exists()),
+                "use a clean plugin source from scripts/package.sh"
+            );
+            #[cfg(windows)]
+            ensure!(
+                !local.join("bin/agent-mesh").exists(),
+                "use the Windows plugin directory from the ZIP"
+            );
+            let path = local.to_str().context("non-UTF-8 source path")?;
+            (path, path)
+        }
+    } else {
+        (REPO, github.as_str())
+    };
+
+    let mut commands = Vec::new();
+    let _lock = bundled.map(|_| marketplace::lock()).transpose()?;
+    let mut destinations = Vec::<PathBuf>::new();
+    if bundled.is_some() {
+        destinations.push(PathBuf::from(marketplace));
+    }
+    for provider in providers {
+        if install
+            && yes
+            && provider != "agy"
+            && let Some(entry) = registered(provider)?
+        {
+            if let Some(path) = local_path(&entry) {
+                if bundled.is_some() {
+                    ensure!(path.is_absolute(), "invalid registered marketplace path");
+                    ensure!(
+                        !path.is_symlink(),
+                        "refusing a linked marketplace {}",
+                        path.display()
+                    );
+                    let directory = marketplace::canonical(path)?;
+                    if !destinations.iter().any(|d| {
+                        d == path
+                            || marketplace::canonical(d)
+                                .as_ref()
+                                .is_ok_and(|p| p == &directory)
+                    }) {
+                        destinations.push(directory);
+                    }
+                } else {
+                    ensure!(
+                        source.is_some() && marketplace::canonical(path)? == Path::new(marketplace),
+                        "{provider} marketplace uses a different local source"
+                    );
+                }
+            } else {
+                ensure!(
+                    source.is_none() && from_github(&entry),
+                    "{provider} marketplace uses a different source"
+                );
+            }
+            if provider == "claude" {
+                commands.push(vec![
+                    "claude",
+                    "plugin",
+                    "marketplace",
+                    "update",
+                    "agent-mesh",
+                ]);
+                let plugins = inventory(provider, &["plugin", "list", "--json"])?;
+                let installed = plugins
+                    .as_array()
+                    .context("expected a plugin list")?
+                    .iter()
+                    .any(|p| p["id"] == PLUGIN && p["scope"] == "user");
+                commands.push(vec![
+                    "claude",
+                    "plugin",
+                    if installed { "update" } else { "install" },
+                    PLUGIN,
+                    "--scope",
+                    "user",
+                ]);
+            } else {
+                if source.is_none() {
+                    commands.push(vec![
+                        "codex",
+                        "plugin",
+                        "marketplace",
+                        "upgrade",
+                        "agent-mesh",
+                    ]);
+                }
+                commands.push(vec!["codex", "plugin", "add", PLUGIN]);
+            }
+            continue;
+        }
         match (install, provider.as_str()) {
             (true, "claude") => commands.push(vec![
                 "claude",
@@ -145,24 +318,18 @@ pub fn run(
         }
     }
     if yes {
-        for (i, args) in commands.iter().enumerate() {
-            #[cfg(windows)]
-            let program = executable(args[0]).context("provider missing from PATH")?;
-            #[cfg(unix)]
-            let program = args[0];
-            let mut cmd = Command::new(program);
-            for (key, _) in env::vars_os() {
-                if key
-                    .to_string_lossy()
-                    .to_ascii_uppercase()
-                    .starts_with("AGENT_")
-                {
-                    cmd.env_remove(key);
-                }
+        let mut publications = Vec::new();
+        if let Some(source) = bundled {
+            for dest in destinations {
+                publications.push(Publication::prepare(source, &dest)?);
             }
-            let status = cmd
+            for entry in &mut publications {
+                entry.publish()?;
+            }
+        }
+        for (i, args) in commands.iter().enumerate() {
+            let status = command(args[0])?
                 .args(&args[1..])
-                .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .status()
                 .with_context(|| format!("could not run {args:?} after {i} successful commands"))?;
@@ -170,6 +337,9 @@ pub fn run(
                 status.success(),
                 "{args:?} failed ({status}) after {i} successful commands"
             );
+        }
+        for entry in publications {
+            entry.commit();
         }
     }
     Ok(json!({

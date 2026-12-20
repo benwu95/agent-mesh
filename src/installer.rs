@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, ensure};
-use std::{env, fs, path::PathBuf, process::Command};
+use std::{env, fs, path::PathBuf};
 
 pub struct Installer {
     staged: PathBuf,
@@ -23,10 +23,7 @@ impl Installer {
                 && dir.join("plugin/.claude-plugin/plugin.json").is_file(),
             "run setup through install.sh"
         );
-        let plugins = root.join(format!(
-            "share/agent-mesh/plugin-{}",
-            env!("CARGO_PKG_VERSION")
-        ));
+        let plugins = crate::marketplace::root()?.join("marketplace");
         Ok(Self {
             staged,
             binary,
@@ -34,30 +31,14 @@ impl Installer {
         })
     }
 
-    pub fn apply(&self, install_plugins: bool) -> Result<()> {
+    pub fn apply(&self, plugins: &[String]) -> Result<()> {
         ensure!(
             !self.binary.is_symlink() && (!self.binary.exists() || self.binary.is_file()),
             "refusing to replace {}",
             self.binary.display()
         );
-        if install_plugins {
-            let source = self.staged.with_file_name("plugin");
-            fs::create_dir_all(self.plugins.parent().unwrap())?;
-            if self.plugins.try_exists()? || self.plugins.is_symlink() {
-                ensure!(
-                    !self.plugins.is_symlink()
-                        && Command::new("diff")
-                            .arg("-qr")
-                            .arg(&source)
-                            .arg(&self.plugins)
-                            .status()?
-                            .success(),
-                    "existing plugin source differs at {}. Back it up and move it before retrying",
-                    self.plugins.display()
-                );
-            } else {
-                fs::rename(source, &self.plugins)?;
-            }
+        if !plugins.is_empty() {
+            crate::integrations::bundle(false, plugins, &self.staged.with_file_name("plugin"))?;
         }
         fs::rename(&self.staged, &self.binary)?;
         eprintln!(
