@@ -1,0 +1,123 @@
+# Dependencies describe service use within one binary. Runtime clients call back through cli::call for IPC.
+modules:
+  - name: cli-daemon
+    category: [ Application ]
+    description: Parses commands, manages setup and dispatches IPC requests.
+    rationale: One process owns the listener and background jobs for each home.
+    paths:
+      - Cargo.toml
+      - Cargo.lock
+      - README.md
+      - .gitignore
+      - src/main.rs
+      - src/cli.rs
+      - src/ipc.rs
+      - src/ipc_windows.rs
+      - src/manage.rs
+      - src/shell.rs
+    keywords: [ cli.rs, dispatch, IPC, AGENT_HOME, setup, doctor ]
+    aliases: [ on-demand startup, named pipe, shell functions ]
+    relationships:
+      depends_on: [ sessions, networking, runtime, distribution ]
+      used_by: [ tests ]
+    last_verified: 2026-12-20T15:13:55.138Z
+    source_digest: source-v1:0d0dd9e66f48d28d14bfe3d10eece435430f919632875144794f94895d61eea3
+  - name: sessions
+    category: [ Application ]
+    description: Stores profiles, messages, tasks and host presence in SQLite.
+    rationale: Local and remote requests share transactional routing rules.
+    paths:
+      - src/store.rs
+      - src/schema.sql
+      - src/repo.rs
+      - src/presence.rs
+      - src/processes.rs
+      - src/processes/**
+      - src/windows_identity.rs
+    keywords: [ Store, schema.sql, presence, processes, --repo, inbox ]
+    aliases: [ worktree routing, mailbox, delegation, heartbeat ]
+    relationships:
+      depends_on: []
+      used_by: [ cli-daemon, networking, runtime, tests ]
+    last_verified: 2026-12-20T15:13:55.138Z
+    source_digest: source-v1:7456decf45572bf26e11602e2c73928d70f08991c822dcd4c88b3ec5df8ac1b9
+  - name: networking
+    category: [ Application ]
+    description: Serves A2A cards and RPCs and contacts remote peers.
+    rationale: Protocol translation and HTTP policy belong at the network boundary.
+    paths:
+      - src/a2a.rs
+      - src/remote.rs
+      - src/http.rs
+    keywords: [ A2A, AgentCard, JSON-RPC, AGENT_TOKEN, checked_url ]
+    aliases: [ peer discovery, remote tasks, bearer token ]
+    relationships:
+      depends_on: [ sessions ]
+      used_by: [ cli-daemon, runtime, tests ]
+    last_verified: 2026-12-20T15:13:55.138Z
+    source_digest: source-v1:72cd2373261ecb79324e0cb68d10cd2c28fd03f1e1173e7446d0681e5824c36c
+  - name: runtime
+    category: [ Application ]
+    description: Runs providers, handles hooks and delivers wake notifications.
+    rationale: Each provider has its own launch and session protocol.
+    paths:
+      - src/runtime.rs
+      - src/runtime/**
+      - src/hooks.rs
+      - src/skills.rs
+      - src/wake.rs
+      - src/wake-presets.toml
+      - examples/config.toml
+      - examples/advanced.toml
+    keywords: [ ACP, Providers, wake, hooks, skills, --headless, config.toml ]
+    aliases: [ managed agent, native adapter, webhook, tmux ]
+    relationships:
+      depends_on: [ sessions, networking, distribution ]
+      used_by: [ cli-daemon, tests ]
+    last_verified: 2026-12-20T15:13:55.138Z
+    source_digest: source-v1:601181b65cf5b5a5a63ba43f6ff0c117f7212f91c9bc56587572bea94f669333
+  - name: distribution
+    category: [ Delivery ]
+    description: Builds releases and installs the CLI and provider plugins.
+    rationale: Upgrades must preserve user settings and marketplace registrations.
+    paths:
+      - RELEASE.md
+      - .cargo/config.toml
+      - .github/workflows/**
+      - install.sh
+      - scripts/**
+      - bin/**
+      - .agents/plugins/**
+      - .antigravity-plugin/**
+      - .claude-plugin/**
+      - .codex-plugin/**
+      - hooks.json
+      - integrations/**
+      - skills/agent-communication/**
+      - src/installer.rs
+      - src/integrations.rs
+      - src/marketplace.rs
+      - src/migration.rs
+      - src/login.rs
+      - src/login_windows.rs
+    keywords: [ install.sh, marketplace, migration, plugin.json, agent-communication ]
+    aliases: [ bundle, upgrade, login startup, release ]
+    relationships:
+      depends_on: []
+      used_by: [ cli-daemon, runtime, tests ]
+    last_verified: 2026-12-20T15:13:55.138Z
+    source_digest: source-v1:46e0f3656198d6ade6ebf2fe74448ebad8d6d899113ab4550189aa6b87fb7781
+  - name: tests
+    category: [ Delivery ]
+    description: Exercises the binary, provider adapters and installers.
+    rationale: Process boundaries require isolated homes and external fixtures.
+    paths:
+      - tests/**
+      - examples/demo.sh
+    keywords: [ cargo test, managed.rs, setup.sh, upgrade.sh, demo.sh ]
+    aliases: [ integration tests, smoke checks, fixtures ]
+    relationships:
+      depends_on: [ cli-daemon, sessions, networking, runtime, distribution ]
+      used_by: []
+    last_verified: 2026-12-20T15:13:55.138Z
+    source_digest: source-v1:f89a19fc1cea5104be531f4306d3966d75c520824cfd8c0756301ccab0a02acc

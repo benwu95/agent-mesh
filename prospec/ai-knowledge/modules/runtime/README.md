@@ -1,0 +1,43 @@
+# Provider Runtime
+> The runtime connects provider sessions to the mesh through lifecycle hooks, wake adapters and managed foreground agents.
+
+<!-- prospec:module-readme-format 2026-09-01 -->
+<!-- prospec:auto-start -->
+## Key Files
+| File | Purpose |
+|------|---------|
+| `src/runtime.rs` | Registers managed agents, polls the inbox and runs one turn at a time. |
+| `src/runtime/native.rs` | Resumes Claude and Codex sessions across child processes. |
+| `src/runtime/acp.rs` | Maintains a child process and exchanges ACP frames over stdio. |
+| `src/hooks.rs` | Maps host events to session activity and injects inbox notices. |
+| `src/skills.rs` | Discovers provider skills in workspace and user directories. |
+| `src/wake.rs` | Validates configuration, chooses adapters and delivers notifications. |
+| `src/wake-presets.toml` | Defines built-in command and tmux adapters. |
+
+## Public API
+- `runtime::start(home, provider, headless, json, auto_start)` runs a foreground session.
+- `hooks::run(home, provider, event, start)` consumes host JSON and prints host-specific context.
+- `skills::discover(provider, cwd)` returns up to 512 names.
+- `Providers::resolve(provider, requested, target)` validates the selected wake binding.
+- `Providers::notify(home, id, workspace, key, target)` delivers a claimed notice.
+
+## Dependencies
+**Depends on:** [Sessions](../sessions/README.md) for host identity and message fields, [Networking](../networking/README.md) for webhook HTTP and [Distribution](../distribution/README.md) for executable lookup.
+
+**Used by:** [CLI and Daemon](../cli-daemon/README.md) and [Tests](../tests/README.md). Hook and runtime requests return through `hooks::rpc` and `cli::call`.
+
+## Modification Guide
+1. **Change provider launch.** Check the `--acp` gate in `src/cli.rs`, adapter selection in `src/runtime.rs` and the runtime label in `src/main.rs`. Test native resume in `src/runtime/native.rs` and ACP exit in `tests/managed.rs`.
+2. **Change notifications.** Update `automatic`, `resolve` and `notify` together. Compare `examples/config.toml` and test configured overrides in `tests/providers.rs`.
+3. **Change a hook.** Pair event parsing with the packaged hook manifest. Preserve the guards for nested sessions and wake children.
+4. **Change ACP startup.** Negotiate version 1 and obtain a session ID from `session/new` before joining Mesh. Reuse that ID for subsequent prompts in the same checkout.
+
+## Ripple Effects
+Stored `config:` bindings must fail when removed so a built-in command cannot take over.
+
+## Pitfalls
+- Only send, delegate and discuss messages start peer turns. Answering replies can create loops.
+- ACP cancels permission requests. Keep the 1 MiB frame cap separate from the 65,536-byte reply limit.
+<!-- prospec:auto-end -->
+<!-- prospec:user-start -->
+<!-- prospec:user-end -->

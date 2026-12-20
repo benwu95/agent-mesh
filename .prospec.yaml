@@ -1,0 +1,21 @@
+version: 2.14.0
+project:
+  name: agent-mesh
+tech_stack:
+  language: rust
+  package_manager: cargo
+paths:
+  base_dir: prospec
+artifact_language: English
+trust_zone_language: English
+exclude:
+  - "*.env*"
+  - "*credential*"
+  - "*secret*"
+  - node_modules
+  - .git
+agents:
+  - claude
+  - codex
+  - copilot
+  - antigravity

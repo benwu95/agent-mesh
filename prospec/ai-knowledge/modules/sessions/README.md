@@ -1,0 +1,44 @@
+# Sessions
+> The SQLite store tracks session presence, routes work to a single repository recipient and persists mail and tasks across restarts.
+
+<!-- prospec:module-readme-format 2026-09-01 -->
+<!-- prospec:auto-start -->
+## Key Files
+| File | Purpose |
+|------|---------|
+| `src/store.rs` | Transactions, request dispatch, mail delivery and task transitions. |
+| `src/schema.sql` | Tables, indexes and JSON views for active and inactive sessions. |
+| `src/repo.rs` | Git worktree resolution and recipient selection. |
+| `src/presence.rs` | Signal expiry and reconciliation with host observations. |
+| `src/processes.rs` | Host ancestry, lifetime tokens and process discovery. |
+| `src/processes/windows.rs` | Windows process snapshots and exit checks. |
+| `src/windows_identity.rs` | Windows user SIDs and private ACLs for local resources. |
+
+## Public API
+- `Store::open(home)` initializes the database and fails unconfirmed outbound tasks after restart.
+- `Store::query(request)` executes one operation in a transaction.
+- `Store::check_hosts()` takes a process snapshot outside the database lock and reconciles current bindings.
+- `Store::jobs()` expires abandoned runtimes and returns wake and poll work.
+- `Store::claim(id)` rechecks the wake target and consumes pending notifications.
+- `Store::receive(to, mid, context, text)` deduplicates inbound work by recipient and message ID.
+
+## Dependencies
+**Depends on:** SQLite via rusqlite and OS process APIs. No internal dependencies.
+
+**Used by:** [CLI and daemon](../cli-daemon/README.md), [Runtime](../runtime/README.md), [Networking](../networking/README.md) and [Tests](../tests/README.md).
+
+## Modification Guide
+1. To change inbox behavior, update `Store::execute` and the `message_json` view together. Exercise concurrent reads and restart in `tests/local.rs`.
+2. To change routing, trace `selector`, `candidates` and `recipient` in `src/repo.rs`. Cover duplicate checkout names before filtering by provider.
+3. To change host detection, test PID reuse in `src/processes.rs` and stale snapshots after rejoin in `src/presence.rs`.
+
+## Ripple Effects
+Changes to task states affect remote polling, A2A replies and the runtime's cancellation handling.
+
+## Pitfalls
+- The `watch` snapshot spans the daemon even with a caller ID. Use participant-scoped queries for inbox and thread views.
+- Clearing `pending` can leave mail unread. Only `seen` records consumption.
+- An inaccessible host can recover. Keep `unknown` distinct from a confirmed exit.
+<!-- prospec:auto-end -->
+<!-- prospec:user-start -->
+<!-- prospec:user-end -->
