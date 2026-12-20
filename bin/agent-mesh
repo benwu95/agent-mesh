@@ -4,9 +4,15 @@ bin="$HOME/.local/bin/agent-mesh"
 if [ -x "$bin" ] && [ ! "$bin" -ef "$0" ]; then
     exec "$bin" "$@"
 fi
-candidate=$(command -v agent-mesh || true)
-if [ -x "$candidate" ] && [ ! "$candidate" -ef "$0" ]; then
-    exec "$candidate" "$@"
-fi
+paths="$PATH:"
+while [ -n "$paths" ]; do
+    dir=${paths%%:*}
+    paths=${paths#*:}
+    case "$dir" in /*) ;; *) continue ;; esac
+    candidate="$dir/agent-mesh"
+    if [ -f "$candidate" ] && [ -x "$candidate" ] && [ ! "$candidate" -ef "$0" ] && ! cmp -s "$candidate" "$0"; then
+        exec "$candidate" "$@"
+    fi
+done
 sh "$(dirname "$0")/../install.sh"
 exec "$bin" "$@"

@@ -13,6 +13,31 @@ Claude Code    Codex    agy    Copilot    其他能執行 shell 的 agent
               遠端 daemon 或外部 A2A agent
 ```
 
+## 安裝與第一次使用
+
+在 macOS 或 Linux 使用 Claude Code、Codex CLI 或 Antigravity CLI。先安裝並登入想使用的 Agent。已有安裝包時，確認來源和 SHA256SUMS 後在空目錄解開對應的 `agent-mesh-<target>.tar.gz`，執行以下指令。無需 Rust、MCP 或額外模型帳號。
+
+```sh
+sh install-local.sh
+```
+
+這會將 CLI 放在 `~/.local/bin/agent-mesh`，Plugin 來源放在 `~/.local/share/agent-mesh/`，並安裝到 PATH 找得到的三種 CLI。只想用其中兩個可執行 `sh install-local.sh claude codex`。已有不同版本的 CLI 時會停下來，請先看[升級與回復](RELEASE.md)。從 repo 自行產生安裝包可執行 `cargo build --release --locked && sh scripts/bundle.sh`。
+
+重新開啟已啟用 Plugin 的 CLI，依提醒檢查權限。Codex 用 `/hooks` 審查並信任 Hook。在同一個工作目錄開啟兩個 session，請其中一個「列出 Agent Mesh 成員，請另一個檢查 git diff」。預設不必編輯 config。若對方沒有主動處理，可在對方視窗輸入「讀取 Agent Mesh inbox」。用 `~/.local/bin/agent-mesh doctor` 檢查環境，用 `~/.local/bin/agent-mesh list` 確認註冊。
+
+需要引導時執行 `~/.local/bin/agent-mesh setup`。進階使用者可在 `~/.agent-mesh/config.toml` 覆寫[預設值](examples/advanced.toml)。設定檔中的 provider 優先於通用通知模式。
+
+### GitHub 發行後的原生安裝
+
+在對應 GitHub repo 和 release 可用後，依需要選擇下列入口。第一次執行 Hook 或 launcher 時會尋找現有 CLI，找不到時才下載並驗證 release binary。若平台限制下載或不允許 Hook，請改用安裝包與手動 join。
+
+```sh
+claude plugin install agent-mesh --marketplace benwu95/agent-mesh
+codex plugin marketplace add benwu95/agent-mesh
+codex plugin add agent-mesh@agent-mesh
+agy plugin install https://github.com/benwu95/agent-mesh
+```
+
 ## 先跑本機範例
 
 在 macOS 或 Linux 上使用 Rust stable，需有 C compiler 建置 bundled SQLite。

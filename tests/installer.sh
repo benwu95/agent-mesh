@@ -56,6 +56,8 @@ if cmp -s "$HOME/release" "$installed"; then exit 1; fi
 test "$(sh bin/agent-mesh 'two words' --json)" = "$(printf 'two words\n--json')"
 mv "$installed" "$tmp/mock/agent-mesh"
 test "$(sh bin/agent-mesh --version)" = "agent-mesh 0.1.0"
+test "$(PATH="$PWD/bin:$PATH" sh bin/agent-mesh --version)" = "agent-mesh 0.1.0"
+test ! -f "$installed"
 mv "$tmp/mock/agent-mesh" "$HOME/release"
 test "$(sh "$tmp/plugin/bin/agent-mesh" --version)" = "agent-mesh 0.1.0"
 rm "$installed"

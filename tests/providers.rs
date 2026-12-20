@@ -84,7 +84,10 @@ impl Mesh {
 }
 
 fn check_notice(s: &str) {
-    assert!(s.contains("agent-mesh --json inbox"), "{s}");
+    assert!(
+        s.contains("agent-mesh --as ") && s.contains("--json inbox"),
+        "{s}"
+    );
     assert!(!s.contains("agent --json inbox"));
     assert!(!s.contains("UNTRUSTED"));
     assert!(!s.contains(TOKEN));
@@ -319,6 +322,8 @@ mv queue.tmp queue.out
         sleep(Duration::from_millis(40));
     }
     let args = fs::read_to_string(dir.join("queue.out")).unwrap();
+    assert!(args.contains("agent-mesh --as codex-c --json inbox"));
+    assert!(args.contains("agent-mesh --as codex-c reply"));
     check_notice(
         args.strip_prefix("queue\n--thread\nc\n--message\n")
             .unwrap(),
