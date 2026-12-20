@@ -417,11 +417,18 @@ fn missing_signals_become_unknown_and_heartbeat_restores_presence() {
     assert_eq!(row["status"], "unknown");
     assert!(row["offline_at"].is_null() && row["activity"].is_null());
     assert_eq!(row["unknown_at"], row["last_seen"].as_i64().unwrap() + 1);
+    let queued = home.ok(&["--as", "manual", "send", "codex-thread", "waiting"]);
+    assert_eq!(queued["delivery"], "queued");
+    assert_eq!(queued["recipient_status"], "unknown");
     assert_eq!(
         home.ok(&["--as", "codex-thread", "heartbeat"])["status"],
         "online"
     );
     assert_eq!(home.ok(&["list", "--unknown"]), json!([]));
+    assert_eq!(
+        home.ok(&["--as", "codex-thread", "inbox"])[0]["text"],
+        "waiting"
+    );
     home.ok(&["--as", "codex-thread", "leave"]);
     home.fails(&["--as", "codex-thread", "heartbeat"]);
     assert_eq!(home.ok(&["list", "--offline"])[0]["id"], "codex-thread");
@@ -669,7 +676,68 @@ fn discussion_follows_the_original_session_and_stays_private_to_participants() {
 }
 
 #[test]
-fn local_history_survives_restart_but_never_supplies_recipients() {
+fn offline_mail_is_durable_and_scoped_to_the_same_session() {
+    let home = Home::new();
+    let daemon = home.start();
+    home.register(&["sender"]);
+    home.ok(&["join", "codex", "a"]);
+    home.ok(&["--as", "codex-a", "leave"]);
+    let send = |op: &str, text: &str| {
+        let out = home.ok(&["--as", "sender", op, "codex-a", text]);
+        assert_eq!(out["delivery"], "queued");
+        assert_eq!(out["recipient_status"], "offline");
+        out["id"].as_str().unwrap().to_owned()
+    };
+    send("send", "first");
+    let task = send("delegate", "second");
+    let canceled = send("delegate", "skip");
+    let discussion = send("discuss", "third");
+    home.ok(&["--as", "sender", "broadcast", "skip"]);
+    home.ok(&["--as", "sender", "cancel", &canceled]);
+    home.fails(&["--as", "sender", "send", "codex-missing", "skip"]);
+    drop(daemon);
+    let _daemon = home.start();
+    let status = || home.ok(&["--as", "sender", "status", &task])["state"].clone();
+    assert_eq!(status(), "submitted");
+    home.ok(&["join", "codex", "b"]);
+    assert_eq!(home.ok(&["--as", "codex-b", "inbox"]), json!([]));
+    home.ok(&["join", "codex", "a"]);
+    let items = home.ok(&["--as", "codex-a", "inbox", "--peek"]);
+    assert_eq!(
+        items
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["text"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["first", "second", "third"]
+    );
+    assert_eq!(status(), "submitted");
+    assert_eq!(home.ok(&["--as", "codex-a", "inbox"]), items);
+    assert_eq!(home.ok(&["--as", "codex-a", "inbox"]), json!([]));
+    assert_eq!(status(), "working");
+    home.ok(&["--as", "codex-a", "reply", &task, "done"]);
+    assert_eq!(status(), "completed");
+    let turn = home.ok(&["--as", "codex-a", "follow-up", &discussion, "continue?"]);
+    home.ok(&["--as", "codex-a", "leave"]);
+    assert_eq!(
+        home.ok(&[
+            "--as",
+            "sender",
+            "follow-up",
+            turn["id"].as_str().unwrap(),
+            "yes"
+        ])["delivery"],
+        "queued"
+    );
+    home.ok(&["join", "codex", "a"]);
+    assert_eq!(home.ok(&["--as", "codex-a", "inbox"])[0]["text"], "yes");
+    home.ok(&["--as", "codex-a", "unregister"]);
+    home.fails(&["--as", "sender", "send", "codex-a", "skip"]);
+}
+
+#[test]
+fn local_history_requires_an_explicit_id_and_matching_repository() {
     let home = Home::new();
     let daemon = home.start();
     home.register(&["a", "b", "c", "d", "e", "f", "seventh"]);
@@ -690,6 +758,34 @@ fn local_history_survives_restart_but_never_supplies_recipients() {
     assert_eq!(row["id"], "codex-one");
     assert!(row["offline_at"].is_number());
     home.fails(&["--as", "a", "send", "--repo", "api", "ignored"]);
+    home.fails(&["--as", "a", "send", "b", "ignored"]);
+    home.fails(&["--as", "a", "send", "codex-one", "outside workspace"]);
+    home.fails(&["--as", "a", "send", "--repo", "web", "codex-one", "ignored"]);
+    home.fails(&[
+        "--as",
+        "a",
+        "send",
+        "--repo",
+        "api",
+        "--provider",
+        "agy",
+        "codex-one",
+        "ignored",
+    ]);
+    assert_eq!(
+        home.ok(&[
+            "--as",
+            "a",
+            "send",
+            "--repo",
+            "api",
+            "--provider",
+            "codex",
+            "codex-one",
+            "explicit"
+        ])["delivery"],
+        "queued"
+    );
     join_in(&home, &dir.join("api"), "codex", "one");
     assert_eq!(list(&["--offline", "--provider", "codex"]), json!([]));
     assert_eq!(

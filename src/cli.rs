@@ -227,7 +227,7 @@ struct Repository {
 
 #[derive(clap::Args, Serialize)]
 struct Delivery {
-    /// Session ID. Optional with --repo if there is one matching recipient
+    /// Session ID. Required for offline or unknown sessions. With --repo, defaults to a unique active match
     #[arg(required_unless_present = "repo")]
     #[serde(skip_serializing_if = "Option::is_none")]
     to: Option<String>,

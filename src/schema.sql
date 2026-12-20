@@ -41,3 +41,8 @@ SELECT id, json_remove(json_set(profile,'$.status',
     iif(profile->>'unknown_at' IS NULL,'offline','unknown')),
     '$.activity','$.activity_source','$.activity_at','$.summary','$.tool') AS data
 FROM agents WHERE NOT active AND NOT remote;
+CREATE VIEW IF NOT EXISTS mailboxes AS
+SELECT id, remote, 1 AS active, data FROM session_json
+UNION ALL
+SELECT id, 0, 0, data FROM inactive_sessions
+WHERE data->>'managed'=1 AND data->>'unregistered' IS NULL;

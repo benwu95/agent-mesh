@@ -38,6 +38,26 @@ fn profile(c: &Connection, id: &str) -> Result<Value> {
         .with_context(|| format!("unknown agent {id}"))
 }
 
+fn mailbox(c: &Connection, id: &str) -> Result<Value> {
+    one(c, "SELECT data FROM mailboxes WHERE id=?", [id])
+        .with_context(|| format!("unknown agent {id}"))
+}
+
+fn receipt(mut result: Value, dst: &Value) -> Value {
+    if matches!(dst["status"].as_str(), Some("offline" | "unknown")) {
+        result["delivery"] = json!("queued");
+        result["recipient_status"] = dst["status"].clone();
+    }
+    result
+}
+
+fn take_pending(c: &Connection, id: &str) -> Result<usize> {
+    Ok(c.execute(
+        "UPDATE messages SET pending=0 WHERE dst=? AND pending AND NOT seen",
+        [id],
+    )?)
+}
+
 fn task(c: &Connection, id: &str) -> Result<Value> {
     one(c, "SELECT data FROM task_json WHERE id=?", [id])
 }
@@ -246,13 +266,13 @@ impl Store {
                     || (dst["provider"] != "remote" && src["workspace"] == dst["workspace"])
             })
         };
-        let selected = || {
+        let selected = |pinned: Option<&str>| {
             repo::candidates(
                 r,
                 rows(
                     c,
-                    "SELECT data FROM session_json WHERE NOT remote ORDER BY id",
-                    [],
+                    "SELECT data FROM mailboxes WHERE NOT remote AND (active OR id=?) ORDER BY id",
+                    [pinned],
                 )?,
             )
         };
@@ -280,6 +300,14 @@ impl Store {
                     "discovered_skills":r["discovered_skills"],"wake":field(r,"wake")?,
                     "target":r["target"],"workspace":workspace,"repo":repo::root(&workspace),"managed":true,"status":"online",
                     "monitor":r["monitor"],"session":field(r,"session")?,"heartbeat_interval":r["heartbeat_interval"]});
+                let hook = r["automatic"] == true && r["notify_on_join"] == true;
+                let notify = hook
+                    && (data["wake"] == "none"
+                        || c.query_row(
+                            "SELECT EXISTS(SELECT 1 FROM agents WHERE id=? AND NOT active)",
+                            [id],
+                            |row| row.get::<_, bool>(0),
+                        )?);
                 let changed=c.execute("INSERT INTO agents(id,profile,remote) VALUES(?,json_set(?,'$.last_seen',unixepoch()),0)
                     ON CONFLICT(id) DO UPDATE SET profile=excluded.profile,active=1
                     WHERE NOT agents.remote AND json_extract(agents.profile,'$.managed')=1
@@ -297,9 +325,12 @@ impl Store {
                 )?;
                 if r["activity"].is_string() {
                     set_activity(c, id, r)?;
-                    return profile(c, id);
                 }
-                return Ok(data);
+                let mut joined = profile(c, id)?;
+                if hook {
+                    joined["pending_on_join"] = json!(notify && take_pending(c, id)? > 0);
+                }
+                return Ok(joined);
             }
             "register" => {
                 let provider = field(r, "provider")?;
@@ -321,8 +352,8 @@ impl Store {
                      FROM agents WHERE active AND NOT remote AND profile->>'host_pid' IS NOT NULL",
                     [])?));
             }
-            "repo-list" => return Ok(json!(selected()?)),
-            "repo-inspect" => return Ok(repo::recipient(r, &selected()?)?.clone()),
+            "repo-list" => return Ok(json!(selected(None)?)),
+            "repo-inspect" => return Ok(repo::recipient(r, &selected(None)?)?.clone()),
             "list" | "sessions" | "repo-sessions" => {
                 let mut list = if op == "list" {
                     agents()?
@@ -381,10 +412,7 @@ impl Store {
                     return Ok(json!({"disabled":true}));
                 }
                 let count = if own["wake"] == "none" {
-                    c.execute(
-                        "UPDATE messages SET pending=0 WHERE dst=? AND pending AND NOT seen",
-                        [me],
-                    )?
+                    take_pending(c, me)?
                 } else {
                     0
                 };
@@ -414,14 +442,17 @@ impl Store {
                     !pending,
                     "finish incoming tasks or have the sender cancel before unregistering"
                 );
-                c.execute("UPDATE agents SET active=0,profile=json_set(profile,'$.offline_at',unixepoch()) WHERE id=?", [me])?;
+                c.execute("UPDATE agents SET active=0,profile=json_set(profile,'$.offline_at',unixepoch(),'$.unregistered',json('true')) WHERE id=?", [me])?;
                 Ok(json!({"removed":me}))
             }
             "send" | "delegate" | "discuss" | "repo-send" | "repo-delegate" | "repo-discuss" => {
                 let (op, dst) = if let Some(kind) = op.strip_prefix("repo-") {
-                    (kind, repo::recipient(r, &selected()?)?.clone())
+                    (
+                        kind,
+                        repo::recipient(r, &selected(r["to"].as_str())?)?.clone(),
+                    )
                 } else {
-                    let dst = profile(c, field(r, "to")?)?;
+                    let dst = mailbox(c, field(r, "to")?)?;
                     ensure!(visible(&dst), "outside workspace");
                     (op, dst)
                 };
@@ -440,9 +471,9 @@ impl Store {
                         "INSERT INTO tasks(id,src,dst,route,context) VALUES(?,?,?,?,?)",
                         params![mid, me, to, route, uuid()],
                     )?;
-                    return task(c, &mid);
+                    return Ok(receipt(task(c, &mid)?, &dst));
                 }
-                Ok(msg)
+                Ok(receipt(msg, &dst))
             }
             "broadcast" => {
                 let mut sent = vec![];
@@ -499,9 +530,6 @@ impl Store {
                         |row| row.get(0),
                     )?;
                     ensure!(!answered, "discussion message already answered");
-                    if continuing {
-                        profile(c, to).context("discussion partner is offline")?;
-                    }
                 }
                 if orig["kind"] == "delegate" {
                     return finish(c, mid, "completed", text()?);
@@ -514,7 +542,11 @@ impl Store {
                 );
                 c.execute("UPDATE messages SET seen=1,pending=0 WHERE id=?", [mid])?;
                 let kind = if continuing { "discuss" } else { "reply" };
-                message(c, &uuid(), me, to, kind, text()?, Some(mid))
+                let msg = message(c, &uuid(), me, to, kind, text()?, Some(mid))?;
+                if continuing {
+                    return Ok(receipt(msg, &mailbox(c, to)?));
+                }
+                Ok(msg)
             }
             "inbox" => {
                 let items = rows(
@@ -578,12 +610,14 @@ impl Store {
         })
     }
 
-    pub fn claim(&self, id: &str) -> Result<bool> {
+    pub fn claim(&self, id: &str) -> Result<Option<Value>> {
         self.tx(|c| {
-            Ok(c.execute(
-                "UPDATE messages SET pending=0 WHERE dst=? AND pending",
-                [id],
-            )? > 0)
+            presence::expire(c)?;
+            let current = rows(c, "SELECT data FROM agent_json WHERE id=? AND NOT remote AND profile->>'wake'!='none'", [id])?.pop();
+            if current.is_some() && take_pending(c,id)? > 0 {
+                return Ok(current);
+            }
+            Ok(None)
         })
     }
 
@@ -713,6 +747,36 @@ mod tests {
             .as_str()
             .unwrap()
             .to_string()
+    }
+
+    #[test]
+    fn wake_claim_checks_the_latest_binding_and_preserves_inactive_mail() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store::open(dir.path()).unwrap();
+        let join = |target: &str| {
+            db.query(&json!({"op":"join","id":"agy-a","session":"a","provider":"agy","workspace":dir.path(),"wake":"tmux","target":target,"ttl":60})).unwrap();
+        };
+        join("%1");
+        db.query(&json!({"op":"register","id":"alice","provider":"manual","workspace":dir.path(),"wake":"none"})).unwrap();
+        db.query(&json!({"op":"send","agent":"alice","to":"agy-a","text":"first"}))
+            .unwrap();
+        assert_eq!(db.jobs().unwrap()[0]["target"], "%1");
+        db.query(&json!({"op":"leave","agent":"agy-a"})).unwrap();
+        db.query(&json!({"op":"send","agent":"alice","to":"agy-a","text":"second"}))
+            .unwrap();
+        assert!(db.jobs().unwrap().is_empty());
+        assert!(db.claim("agy-a").unwrap().is_none());
+        join("%2");
+        assert_eq!(db.claim("agy-a").unwrap().unwrap()["target"], "%2");
+        assert!(db.claim("agy-a").unwrap().is_none());
+        assert_eq!(
+            db.query(&json!({"op":"inbox","agent":"agy-a"}))
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
     }
 
     #[test]

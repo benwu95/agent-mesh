@@ -87,14 +87,22 @@ pub async fn run(home: &Path, provider: &str, event: &str, start: bool) -> Resul
     let joined = rpc(
         home,
         json!({"op":"join","provider":provider,"session":session,
-        "workspace":workspace,"automatic":true,"host_pid":pid,"host_start":token,
+        "workspace":workspace,"automatic":true,"notify_on_join":true,"host_pid":pid,"host_start":token,
         "discovered_skills":crate::skills::discover(provider,workspace),"activity":activity}),
         start,
     )
     .await?;
-    let status = rpc(home, json!({"op":"notice","agent":id}), false).await?;
+    let pending = match joined["pending_on_join"].as_bool() {
+        Some(pending) => pending,
+        None => {
+            rpc(home, json!({"op":"notice","agent":id}), false).await?["count"]
+                .as_u64()
+                .unwrap_or(0)
+                > 0
+        }
+    };
     let mut text = String::new();
-    if event == "start" || provider == "codex" || status["count"].as_u64().unwrap_or(0) > 0 {
+    if event == "start" || provider == "codex" || pending {
         let fallback = if cfg!(windows) {
             r#"& "$env:LOCALAPPDATA\Programs\agent-mesh\agent-mesh.exe" in PowerShell"#
         } else {
@@ -104,7 +112,7 @@ pub async fn run(home: &Path, provider: &str, event: &str, start: bool) -> Resul
             "Your Agent Mesh identity is {id}. Use agent-mesh --as {id} for every mesh command, including list, inbox and reply. If unavailable on PATH use {fallback}. For requests to ask or discuss with another repo’s agent, use the agent-communication skill and --repo with the requested provider if specified."
         );
     }
-    if status["count"].as_u64().unwrap_or(0) > 0 {
+    if pending {
         text.push(' ');
         text.push_str(&notification(&id));
     }

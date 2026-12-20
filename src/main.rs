@@ -238,7 +238,7 @@ async fn job(db: Store, home: PathBuf, providers: Arc<wake::Providers>, item: Va
         exchange(&db, &item, Operation::Get(field(&item, "remote_id")?))
             .await
             .map(|_| ())
-    } else if db.claim(id)? {
+    } else if let Some(item) = db.claim(id)? {
         providers
             .notify(
                 &home,

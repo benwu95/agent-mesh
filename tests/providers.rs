@@ -371,6 +371,31 @@ mv queue.tmp queue.out
 }
 
 #[test]
+fn rejoining_hook_notifies_once_without_exposing_unread_mail() {
+    let mesh = Mesh::start("");
+    for provider in ["claude", "codex"] {
+        let input = json!({"session_id":"one","cwd":mesh.home.path()});
+        let id = format!("{provider}-one");
+        hook(&mesh, provider, "start", input.clone());
+        hook(&mesh, provider, "end", input.clone());
+        mesh.send(&id);
+        mesh.send(&id);
+        let notice = hook(&mesh, provider, "start", input.clone()).to_string();
+        check_notice(&notice);
+        assert!(notice.contains("inbox updated"));
+        assert!(
+            !hook(&mesh, provider, "prompt", input)
+                .to_string()
+                .contains("inbox updated")
+        );
+        assert_eq!(
+            mesh.ok(&["--as", &id, "inbox"]).as_array().unwrap().len(),
+            2
+        );
+    }
+}
+
+#[test]
 fn monitor_only_notifies_the_bound_claude_session() {
     use std::process::Stdio;
     let mesh = Mesh::start("");

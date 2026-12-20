@@ -38,7 +38,9 @@ pub fn candidates(req: &Value, mut agents: Vec<Value>) -> Result<Vec<Value>> {
         if a["provider"] == "remote" {
             return false;
         }
-        let path = if matches!(a["status"].as_str(), Some("offline" | "unknown")) {
+        let path = if req["op"] == "repo-sessions"
+            && matches!(a["status"].as_str(), Some("offline" | "unknown"))
+        {
             a["repo"].as_str().map(PathBuf::from)
         } else {
             a["workspace"].as_str().and_then(|w| root(Path::new(w)))
@@ -84,7 +86,7 @@ pub fn recipient<'a>(req: &Value, agents: &'a [Value]) -> Result<&'a Value> {
         None => a["id"] != req["agent"],
     });
     let dst = matching.next().context(
-        "no matching local agent in this repository. Start the requested agent there and check list --repo"
+        "no matching local agent in this repository. Check list --repo or specify a managed session ID from list --all --repo"
     )?;
     ensure!(
         matching.next().is_none(),
