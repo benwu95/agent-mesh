@@ -1,7 +1,16 @@
-use anyhow::{Context, Result, ensure};
+#[cfg(unix)]
+use anyhow::ensure;
+use anyhow::{Context, Result};
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, path::Path, process::Command};
+#[cfg(unix)]
+use std::process::Command;
+use std::{collections::BTreeMap, path::Path};
+
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use windows::snapshot;
 
 #[derive(Serialize)]
 pub struct Process {
@@ -38,6 +47,28 @@ fn provider(command: &str) -> Option<&'static str> {
     }
 }
 
+#[cfg(any(windows, test))]
+fn windows_provider(image: &str) -> Option<&'static str> {
+    let path = image.replace('\\', "/").to_ascii_lowercase();
+    provider(path.strip_suffix(".exe")?)
+}
+
+#[cfg(any(windows, test))]
+fn retain_local(table: &mut Table, mut pid: u32, mut allowed: impl FnMut(u32, &Entry) -> bool) {
+    // Only query tokens for possible agents and the hook's ancestor chain.
+    let mut parents = std::collections::BTreeSet::new();
+    while let Some(entry) = table.get(&pid) {
+        if !parents.insert(pid) {
+            break;
+        }
+        pid = entry.parent;
+    }
+    table.retain(|&pid, entry| {
+        (entry.provider.is_some() || parents.contains(&pid)) && allowed(pid, entry)
+    });
+}
+
+#[cfg(any(unix, test))]
 fn parse(uid: &str, ps: &str) -> Table {
     ps.lines()
         .filter_map(|line| {
@@ -65,6 +96,7 @@ fn parse(uid: &str, ps: &str) -> Table {
         .collect()
 }
 
+#[cfg(unix)]
 fn snapshot() -> Result<Table> {
     let id = Command::new("/usr/bin/id").arg("-u").output()?;
     let uid = std::str::from_utf8(&id.stdout)?.trim();
@@ -218,6 +250,39 @@ pub fn unmatched(processes: Vec<Process>, active: &Value, request: &Value) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn matches_windows_images_without_command_lines() {
+        for name in ["claude", "codex", "agy", "copilot", "opencode", "gemini"] {
+            assert_eq!(
+                windows_provider(&format!(r"C:\Program Files\{name}.EXE")),
+                Some(name)
+            );
+        }
+        assert_eq!(windows_provider("ClAuDe.Exe"), Some("claude"));
+        for name in [
+            r"C:\APP-SERVER-DAEMON\bin\codex.exe",
+            "copilot-runtime.exe",
+            "node.exe",
+            "codex.cmd",
+            "codex.exe --help",
+        ] {
+            assert_eq!(windows_provider(name), None);
+        }
+    }
+
+    #[test]
+    fn inaccessible_windows_ancestry_does_not_bind_a_hook() {
+        let local = |pid: u32, _: &Entry| matches!(pid, 10..=13);
+        let mut table = parse("502", ROWS);
+        retain_local(&mut table, 13, local);
+        assert_eq!(ancestor(&table, 13, "claude"), Some(10));
+        let rows = unmatched(candidates(&table), &json!([]), &json!({})).unwrap();
+        assert_eq!(rows.as_array().unwrap().len(), 1);
+        assert!(rows[0]["cwd"].is_null() && rows[0]["repo"].is_null());
+        retain_local(&mut table, 13, |pid, _| pid != 12);
+        assert_eq!(ancestor(&table, 13, "claude"), None);
+    }
 
     const ROWS: &str = " 502 10 1 ttys001 /folder with spaces/claude
 502 11 10 ttys001 claude

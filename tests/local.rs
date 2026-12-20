@@ -747,3 +747,36 @@ fn private_homes_isolate_daemons_and_stream_large_replies() {
     assert_eq!(first.ok(&["stop"])["stopped"], true);
     assert_eq!(second.ok(&["list"]), json!([]));
 }
+
+#[cfg(windows)]
+#[test]
+fn windows_discovery_binds_only_the_active_host() {
+    const FIXTURE: &str = "AGENT_MESH_WINDOWS_FIXTURE";
+    if std::env::var_os(FIXTURE).is_none() {
+        let home = Home::new();
+        let exe = home.0.path().join("agy.exe");
+        std::fs::copy(std::env::current_exe().unwrap(), &exe).unwrap();
+        let status = Command::new(exe)
+            .args(["--exact", "windows_discovery_binds_only_the_active_host"])
+            .env(FIXTURE, "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    let home = Home::new();
+    let _daemon = home.start();
+    let pid = std::process::id();
+    let unmatched = || {
+        home.ok(&["discover", "--provider", "agy"])
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|candidate| candidate["pid"] == pid && candidate["cwd"].is_null())
+    };
+    assert!(unmatched());
+    assert_eq!(home.ok(&["join", "agy", "test"])["host_pid"], pid);
+    assert!(!unmatched());
+    home.ok(&["--as", "agy-test", "leave"]);
+    assert!(unmatched());
+}
