@@ -93,6 +93,8 @@ sh install-local.sh
 
 marketplace 安裝的 Plugin 與共用 CLI 可分開更新。若共用 CLI 仍是舊版，請用新版安裝腳本執行 `sh install.sh --cli-only` 更新 CLI，再更新 GitHub marketplace 的 Plugin。若只更新本機來源的 Plugin，請沿用原本安裝來源。更新後重開對應 Agent 並確認 Hook 權限。
 
+Upgrade cleanup keeps legacy directories referenced in Claude JSON or Codex TOML settings, including escaped paths. If any checked settings file is unreadable or invalid, the upgrade stays installed and cleanup warns without removing any old directories.
+
 #### 確認 Plugin 和 session
 
 重新開啟已啟用 Plugin 的 CLI，依提醒檢查權限。Codex 用 `/hooks` 審查並信任 Hook。執行 `agent-mesh list --all --skill agent-communication`（若 CLI 未加入 PATH，改用 `~/.local/bin/agent-mesh`），確認新 session 出現在有共用 Skill 的清單中。`doctor` 的 `available_cli` 顯示 PATH 中找到的 CLI，`providers` 顯示設定檔中的 provider，兩者都不代表已安裝的 Plugin。
@@ -201,6 +203,8 @@ agent-mesh send --repo api --provider codex codex-SESSION '請確認分頁上限
 
 回傳 `delivery = queued` 和 `recipient_status` 代表 SQLite 已儲存，尚未確認對方讀取。重新啟動 daemon 仍會保留訊息。離線期間不會啟動 agent。原 session 在相同工作目錄透過 Hook 重新加入時會收到一次 inbox 提醒，通知不含本文。手動加入者可用 `inbox --peek` 預覽、`inbox` 讀取。開啟新 ID 不會繼承舊信件。若對方一直沒有回來，委派會停在 `submitted`，寄件人可用 `cancel TASK_ID` 取消。
 
+A stopped Managed Agent cannot resume its identity. A `follow-up` to that agent fails and leaves the turn unanswered. A resumable offline session can still receive a queued follow-up.
+
 ### GitHub 發行後的 macOS / Linux 安裝
 
 在對應 GitHub repo 和 release 可用後，依需要選擇下列入口。第一次執行 Hook 或 launcher 時會尋找現有 CLI，找不到時才下載並驗證 release binary。若平台限制下載或不允許 Hook，請改用安裝包與手動 join。
@@ -297,6 +301,8 @@ agent-mesh inspect reviewer
 
 既有 session 需要先設定對應的 AGENT_ID、AGENT_HOME 和 PATH。tmux 會送出 Enter，請只指定專用 pane，避免尚未送出的輸入或核准畫面。自動喚醒可能產生費用，請僅在信任的 workspace 使用。daemon 的 PATH 需要含 provider 和 `agent-mesh`。子行程會移除繼承的 `*_TOKEN`、`AGENT_*`，再設定自己的 AGENT_HOME 和 AGENT_ID。需有其他可用的登入方式與 CLI 操作權限，daemon 不會自動核准工具。
 
+Only pending, unread `send`, `discuss` and `delegate` messages can trigger an active wake. A reply or broadcast remains available through the inbox and passive notifications.
+
 喚醒不傳送原始訊息。每個身分一次只執行一個喚醒動作，並合併期間的待通知訊息。通知失敗不自動重試。用 `agent-mesh inspect ID` 查看 `wake_error`，以 `agent-mesh inbox --all` 回查。喚醒成功只表示已送出通知。
 
 ## CLI 與任務語意
@@ -355,6 +361,8 @@ agent-mesh --home "$right" --as bob inbox
 - 使用 [A2A 1.0](https://a2a-protocol.org/v1.0.0/specification/) 的文字子集。Agent Card 路徑如上，POST `/agents/ID/a2a` 支援 SendMessage、GetTask、CancelTask。送出時指定 `A2A-Version: 1.0` 及 `configuration.returnImmediately=true` 進行非同步處理。相同目標與 messageId 會回傳原 task。遠端請求在收件匣顯示為 @a2a。
 - 外部 peer 須提供同源 JSONRPC 1.0 endpoint，支援匿名或 bearer。僅允許 HTTPS 或 loopback HTTP。遠端 send 與 delegate 都會追蹤 task。結果支援直接 message 或文字 artifact。暫無 streaming、檔案、push notification、續接 input-required 或 auth-required 的支援。
 - 已取得遠端 ID 的任務在 daemon 重啟後繼續輪詢。連續 10 次失敗後停止追蹤。若傳送期間中斷且無法確認結果，本機會記錄 failed，請先查對方是否收到再重送。
+
+A peer task ID must contain a non-whitespace character and fit in 256 bytes. On restart the daemon fails open outbound tasks with missing or invalid IDs without resending them. If a managed recipient exits before finishing inbound work, `GetTask` returns `TASK_STATE_FAILED` with the original IDs and no result artifact.
 
 ## 信任範圍與測試
 

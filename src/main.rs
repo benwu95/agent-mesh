@@ -33,7 +33,7 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-use store::{Store, field};
+use store::{PeerTaskId, RemoteOutcome, Store, field};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::TcpListener,
@@ -213,9 +213,7 @@ async fn dispatch(db: &Store, providers: &wake::Providers, mut req: Value) -> Re
                 Err(e) => {
                     db.update_remote(
                         id,
-                        None,
-                        "failed",
-                        &format!("Remote delivery unconfirmed: {e}"),
+                        RemoteOutcome::Unconfirmed(format!("Remote delivery unconfirmed: {e}")),
                     )?;
                     bail!("delivery unconfirmed for task {id}: {e}")
                 }
@@ -226,7 +224,7 @@ async fn dispatch(db: &Store, providers: &wake::Providers, mut req: Value) -> Re
                 matches!(t["state"].as_str(), Some("submitted" | "working")),
                 "task is already closed"
             );
-            let rid = field(&t, "remote_id").context("delivery still pending")?;
+            let rid = PeerTaskId::from_task(&t).context("delivery still pending")?;
             exchange(db, &t, Operation::Cancel(rid)).await
         }
         _ => Ok(t),
@@ -235,22 +233,23 @@ async fn dispatch(db: &Store, providers: &wake::Providers, mut req: Value) -> Re
 
 async fn exchange(db: &Store, t: &Value, operation: Operation<'_>) -> Result<Value> {
     let peer = db.query(&json!({"op":"inspect","id":t["to"]}))?;
-    let (rid, state, body) = remote::call(
+    let outcome = remote::call(
         field(&peer, "endpoint")?,
         peer["token_env"].as_str(),
         operation,
     )
     .await?;
-    db.update_remote(field(t, "id")?, rid.as_deref(), &state, &body)
+    db.update_remote(field(t, "id")?, outcome)
 }
 
 async fn job(db: Store, home: PathBuf, providers: Arc<wake::Providers>, item: Value) -> Result<()> {
     let id = field(&item, "id")?;
     let poll = item["route"] == "out";
     let res = if poll {
-        exchange(&db, &item, Operation::Get(field(&item, "remote_id")?))
-            .await
-            .map(|_| ())
+        match PeerTaskId::from_task(&item) {
+            Ok(rid) => exchange(&db, &item, Operation::Get(rid)).await.map(|_| ()),
+            Err(error) => Err(error),
+        }
     } else if let Some(item) = db.claim(id)? {
         providers
             .notify(

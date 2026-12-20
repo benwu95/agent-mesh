@@ -90,7 +90,7 @@ As a recipient, I want notification failure to remain visible separately from me
 
 #### REQ-HOOKS-AND-NOTIFICATIONS-014: Wake claims
 
-- WHEN pending mail makes an active local recipient eligible for wake, THEN the daemon allows one wake job per identity, rechecks the binding before claiming and coalesces pending notices. A recipient that went inactive before claim keeps its pending mail.
+- WHEN scheduling or claiming an active wake, THEN the daemon requires an active local binding with wake enabled and a pending unread send, discuss or delegate at both checks. It allows one job per identity, rechecks the binding at claim and coalesces notices without marking messages read. Replies and broadcasts alone cannot authorize either step, even after cancellation. Passive hooks and inbox access remain available. A recipient that went inactive before claim keeps its pending mail.
 
 #### REQ-HOOKS-AND-NOTIFICATIONS-015: Recovery after a failed wake
 
@@ -98,7 +98,7 @@ As a recipient, I want notification failure to remain visible separately from me
 
 ## Edge Cases
 
-- For autonomous wake, any pending mail can cause a wake attempt, including a reply or broadcast. Managed foreground sessions separately filter which messages start a turn.
+- Canceling the only actionable request before claim prevents an active wake even when replies or broadcasts are still pending.
 - A stored adapter binding retains its source and name. Restarting the daemon can change the destination associated with that name.
 
 ## Success Criteria
@@ -120,4 +120,5 @@ _(None)_
 
 | Date | Change | Impact | Stories/REQs |
 |------|--------|--------|-------------|
+| 2026-12-20 | fix-delivery-and-upgrade-guards | MODIFIED REQ-HOOKS-AND-NOTIFICATIONS-014 | REQ-HOOKS-AND-NOTIFICATIONS-014 |
 | 2026-12-20 | hooks-and-notifications | Created from archive | REQ-HOOKS-AND-NOTIFICATIONS-001, REQ-HOOKS-AND-NOTIFICATIONS-002, REQ-HOOKS-AND-NOTIFICATIONS-003, REQ-HOOKS-AND-NOTIFICATIONS-004, REQ-HOOKS-AND-NOTIFICATIONS-005, REQ-HOOKS-AND-NOTIFICATIONS-006, REQ-HOOKS-AND-NOTIFICATIONS-007, REQ-HOOKS-AND-NOTIFICATIONS-008, REQ-HOOKS-AND-NOTIFICATIONS-009, REQ-HOOKS-AND-NOTIFICATIONS-010, REQ-HOOKS-AND-NOTIFICATIONS-011, REQ-HOOKS-AND-NOTIFICATIONS-012, REQ-HOOKS-AND-NOTIFICATIONS-013, REQ-HOOKS-AND-NOTIFICATIONS-014, REQ-HOOKS-AND-NOTIFICATIONS-015 |

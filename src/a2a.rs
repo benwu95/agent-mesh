@@ -49,12 +49,19 @@ pub async fn serve(listener: TcpListener, db: Store, public: Option<String>) -> 
         !token.is_empty() && token.bytes().all(|b| b.is_ascii_graphic()),
         "invalid AGENT_TOKEN"
     );
-    let auth = format!("Bearer {token}");
     let network = Network {
         db,
         base: base.trim_end_matches('/').to_string(),
     };
-    let app = Router::new()
+    let app = router(network, &token);
+    eprintln!("A2A listening at {addr}");
+    axum::serve(listener, app).await?;
+    Ok(())
+}
+
+fn router(network: Network, token: &str) -> Router {
+    let auth = format!("Bearer {token}");
+    Router::new()
         .route("/agents/{id}/.well-known/agent-card.json", get(card))
         .route("/agents/{id}/a2a", post(rpc))
         .layer(DefaultBodyLimit::max(131072))
@@ -72,10 +79,7 @@ pub async fn serve(listener: TcpListener, db: Store, public: Option<String>) -> 
                 }
             },
         ))
-        .with_state(network);
-    eprintln!("A2A listening at {addr}");
-    axum::serve(listener, app).await?;
-    Ok(())
+        .with_state(network)
 }
 
 impl Network {
@@ -174,19 +178,24 @@ async fn rpc(
 type Rpc<T> = Result<T, A2AError>;
 type Events = BoxStream<'static, Rpc<StreamResponse>>;
 
+fn inbound_state(state: &str) -> Rpc<TaskState> {
+    match state {
+        "submitted" => Ok(TaskState::Submitted),
+        "working" => Ok(TaskState::Working),
+        "completed" => Ok(TaskState::Completed),
+        "failed" => Ok(TaskState::Failed),
+        "canceled" => Ok(TaskState::Canceled),
+        _ => Err(A2AError::internal("Unknown incoming task state")),
+    }
+}
+
 fn task(row: Value) -> Rpc<Task> {
     let field = |key: &str| {
         row[key]
             .as_str()
             .ok_or_else(|| A2AError::internal("Invalid stored task"))
     };
-    let state = match field("state")? {
-        "submitted" => TaskState::Submitted,
-        "working" => TaskState::Working,
-        "completed" => TaskState::Completed,
-        "canceled" => TaskState::Canceled,
-        _ => return Err(A2AError::internal("Unknown incoming task state")),
-    };
+    let state = inbound_state(field("state")?)?;
     let id = field("id")?.to_owned();
     let artifacts = if state == TaskState::Completed {
         Some(vec![Artifact {
@@ -343,5 +352,93 @@ impl RequestHandler for Session {
         _: GetExtendedAgentCardRequest,
     ) -> Rpc<AgentCard> {
         Err(A2AError::extended_card_not_configured())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::{Body, to_bytes};
+
+    async fn request(app: &Router, to: &str, method: &str, params: Value) -> Value {
+        let body = json!({"jsonrpc":"2.0","id":1,"method":method,"params":params});
+        let req = Request::post(format!("/agents/{to}/a2a"))
+            .header("authorization", "Bearer test-token")
+            .header("content-type", "application/json")
+            .header("A2A-Version", "1.0")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let response = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = to_bytes(response.into_body(), 131072).await.unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    #[tokio::test]
+    async fn managed_exit_reports_failure_only_for_unfinished_inbound_tasks() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store::open(dir.path()).unwrap();
+        db.query(
+            &json!({"op":"join","id":"worker","session":"a","provider":"agy",
+            "workspace":dir.path(),"wake":"none","runtime":"acp"}),
+        )
+        .unwrap();
+        let app = router(
+            Network {
+                db: db.clone(),
+                base: String::new(),
+            },
+            "test-token",
+        );
+        let done = db.receive("worker", "first", None, "one").unwrap();
+        db.query(&json!({"op":"reply","agent":"worker","id":done["id"],"text":"finished"}))
+            .unwrap();
+        let send = request(
+            &app,
+            "worker",
+            "SendMessage",
+            json!({
+                "message":{"messageId":"second","contextId":"original","role":"ROLE_USER",
+                    "parts":[{"text":"two"}]}
+            }),
+        );
+        let exit = async {
+            loop {
+                let next = db
+                    .query(&json!({"op":"runtime-next","agent":"worker"}))
+                    .unwrap();
+                if !next.is_null() {
+                    db.query(&json!({"op":"leave","agent":"worker"})).unwrap();
+                    break next;
+                }
+                tokio::task::yield_now().await;
+            }
+        };
+        let (blocking, open) =
+            tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(send, exit) })
+                .await
+                .unwrap();
+
+        let lookup = |to, id: &Value| request(&app, to, "GetTask", json!({"id":id}));
+        let completed = lookup("worker", &done["id"]).await;
+        let task = &completed["result"];
+        assert_eq!(task["id"], done["id"]);
+        assert_eq!(task["contextId"], done["context"]);
+        assert_eq!(task["status"]["state"], "TASK_STATE_COMPLETED");
+        assert_eq!(task["artifacts"][0]["artifactId"], done["id"]);
+        assert_eq!(task["artifacts"][0]["parts"][0]["text"], "finished");
+
+        let denied = lookup("other", &open["id"]).await;
+        assert_eq!(denied["error"]["code"], -32001);
+        let failed = lookup("worker", &open["id"]).await;
+        assert_eq!(
+            failed,
+            json!({"jsonrpc":"2.0","id":1,"result":{
+                "id":open["id"],"contextId":"original","status":{"state":"TASK_STATE_FAILED"}
+            }})
+        );
+        assert_eq!(blocking["result"]["task"], failed["result"]);
+        let canceled = request(&app, "worker", "CancelTask", json!({"id":open["id"]})).await;
+        assert_eq!(canceled["error"]["code"], -32002);
     }
 }

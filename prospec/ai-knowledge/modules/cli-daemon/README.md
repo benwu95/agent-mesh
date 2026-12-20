@@ -33,6 +33,7 @@
 Changing the reply envelope affects hooks and managed sessions. Keep the Windows client acknowledgement in sync with the server's wait before closing the pipe.
 
 ## Pitfalls
+- Pass RemoteOutcome through exchange to Store::update_remote. Keep invalid poll acknowledgements in the existing failure accounting path.
 - Setup reports `restart_required` after applying settings while a daemon is running. Keep the restart under operator control.
 - Keep the `repo-` operation prefix so older daemons reject scoped deliveries they cannot interpret.
 - Idle shutdown requires an on-demand daemon without a TCP listener, outstanding provider references or queued jobs.

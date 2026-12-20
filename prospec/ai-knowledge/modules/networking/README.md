@@ -15,7 +15,7 @@
 - `GET /agents/{id}/.well-known/agent-card.json` returns a local agent's interfaces and advertised skills.
 - `POST /agents/{id}/a2a` accepts new user text requests, task lookup and cancellation.
 - `remote::discover(url, token_env)` reads up to 1 MiB and selects a same-origin JSON-RPC interface.
-- `remote::call(endpoint, token_env, operation)` returns an optional remote task ID, state and text.
+- `remote::call(endpoint, token_env, operation)` returns a RemoteOutcome with a direct answer or a task carrying a validated PeerTaskId.
 
 ## Dependencies
 **Depends on:** [Sessions](../sessions/README.md) for local profiles and inbound task identity, the A2A SDK for JSON-RPC, Axum and reqwest for HTTP.
@@ -31,7 +31,8 @@
 Changes in `src/http.rs` affect both peer and webhook requests. Keep `AGENT_PEER_*_TOKEN` and `AGENT_WAKE_*_TOKEN` separate from the listener's `AGENT_TOKEN`.
 
 ## Pitfalls
-- Managed shutdown can store `failed` for inbound work. The inbound task converter currently returns an internal error for that state. Check both paths when changing task states.
+- PeerTaskId validates nonblank IDs up to 256 bytes. Preserve all accepted bytes when polling or canceling.
+- Managed shutdown fails unfinished inbound tasks. Blocking responses and GetTask expose TASK_STATE_FAILED with the original IDs. Only completed results carry artifacts.
 - The authenticated URL path selects the session. Ignore caller-supplied tenant data for routing.
 - Discovery adds the standard card path only at the origin root. Supply the full per-agent card URL for another Mesh daemon.
 - SDK errors can include response bodies. Report the error code only.

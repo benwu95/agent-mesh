@@ -78,11 +78,11 @@ As a remote caller, I want either a blocking result or a task handle so that I c
 
 #### REQ-A2A-INTEROPERABILITY-012: Immediate and blocking responses
 
-- WHEN `configuration.returnImmediately` is true, THEN the handler returns the current task. Otherwise it checks every 250 ms while submitted or working. A recipient reply completes the task and appears as a text artifact with the task ID and preserved context.
+- WHEN `configuration.returnImmediately` is true, THEN the handler returns the current task. Otherwise it checks every 250 ms while submitted or working. A recipient reply completes the task and appears as a text artifact with the task ID and preserved context. If a managed recipient exits with open work, the failed task retains the task and context IDs and returns FAILED without internal diagnostics or a success artifact.
 
 #### REQ-A2A-INTEROPERABILITY-013: Task lookup and cancellation
 
-- WHEN `GetTask` or `CancelTask` names a task, THEN lookup requires the inbound route and the same recipient. Unknown IDs return task-not-found. Canceling open work records cancellation and prevents late completion. Closed work cannot be canceled again.
+- WHEN `GetTask` or `CancelTask` names a task, THEN lookup requires the inbound route and the same recipient. Unknown IDs return task-not-found. Canceling open work records cancellation and prevents late completion. Closed work cannot be canceled again. An authorized GetTask after managed exit returns FAILED for the failed inbound task with its original task and context IDs, no diagnostics and no artifact. Completed tasks keep their text artifact.
 
 #### REQ-A2A-INTEROPERABILITY-014: Unsupported operations
 
@@ -102,7 +102,7 @@ As a local agent, I want to use familiar message and task commands with a peer s
 
 #### REQ-A2A-INTEROPERABILITY-017: Direct peer responses
 
-- WHEN a peer returns a direct nonblank text answer within 65,536 bytes, THEN the local task completes. For task responses, the client validates the task ID, extracts artifact text and falls back to status text. Only submitted and working remain open. Input-required and auth-required are recorded without automatic continuation.
+- WHEN a peer returns a direct nonblank text answer within 65,536 bytes, THEN the local task completes. For task responses, the client rejects empty, Unicode-whitespace-only or longer than 256-byte task IDs, preserves all bytes of accepted IDs, extracts artifact text and falls back to status text. Only submitted and working remain open. Input-required and auth-required are recorded without automatic continuation.
 
 #### REQ-A2A-INTEROPERABILITY-018: Terminal task responses
 
@@ -118,7 +118,7 @@ As a requester, I want ambiguous delivery and lost contact to remain visible so 
 
 #### REQ-A2A-INTEROPERABILITY-020: Initial exchange failure
 
-- WHEN initial exchange fails, THEN the daemon marks the local task failed and reports unconfirmed delivery with its ID. SDK request errors expose the code instead of a raw response body. After a restart, the daemon also fails unfinished outbound tasks lacking a remote ID and advises checking the peer.
+- WHEN initial exchange fails, THEN the daemon marks the local task failed and reports unconfirmed delivery with its ID. SDK request errors expose the code instead of a raw response body. After a restart, the daemon also fails unfinished outbound tasks with a missing, blank or over-256-byte remote ID once without replay and advises checking the peer. Open work with valid IDs remains available for polling.
 
 #### REQ-A2A-INTEROPERABILITY-021: Polling acknowledged work
 
@@ -130,8 +130,8 @@ As a requester, I want ambiguous delivery and lost contact to remain visible so 
 
 ## Edge Cases
 
-- A whitespace-only task ID can pass initial parsing but cannot be used for polling.
-- A managed agent can leave inbound work in the failed state. Reading that state through the inbound converter returns an internal error.
+- Whitespace inside a nonblank task ID is significant. Polling and cancellation use the exact ID returned by the peer.
+- If a managed agent exits during a blocking request, the caller receives the same failed task as an authorized later lookup.
 
 ## Success Criteria
 
@@ -152,4 +152,5 @@ _(None)_
 
 | Date | Change | Impact | Stories/REQs |
 |------|--------|--------|-------------|
+| 2026-12-20 | fix-delivery-and-upgrade-guards | MODIFIED REQ-A2A-INTEROPERABILITY-012; MODIFIED REQ-A2A-INTEROPERABILITY-013; MODIFIED REQ-A2A-INTEROPERABILITY-017; MODIFIED REQ-A2A-INTEROPERABILITY-020 | REQ-A2A-INTEROPERABILITY-012, REQ-A2A-INTEROPERABILITY-013, REQ-A2A-INTEROPERABILITY-017, REQ-A2A-INTEROPERABILITY-020 |
 | 2026-12-20 | a2a-interoperability | Created from archive | REQ-A2A-INTEROPERABILITY-001, REQ-A2A-INTEROPERABILITY-002, REQ-A2A-INTEROPERABILITY-003, REQ-A2A-INTEROPERABILITY-004, REQ-A2A-INTEROPERABILITY-005, REQ-A2A-INTEROPERABILITY-006, REQ-A2A-INTEROPERABILITY-007, REQ-A2A-INTEROPERABILITY-008, REQ-A2A-INTEROPERABILITY-009, REQ-A2A-INTEROPERABILITY-010, REQ-A2A-INTEROPERABILITY-011, REQ-A2A-INTEROPERABILITY-012, REQ-A2A-INTEROPERABILITY-013, REQ-A2A-INTEROPERABILITY-014, REQ-A2A-INTEROPERABILITY-015, REQ-A2A-INTEROPERABILITY-016, REQ-A2A-INTEROPERABILITY-017, REQ-A2A-INTEROPERABILITY-018, REQ-A2A-INTEROPERABILITY-019, REQ-A2A-INTEROPERABILITY-020, REQ-A2A-INTEROPERABILITY-021, REQ-A2A-INTEROPERABILITY-022 |

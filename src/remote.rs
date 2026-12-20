@@ -1,4 +1,5 @@
 use crate::http::{checked_url, http_client};
+use crate::store::{PeerTaskId, RemoteOutcome};
 use ::a2a::{
     AgentCard, CancelTaskRequest, GetTaskRequest, Message, Part, Role, SendMessageConfiguration,
     SendMessageRequest, SendMessageResponse, TRANSPORT_PROTOCOL_JSONRPC, TaskState, VERSION,
@@ -50,15 +51,15 @@ pub async fn discover(url: &str, token_env: Option<&str>) -> Result<Value> {
 
 pub enum Operation<'a> {
     Send { id: &'a str, text: &'a str },
-    Get(&'a str),
-    Cancel(&'a str),
+    Get(PeerTaskId),
+    Cancel(PeerTaskId),
 }
 
 pub async fn call(
     endpoint: &str,
     token_env: Option<&str>,
     operation: Operation<'_>,
-) -> Result<(Option<String>, String, String)> {
+) -> Result<RemoteOutcome> {
     let url = checked_url(endpoint)?;
     let client = A2AClient::new(JsonRpcTransport::new(
         http_client(token_env, "AGENT_PEER_")?,
@@ -84,7 +85,7 @@ pub async fn call(
         }
         Operation::Get(id) => client
             .get_task(&GetTaskRequest {
-                id: id.to_owned(),
+                id: id.into_string(),
                 history_length: Some(0),
                 tenant: None,
             })
@@ -92,7 +93,7 @@ pub async fn call(
             .map(SendMessageResponse::Task),
         Operation::Cancel(id) => client
             .cancel_task(&CancelTaskRequest {
-                id: id.to_owned(),
+                id: id.into_string(),
                 metadata: None,
                 tenant: None,
             })
@@ -111,19 +112,16 @@ fn text(parts: &[Part]) -> String {
         .join("\n")
 }
 
-fn outcome(response: SendMessageResponse) -> Result<(Option<String>, String, String)> {
+fn outcome(response: SendMessageResponse) -> Result<RemoteOutcome> {
     let task = match response {
         SendMessageResponse::Message(m) => {
             let answer = text(&m.parts);
             ensure!(!answer.trim().is_empty(), "no text in A2A response");
-            return Ok((None, "completed".into(), answer));
+            return Ok(RemoteOutcome::Answer(answer));
         }
         SendMessageResponse::Task(task) => task,
     };
-    ensure!(
-        !task.id.is_empty() && task.id.len() <= 256,
-        "invalid A2A task id"
-    );
+    let id = PeerTaskId::try_from(task.id)?;
     let state = match task.status.state {
         TaskState::Submitted => "submitted",
         TaskState::Working => "working",
@@ -148,7 +146,11 @@ fn outcome(response: SendMessageResponse) -> Result<(Option<String>, String, Str
     {
         answer = text(&message.parts);
     }
-    Ok((Some(task.id), state.into(), answer))
+    Ok(RemoteOutcome::Task {
+        id,
+        state,
+        text: answer,
+    })
 }
 
 #[cfg(test)]
@@ -218,9 +220,13 @@ mod tests {
             assert!(discover(&format!("{origin}/{path}"), None).await.is_err());
         }
         assert!(
-            call(&format!("{origin}/rpc"), None, Operation::Get("t"))
-                .await
-                .is_err()
+            call(
+                &format!("{origin}/rpc"),
+                None,
+                Operation::Get(PeerTaskId::try_from("t".to_owned()).unwrap())
+            )
+            .await
+            .is_err()
         );
         server.abort();
     }
@@ -230,7 +236,7 @@ mod tests {
         let message = Message::new(Role::Agent, vec![Part::text("hello"), Part::text("world")]);
         assert_eq!(
             outcome(SendMessageResponse::Message(message)).unwrap(),
-            (None, "completed".into(), "hello\nworld".into())
+            RemoteOutcome::Answer("hello\nworld".into())
         );
         let task = serde_json::from_value(json!({"task":{
             "id":"t", "contextId":"context",
@@ -239,13 +245,39 @@ mod tests {
             }}
         }}))
         .unwrap();
-        let expected = (Some("t".into()), "input-required".into(), "why?".into());
+        let expected = RemoteOutcome::Task {
+            id: PeerTaskId::try_from("t".to_owned()).unwrap(),
+            state: "input-required",
+            text: "why?".into(),
+        };
         assert_eq!(outcome(task).unwrap(), expected);
         let done = serde_json::from_value(json!({"task":{
             "id":"t","contextId":"context","status":{"state":"TASK_STATE_COMPLETED"},
             "artifacts":[{"artifactId":"reply","parts":[{"text":"ok"}]}]
         }}))
         .unwrap();
-        assert_eq!(outcome(done).unwrap().2, "ok");
+        assert!(
+            matches!(outcome(done).unwrap(), RemoteOutcome::Task {state:"completed",text,..} if text=="ok")
+        );
+    }
+
+    #[test]
+    fn peer_ids_are_nonblank_bounded_and_opaque() {
+        let parse = |id: &str| {
+            outcome(
+                serde_json::from_value(json!({"task":{
+                    "id":id, "contextId":"context", "status":{"state":"TASK_STATE_WORKING"}
+                }}))
+                .unwrap(),
+            )
+        };
+        for invalid in ["", "  ", "\t\u{3000}", &"é".repeat(129)] {
+            assert!(parse(invalid).is_err(), "{invalid:?}");
+        }
+        let valid = format!(" {} ", "é".repeat(127));
+        let RemoteOutcome::Task { id, .. } = parse(&valid).unwrap() else {
+            panic!("expected a task")
+        };
+        assert_eq!(id.into_string(), valid);
     }
 }

@@ -11,6 +11,46 @@ use uuid::Uuid;
 #[derive(Clone)]
 pub struct Store(Arc<Mutex<Connection>>);
 
+#[derive(Debug, PartialEq)]
+pub struct PeerTaskId(String);
+
+impl TryFrom<String> for PeerTaskId {
+    type Error = anyhow::Error;
+
+    fn try_from(id: String) -> Result<Self> {
+        ensure!(
+            !id.trim().is_empty() && id.len() <= 256,
+            "invalid A2A task id"
+        );
+        Ok(Self(id))
+    }
+}
+
+impl PeerTaskId {
+    pub fn from_task(task: &Value) -> Result<Self> {
+        task["remote_id"]
+            .as_str()
+            .context("missing remote_id")?
+            .to_owned()
+            .try_into()
+    }
+
+    pub fn into_string(self) -> String {
+        self.0
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub enum RemoteOutcome {
+    Answer(String),
+    Task {
+        id: PeerTaskId,
+        state: &'static str,
+        text: String,
+    },
+    Unconfirmed(String),
+}
+
 pub fn field<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
     v[key]
         .as_str()
@@ -41,6 +81,28 @@ fn profile(c: &Connection, id: &str) -> Result<Value> {
 fn mailbox(c: &Connection, id: &str) -> Result<Value> {
     one(c, "SELECT data FROM mailboxes WHERE id=?", [id])
         .with_context(|| format!("unknown agent {id}"))
+}
+
+mod eligibility {
+    use super::*;
+
+    pub(super) fn wake_candidates(c: &Connection, id: Option<&str>) -> Result<Vec<Value>> {
+        let target = if id.is_some() { " AND dst=?1" } else { "" };
+        let sql = format!(
+            "SELECT data FROM agent_json WHERE NOT remote AND profile->>'wake'!='none'
+             AND id IN (SELECT dst FROM messages WHERE pending=1 AND seen=0
+                         AND kind IN ('send','delegate','discuss'){target})"
+        );
+        rows(c, &sql, rusqlite::params_from_iter(id))
+    }
+
+    pub(super) fn check_runtime(dst: &Value) -> Result<()> {
+        ensure!(
+            dst["runtime"].is_null() || dst["status"] == "online",
+            "managed runtime is not running"
+        );
+        Ok(())
+    }
 }
 
 fn receipt(mut result: Value, dst: &Value) -> Value {
@@ -200,10 +262,13 @@ impl Store {
         // A crash between SendMessage and its acknowledgement leaves delivery ambiguous.
         for t in rows(
             &tx,
-            "SELECT data FROM task_json WHERE route='out' AND remote_id IS NULL
-                        AND state IN ('submitted','working')",
+            "SELECT json_object('id', id, 'remote_id', remote_id) FROM tasks
+             WHERE route='out' AND state IN ('submitted','working')",
             [],
         )? {
+            if PeerTaskId::from_task(&t).is_ok() {
+                continue;
+            }
             finish(
                 &tx,
                 field(&t, "id")?,
@@ -495,10 +560,7 @@ impl Store {
                     ensure!(visible(&dst), "outside workspace");
                     (op, dst)
                 };
-                ensure!(
-                    dst["runtime"].is_null() || dst["status"] == "online",
-                    "managed runtime is not running"
-                );
+                eligibility::check_runtime(&dst)?;
                 let to = field(&dst, "id")?;
                 ensure!(to != me, "cannot send to self");
                 let remote = dst["provider"] == "remote";
@@ -583,11 +645,18 @@ impl Store {
                             .get::<_, bool>(0))?,
                     "start a new message to continue with a remote peer"
                 );
+                let recipient = if continuing {
+                    let dst = mailbox(c, to)?;
+                    eligibility::check_runtime(&dst)?;
+                    Some(dst)
+                } else {
+                    None
+                };
                 c.execute("UPDATE messages SET seen=1,pending=0 WHERE id=?", [mid])?;
                 let kind = if continuing { "discuss" } else { "reply" };
                 let msg = message(c, &uuid(), me, to, kind, text()?, Some(mid))?;
-                if continuing {
-                    return Ok(receipt(msg, &mailbox(c, to)?));
+                if let Some(dst) = recipient {
+                    return Ok(receipt(msg, &dst));
                 }
                 Ok(msg)
             }
@@ -660,12 +729,7 @@ impl Store {
                 leave(c, runtime.as_str().context("missing runtime id")?, true)?;
             }
             presence::expire(c)?;
-            let mut jobs = rows(
-                c,
-                "SELECT data FROM agent_json WHERE NOT remote AND json_extract(profile,'$.wake')!='none'
-                 AND id IN (SELECT dst FROM messages WHERE pending)",
-                [],
-            )?;
+            let mut jobs = eligibility::wake_candidates(c, None)?;
             jobs.extend(rows(
                 c,
                 "SELECT data FROM task_json WHERE route='out' AND remote_id IS NOT NULL
@@ -679,8 +743,8 @@ impl Store {
     pub fn claim(&self, id: &str) -> Result<Option<Value>> {
         self.tx(|c| {
             presence::expire(c)?;
-            let current = rows(c, "SELECT data FROM agent_json WHERE id=? AND NOT remote AND profile->>'wake'!='none'", [id])?.pop();
-            if current.is_some() && take_pending(c,id)? > 0 {
+            let current = eligibility::wake_candidates(c, Some(id))?.pop();
+            if current.is_some() && take_pending(c, id)? > 0 {
                 return Ok(current);
             }
             Ok(None)
@@ -707,25 +771,29 @@ impl Store {
         })
     }
 
-    pub fn update_remote(
-        &self,
-        id: &str,
-        remote_id: Option<&str>,
-        state: &str,
-        result: &str,
-    ) -> Result<Value> {
+    pub fn update_remote(&self, id: &str, outcome: RemoteOutcome) -> Result<Value> {
         self.tx(|c| {
             let t = task(c, id)?;
             if !matches!(t["state"].as_str(), Some("submitted" | "working")) {
                 return Ok(t);
             }
-            if let Some(rid) = remote_id {
-                ensure!(
-                    t["remote_id"].is_null() || t["remote_id"] == rid,
-                    "remote task ID mismatch"
-                );
-                c.execute("UPDATE tasks SET remote_id=? WHERE id=?", params![rid, id])?;
-            }
+            let (state, result) = match outcome {
+                RemoteOutcome::Answer(text) => ("completed", text),
+                RemoteOutcome::Unconfirmed(reason) => ("failed", reason),
+                RemoteOutcome::Task {
+                    id: peer_id,
+                    state,
+                    text,
+                } => {
+                    let rid = peer_id.into_string();
+                    ensure!(
+                        t["remote_id"].is_null() || t["remote_id"] == rid,
+                        "remote task ID mismatch"
+                    );
+                    c.execute("UPDATE tasks SET remote_id=? WHERE id=?", params![rid, id])?;
+                    (state, text)
+                }
+            };
             if matches!(state, "submitted" | "working") {
                 c.execute(
                     "UPDATE tasks SET state=?,poll_error=NULL,failures=0,next_poll=0 WHERE id=?",
@@ -745,7 +813,11 @@ impl Store {
                     c,
                     id,
                     state,
-                    if result.trim().is_empty() { "" } else { result },
+                    if result.trim().is_empty() {
+                        ""
+                    } else {
+                        &result
+                    },
                 )
             }
         })
@@ -901,8 +973,15 @@ mod tests {
         db.peer("bob", json!({}), None).unwrap();
         let interrupted = dispatch(&db);
         let polling = dispatch(&db);
-        db.update_remote(&polling, Some("accepted"), "working", "")
-            .unwrap();
+        db.update_remote(
+            &polling,
+            RemoteOutcome::Task {
+                id: PeerTaskId::try_from("accepted".to_owned()).unwrap(),
+                state: "working",
+                text: String::new(),
+            },
+        )
+        .unwrap();
         drop(db);
         let db = Store::open(dir.path()).unwrap();
         let state = |id: &str| {
@@ -917,9 +996,156 @@ mod tests {
         }
         assert_eq!(state(&polling), "failed");
         let huge = dispatch(&db);
-        db.update_remote(&huge, Some("huge"), "completed", &"X".repeat(65537))
-            .unwrap();
+        db.update_remote(
+            &huge,
+            RemoteOutcome::Task {
+                id: PeerTaskId::try_from("huge".to_owned()).unwrap(),
+                state: "completed",
+                text: "X".repeat(65537),
+            },
+        )
+        .unwrap();
         assert_eq!(state(&huge), "failed");
         db.query(&json!({"op":"peer-remove","id":"bob"})).unwrap();
+    }
+
+    fn pair(dir: &Path, runtime: Option<&str>) -> Store {
+        let db = Store::open(dir).unwrap();
+        db.query(
+            &json!({"op":"join","id":"bob","session":"s","provider":"agy",
+            "workspace":dir,"wake":"none","runtime":runtime}),
+        )
+        .unwrap();
+        db.query(&json!({"op":"register","id":"alice","provider":"manual",
+            "workspace":dir,"wake":"tmux","target":"%1"}))
+            .unwrap();
+        db
+    }
+
+    #[test]
+    fn passive_mail_cannot_schedule_or_claim_active_wakes() {
+        for kind in ["reply", "broadcast"] {
+            let dir = tempfile::tempdir().unwrap();
+            let db = pair(dir.path(), None);
+            let mut notice = json!({"op":kind,"agent":"bob","text":"information"});
+            if kind == "reply" {
+                let ask = db
+                    .query(&json!({"op":"send","agent":"alice","to":"bob","text":"ask"}))
+                    .unwrap();
+                notice["id"] = ask["id"].clone();
+            }
+            db.query(&notice).unwrap();
+            assert!(db.jobs().unwrap().is_empty(), "{kind}");
+            assert!(db.claim("alice").unwrap().is_none());
+            let inbox = db.query(&json!({"op":"inbox","agent":"alice"})).unwrap();
+            assert_eq!(inbox[0]["kind"], kind);
+        }
+    }
+
+    #[test]
+    fn wake_rechecks_actionable_mail_before_coalescing() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = pair(dir.path(), None);
+        let send = |kind| {
+            db.query(&json!({"op":kind,"agent":"bob","to":"alice","text":"work"}))
+                .unwrap()
+        };
+        send("broadcast");
+        let task = send("delegate");
+        assert_eq!(db.jobs().unwrap().len(), 1);
+        db.query(&json!({"op":"cancel","agent":"bob","id":task["id"]}))
+            .unwrap();
+        assert!(db.claim("alice").unwrap().is_none());
+        for kind in ["send", "discuss", "delegate"] {
+            send(kind);
+            assert_eq!(db.jobs().unwrap().len(), 1);
+            assert!(db.claim("alice").unwrap().is_some());
+            assert!(db.claim("alice").unwrap().is_none());
+        }
+        let inbox = db.query(&json!({"op":"inbox","agent":"alice"})).unwrap();
+        assert_eq!(inbox.as_array().unwrap().len(), 4);
+        assert!(inbox.as_array().unwrap().iter().all(|m| m["read"] == false));
+    }
+
+    #[test]
+    fn follow_up_requires_an_online_runtime_or_resumable_partner() {
+        for (runtime, leave) in [(Some("acp"), false), (None, true), (Some("acp"), true)] {
+            let dir = tempfile::tempdir().unwrap();
+            let db = pair(dir.path(), runtime);
+            let root = db
+                .query(&json!({"op":"discuss","agent":"bob","to":"alice","text":"ask"}))
+                .unwrap();
+            if leave {
+                db.query(&json!({"op":"leave","agent":"bob"})).unwrap();
+            }
+            let thread = || {
+                db.query(&json!({"op":"thread","agent":"alice","id":root["id"]}))
+                    .unwrap()
+            };
+            let before = thread();
+            let answer =
+                db.query(&json!({"op":"follow-up","agent":"alice","id":root["id"],"text":"more"}));
+            if leave && runtime.is_some() {
+                assert!(
+                    answer
+                        .unwrap_err()
+                        .to_string()
+                        .contains("managed runtime is not running")
+                );
+                assert_eq!(thread(), before);
+                assert!(db.claim("alice").unwrap().is_some());
+                assert_eq!(
+                    db.query(&json!({"op":"inbox","agent":"alice"})).unwrap(),
+                    json!([root])
+                );
+            } else {
+                let sent = answer.unwrap();
+                assert_eq!(sent["to"], "bob");
+                assert_eq!(sent["reply_to"], root["id"]);
+                assert_eq!(sent["delivery"] == "queued", leave);
+                assert_eq!(thread().as_array().unwrap().len(), 2);
+            }
+        }
+    }
+
+    #[test]
+    fn reopening_fails_invalid_peer_ids_once_without_replaying_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store::open(dir.path()).unwrap();
+        db.query(&json!({"op":"register","id":"alice","provider":"manual","workspace":dir.path(),"wake":"none"})).unwrap();
+        db.peer("bob", json!({}), None).unwrap();
+        let invalid = ["", " \t\u{2003}", &"a".repeat(257)];
+        for rid in invalid.into_iter().chain([" padded "]) {
+            let id = dispatch(&db);
+            db.tx(|c| {
+                c.execute(
+                    "UPDATE tasks SET remote_id=?, state='working' WHERE id=?",
+                    params![rid, id],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        }
+        drop(db);
+        for _ in 0..2 {
+            let db = Store::open(dir.path()).unwrap();
+            let jobs = db.jobs().unwrap();
+            assert_eq!(jobs.len(), 1);
+            assert_eq!(jobs[0]["remote_id"], " padded ");
+            let inbox = db
+                .query(&json!({"op":"inbox","agent":"alice","peek":true}))
+                .unwrap();
+            assert_eq!(inbox.as_array().unwrap().len(), invalid.len());
+            let tasks = db.query(&json!({"op":"tasks","agent":"alice"})).unwrap();
+            assert_eq!(
+                tasks
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|t| t["state"] == "failed")
+                    .count(),
+                invalid.len()
+            );
+        }
     }
 }

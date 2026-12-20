@@ -70,7 +70,7 @@ As a collaborator, I want to exchange follow-up questions with the same session 
 
 #### REQ-MESSAGING-AND-DISCUSSIONS-010: Follow-up routing
 
-- WHEN the recipient uses `follow-up` on an unanswered discussion turn, THEN the next discussion message targets the previous sender and links to that turn. A later session in the same checkout cannot substitute itself.
+- WHEN the recipient uses `follow-up` on an unanswered discussion turn, THEN the store checks the original sender in the same transaction. A stopped foreground runtime is rejected without changing the parent, adding a message or redirecting delivery. Otherwise the next message targets the eligible previous sender and links to that turn. A later session in the same checkout cannot substitute itself.
 
 #### REQ-MESSAGING-AND-DISCUSSIONS-011: Discussion closure
 
@@ -86,7 +86,7 @@ As a sender, I want to leave work for an unavailable collaborator so that the in
 
 #### REQ-MESSAGING-AND-DISCUSSIONS-013: Explicit inactive recipients
 
-- WHEN a sender pins an eligible offline or unknown local session for a send, discussion or delegation, THEN the receipt contains `delivery=queued` and `recipient_status`. A follow-up on an unanswered discussion turn returns the same receipt if the inactive partner still has a mailbox.
+- WHEN a sender pins an eligible offline or unknown local session for a send, discussion or delegation, THEN the receipt contains `delivery=queued` and `recipient_status`. A follow-up on an unanswered discussion turn returns the same receipt if the inactive partner has an eligible resumable mailbox. A stopped foreground runtime is ineligible.
 
 #### REQ-MESSAGING-AND-DISCUSSIONS-014: Ineligible destinations
 
@@ -98,7 +98,7 @@ As a sender, I want to leave work for an unavailable collaborator so that the in
 
 ## Edge Cases
 
-- A stopped foreground runtime cannot reclaim its original identity. A follow-up can still be queued if the old mailbox exists.
+- A stopped foreground runtime cannot reclaim its original identity. Its old mailbox cannot accept a follow-up, and the original turn stays unanswered.
 
 ## Success Criteria
 
@@ -119,4 +119,5 @@ _(None)_
 
 | Date | Change | Impact | Stories/REQs |
 |------|--------|--------|-------------|
+| 2026-12-20 | fix-delivery-and-upgrade-guards | MODIFIED REQ-MESSAGING-AND-DISCUSSIONS-010; MODIFIED REQ-MESSAGING-AND-DISCUSSIONS-013 | REQ-MESSAGING-AND-DISCUSSIONS-010, REQ-MESSAGING-AND-DISCUSSIONS-013 |
 | 2026-12-20 | messaging-and-discussions | Created from archive | REQ-MESSAGING-AND-DISCUSSIONS-001, REQ-MESSAGING-AND-DISCUSSIONS-002, REQ-MESSAGING-AND-DISCUSSIONS-003, REQ-MESSAGING-AND-DISCUSSIONS-004, REQ-MESSAGING-AND-DISCUSSIONS-005, REQ-MESSAGING-AND-DISCUSSIONS-006, REQ-MESSAGING-AND-DISCUSSIONS-007, REQ-MESSAGING-AND-DISCUSSIONS-008, REQ-MESSAGING-AND-DISCUSSIONS-009, REQ-MESSAGING-AND-DISCUSSIONS-010, REQ-MESSAGING-AND-DISCUSSIONS-011, REQ-MESSAGING-AND-DISCUSSIONS-012, REQ-MESSAGING-AND-DISCUSSIONS-013, REQ-MESSAGING-AND-DISCUSSIONS-014, REQ-MESSAGING-AND-DISCUSSIONS-015 |

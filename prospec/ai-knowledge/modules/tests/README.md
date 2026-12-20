@@ -36,6 +36,7 @@
 Changing CLI output can break shell assertions and the demo's task ID extraction. Run the affected scripts separately from Cargo tests.
 
 ## Pitfalls
+- Exercise stopped runtimes with the authenticated in-process router in src/a2a.rs. Seed legacy task rows in isolated store tests and point migration fixtures at temporary settings only.
 - `tests/managed.rs` and `tests/management.rs` run only on Unix. Test the packaged ZIP on Windows.
 - Plugin and upgrade scripts need real Claude Code, Codex and agy executables. Keep their temporary provider configuration and cleanup traps intact.
 <!-- prospec:auto-end -->

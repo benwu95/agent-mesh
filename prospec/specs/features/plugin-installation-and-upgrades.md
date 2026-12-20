@@ -130,7 +130,7 @@ As an existing plugin user, I want repeat installs to reuse unchanged files so t
 
 #### REQ-PLUGIN-INSTALLATION-AND-UPGRADES-023: Post-publication cleanup
 
-- WHEN publication commits THEN cleanup removes a legacy directory only if its fingerprint matches the current package or a known release and its literal name is absent from the checked configuration text. An escaped reference can go undetected. Linked or unverified copies are retained. A cleanup failure reports a warning after publication.
+- WHEN publication commits THEN cleanup removes a legacy directory only if its fingerprint matches the current package or a known release and its name is absent from both raw text and decoded keys and string values of all checked JSON and TOML settings. Missing files are skipped. Any unreadable or malformed checked file stops cleanup before any deletion. Linked or unverified copies are retained. Cleanup failures warn after publication without exposing settings contents.
 
 ### US-007: Obtain matching native packages [P0]
 
@@ -150,7 +150,7 @@ As a release maintainer, I want the shipped CLI, Skill and provider manifests ch
 
 ## Edge Cases
 
-- The cleanup check matches literal directory names. An escaped path in configuration can conceal a live reference.
+- An escaped path in an earlier duplicate JSON member still protects the referenced package. A dangling settings link defers cleanup.
 
 ## Success Criteria
 
@@ -171,4 +171,5 @@ _(None)_
 
 | Date | Change | Impact | Stories/REQs |
 |------|--------|--------|-------------|
+| 2026-12-20 | fix-delivery-and-upgrade-guards | MODIFIED REQ-PLUGIN-INSTALLATION-AND-UPGRADES-023 | REQ-PLUGIN-INSTALLATION-AND-UPGRADES-023 |
 | 2026-12-20 | plugin-installation-and-upgrades | Created from archive | REQ-PLUGIN-INSTALLATION-AND-UPGRADES-001, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-002, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-003, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-004, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-005, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-006, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-007, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-008, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-009, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-010, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-011, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-012, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-013, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-014, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-015, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-016, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-017, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-018, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-019, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-020, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-021, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-022, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-023, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-024, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-025, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-026 |

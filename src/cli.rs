@@ -195,11 +195,11 @@ enum Command {
     /// Start a discussion with one local session
     #[command(allow_missing_positional = true)]
     Discuss(Delivery),
-    /// Continue a received discussion message with its original sender
+    /// Continue with the original sender unless its managed runtime has stopped
     FollowUp { id: String, text: String },
     /// Read a discussion from any message in it
     Thread { id: String },
-    /// Send a message to all other local sessions
+    /// Notify other local sessions without triggering an active wake
     Broadcast { text: String },
     /// Reply to a received message by message ID
     Reply { id: String, text: String },

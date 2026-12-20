@@ -38,6 +38,7 @@
 The CLI embeds `skills/agent-communication/SKILL.md`. Both packaging paths compare it with the shipped file.
 
 ## Pitfalls
+- ConfigReferences checks raw settings and every decoded JSON or TOML key and string before deleting any legacy tree. A malformed file defers cleanup after publication.
 - Keep the registered path stable at `marketplace/`. Preserve referenced or modified legacy trees and provider caches.
 - Without `--local`, the installer downloads a release even in a checkout.
 <!-- prospec:auto-end -->

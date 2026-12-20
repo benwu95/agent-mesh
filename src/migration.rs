@@ -1,5 +1,6 @@
 use crate::marketplace::{canonical, root};
 use anyhow::{Context, Result, ensure};
+use serde::de::{DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
@@ -250,6 +251,94 @@ const RELEASES: &[&str] = &[
     "bfe5a3bb0fc4e25377c8844f774f6d58b719a62e00132a787eac675cc286a03d", // ff606ee
 ];
 
+#[derive(Default)]
+struct ConfigReferences(Vec<String>);
+
+impl ConfigReferences {
+    fn load(paths: BTreeSet<PathBuf>) -> Result<Self> {
+        let mut references = Self::default();
+        for file in paths {
+            if !file.try_exists()? && !file.is_symlink() {
+                continue;
+            }
+            let text = fs::read_to_string(&file)
+                .with_context(|| format!("cannot read {}", file.display()))?;
+            let valid = if file.ends_with("config.toml") {
+                toml::Deserializer::parse(&text)
+                    .and_then(|doc| references.deserialize(doc))
+                    .is_ok()
+            } else {
+                let mut doc = serde_json::Deserializer::from_str(&text);
+                references.deserialize(&mut doc).is_ok() && doc.end().is_ok()
+            };
+            ensure!(valid, "invalid settings in {}", file.display());
+            references.0.push(text);
+        }
+        Ok(references)
+    }
+
+    fn contains(&self, name: &str) -> bool {
+        self.0.iter().any(|text| text.contains(name))
+    }
+}
+
+// Visit members before a JSON object can overwrite earlier values of duplicate keys.
+impl<'de> DeserializeSeed<'de> for &mut ConfigReferences {
+    type Value = ();
+
+    fn deserialize<D: Deserializer<'de>>(self, doc: D) -> Result<(), D::Error> {
+        doc.deserialize_any(self)
+    }
+}
+
+impl<'de> Visitor<'de> for &mut ConfigReferences {
+    type Value = ();
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a configuration value")
+    }
+
+    fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<(), M::Error> {
+        while let Some(key) = map.next_key::<String>()? {
+            self.0.push(key);
+            map.next_value_seed(&mut *self)?;
+        }
+        Ok(())
+    }
+
+    fn visit_seq<S: SeqAccess<'de>>(self, mut seq: S) -> Result<(), S::Error> {
+        while seq.next_element_seed(&mut *self)?.is_some() {}
+        Ok(())
+    }
+
+    fn visit_str<E>(self, value: &str) -> Result<(), E> {
+        self.0.push(value.to_owned());
+        Ok(())
+    }
+
+    fn visit_unit<E>(self) -> Result<(), E> {
+        Ok(())
+    }
+    fn visit_bool<E>(self, _: bool) -> Result<(), E> {
+        Ok(())
+    }
+    fn visit_i64<E>(self, _: i64) -> Result<(), E> {
+        Ok(())
+    }
+    fn visit_u64<E>(self, _: u64) -> Result<(), E> {
+        Ok(())
+    }
+    fn visit_i128<E>(self, _: i128) -> Result<(), E> {
+        Ok(())
+    }
+    fn visit_u128<E>(self, _: u128) -> Result<(), E> {
+        Ok(())
+    }
+    fn visit_f64<E>(self, _: f64) -> Result<(), E> {
+        Ok(())
+    }
+}
+
 pub fn cleanup(stable: &Path) -> Result<()> {
     let base = root()?;
     let candidates = fs::read_dir(&base)?.collect::<std::io::Result<Vec<_>>>()?;
@@ -269,12 +358,15 @@ pub fn cleanup(stable: &Path) -> Result<()> {
             .map(|f| home.join(f)),
         );
     }
-    let mut settings = String::new();
-    for file in paths {
-        if file.try_exists()? {
-            settings.push_str(&fs::read_to_string(file)?);
-        }
-    }
+    cleanup_candidates(stable, candidates, paths)
+}
+
+fn cleanup_candidates(
+    stable: &Path,
+    candidates: Vec<fs::DirEntry>,
+    paths: BTreeSet<PathBuf>,
+) -> Result<()> {
+    let settings = ConfigReferences::load(paths)?;
     let current = fingerprint(stable)?;
     for entry in candidates {
         let path = entry.path();
@@ -298,6 +390,128 @@ pub fn cleanup(stable: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn package(base: &Path, name: &str) -> PathBuf {
+        let dir = base.join(name);
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("plugin.json"), "{}").unwrap();
+        dir
+    }
+
+    fn cleanup_in(base: &Path) -> Result<()> {
+        cleanup_candidates(
+            &base.join("marketplace"),
+            fs::read_dir(base)?.collect::<std::io::Result<_>>()?,
+            ["settings.json", "known_marketplaces.json", "config.toml"]
+                .map(|name| base.join(name))
+                .into(),
+        )
+    }
+
+    #[test]
+    fn cleanup_keeps_decoded_references_and_raw_comments() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        let stable = package(base, "marketplace");
+        let kept = (1..=6)
+            .map(|n| package(base, &format!("plugin-0.{n}.0")))
+            .collect::<Vec<_>>();
+        let obsolete = package(base, "plugin-0.7.0");
+        fs::write(
+            base.join("settings.json"),
+            r#"{"nested":[{"plugin\u002d0.1.0":["/tmp/plugin-\u0030.2.0"]}],
+                "plain":"plugin-0.3.0", "options":[true,null,1,-1,0.5]}"#,
+        )
+        .unwrap();
+        fs::write(
+            base.join("config.toml"),
+            r#"[[nested]]
+            data = { "plugin\u002D0.4.0" = ["/tmp/plugin-0.\u0035.0"] }
+            created = 2026-12-21
+            # plugin-0.6.0"#,
+        )
+        .unwrap();
+
+        cleanup_in(base).unwrap();
+        assert!(!obsolete.exists());
+        for copy in kept {
+            assert!(same_package(&copy, &stable), "lost {}", copy.display());
+        }
+    }
+
+    #[test]
+    fn cleanup_checks_every_duplicate_json_member() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        let stable = package(base, "marketplace");
+        let copy = package(base, "plugin-0.4.0");
+        fs::write(
+            base.join("known_marketplaces.json"),
+            r#"{"nested":{"path":"plugin\u002d0.4.0","path":"other"}}"#,
+        )
+        .unwrap();
+        cleanup_in(base).unwrap();
+        assert!(same_package(&copy, &stable));
+    }
+
+    #[test]
+    fn cleanup_preflights_every_file_without_disclosing_contents() {
+        for (name, contents) in [
+            ("settings.json", Some(r#"{"key": "secret"} trailing"#)),
+            ("config.toml", Some("key = secret")),
+            ("known_marketplaces.json", None),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let base = dir.path();
+            let stable = package(base, "marketplace");
+            let first = package(base, "plugin-0.4.0");
+            let second = package(base, "plugin-0.5.0");
+            fs::write(base.join("config.toml"), "enabled = true").unwrap();
+            if let Some(contents) = contents {
+                fs::write(base.join(name), contents).unwrap();
+            } else {
+                fs::create_dir(base.join(name)).unwrap();
+            }
+
+            let error = cleanup_in(base).unwrap_err();
+            assert!(!format!("{error:#}").contains("secret"));
+            assert!(same_package(&first, &stable));
+            assert!(same_package(&second, &stable));
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn cleanup_stops_for_a_dangling_settings_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        let stable = package(base, "marketplace");
+        let copy = package(base, "plugin-0.4.0");
+        std::os::unix::fs::symlink(base.join("missing"), base.join("config.toml")).unwrap();
+        assert!(cleanup_in(base).is_err());
+        assert!(same_package(&copy, &stable));
+    }
+
+    #[test]
+    fn cleanup_skips_modified_and_linked_copies_with_missing_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        package(base, "marketplace");
+        let obsolete = package(base, "plugin-0.4.0");
+        let modified = package(base, "plugin-0.5.0");
+        fs::write(modified.join("plugin.json"), "custom").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(base.join("marketplace"), base.join("plugin-0.6.0")).unwrap();
+
+        cleanup_in(base).unwrap();
+        assert!(!obsolete.exists());
+        assert_eq!(
+            fs::read_to_string(modified.join("plugin.json")).unwrap(),
+            "custom"
+        );
+        #[cfg(unix)]
+        assert!(base.join("plugin-0.6.0").is_symlink());
+    }
 
     #[test]
     fn codex_migration_preserves_comments_and_other_sources() {

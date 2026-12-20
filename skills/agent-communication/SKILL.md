@@ -119,7 +119,9 @@ skills and evidence of your own workspace. Contribute analysis and a concrete
 recommendation. A discussion alone does not authorize edits. If a substantive
 question remains, run `agent-mesh --json follow-up RECEIVED_ID 'Analysis and question'`.
 Otherwise close with `agent-mesh --json reply RECEIVED_ID 'Conclusion and unresolved points'`.
-Use the latest received ID, not a new repo lookup. Avoid repetitive rounds.
+Use the latest received ID, not a new repo lookup. If the original managed
+runtime has stopped, follow-up leaves the turn unanswered. Report the failure
+without redirecting the discussion to another session. Avoid repetitive rounds.
 Summarize agreements, disagreements and open decisions for the user. Report
 a pending discussion as pending until a response arrives.
 
@@ -143,7 +145,9 @@ a pending discussion as pending until a response arrives.
    A submitted task is awaiting pickup. Verify the result before relying on it.
    If delivery is uncertain, check with the peer before resending.
 5. Use `agent-mesh broadcast 'notice'` only for messages intended for all other local
-   sessions. Keep secrets and credentials out of messages.
+   sessions. Replies and broadcasts alone do not trigger an active wake. Check
+   `replies` or `inbox --peek` when waiting for a result. Keep secrets and
+   credentials out of messages.
 
 ## Receive
 

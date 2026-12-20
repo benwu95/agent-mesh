@@ -36,6 +36,7 @@
 Stored `config:` bindings must fail when removed so a built-in command cannot take over.
 
 ## Pitfalls
+- A reply or broadcast alone cannot authorize an active adapter. Keep passive notices and inbox reads separate from the wake query.
 - Only send, delegate and discuss messages start peer turns. Answering replies can create loops.
 - ACP cancels permission requests. Keep the 1 MiB frame cap separate from the 65,536-byte reply limit.
 <!-- prospec:auto-end -->
