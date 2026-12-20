@@ -24,11 +24,26 @@ pub async fn inspect(home: &Path, doctor: bool) -> Result<Value> {
     Ok(result)
 }
 
-fn ask(label: &str, default: &str) -> Result<String> {
-    eprint!("{label} [{default}] ");
+fn ask(question: &str, hint: &str, default: &str) -> Result<String> {
+    let terminal = io::stderr().is_terminal();
+    let color = terminal
+        && std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty())
+        && std::env::var_os("TERM").is_none_or(|v| v != "dumb");
+    let (accent, reset) = if color {
+        ("\x1b[1;36m", "\x1b[0m")
+    } else {
+        ("", "")
+    };
+    eprintln!("\n{accent}? {question}{reset}");
+    eprintln!("  {hint}");
+    eprint!("  [Enter for {default}] {accent}>{reset} ");
     io::stderr().flush()?;
     let mut line = String::new();
-    ensure!(io::stdin().read_line(&mut line)? > 0, "setup canceled");
+    let read = io::stdin().read_line(&mut line)?;
+    if !terminal {
+        eprintln!();
+    }
+    ensure!(read > 0, "setup canceled");
     Ok(if line.trim().is_empty() {
         default.into()
     } else {
@@ -36,13 +51,14 @@ fn ask(label: &str, default: &str) -> Result<String> {
     })
 }
 
-fn choose(label: &str, default: &str, choices: &[&str]) -> Result<String> {
+fn choose(question: &str, default: &str, choices: &[&str], help: &str) -> Result<String> {
+    let hint = format!("{}\n  {help}", choices.join(" / "));
     loop {
-        let value = ask(&format!("{label} ({})", choices.join("/")), default)?;
+        let value = ask(question, &hint, default)?;
         if choices.contains(&value.as_str()) {
             return Ok(value);
         }
-        eprintln!("Choose one of {}", choices.join(", "));
+        eprintln!("  ! Choose one of {}", choices.join(", "));
     }
 }
 
@@ -71,23 +87,21 @@ pub fn setup(
     );
     let available = integrations::detect();
     let mut install = Vec::new();
-    if let Some(bundle) = &bundle {
-        eprintln!(
-            "Agent Mesh {}\nCLI     {}\nConfig  {}",
-            env!("CARGO_PKG_VERSION"),
-            bundle.binary.display(),
-            path.display()
-        );
+    if installer {
+        eprintln!("\nAgent Mesh {}  /  Setup", env!("CARGO_PKG_VERSION"));
         if available.is_empty() {
-            eprintln!("No supported CLI detected. Skipping plugins.");
+            eprintln!("  No supported CLI detected. Skipping plugins.");
         }
     }
     if (interactive || installer) && !available.is_empty() {
-        eprintln!("Detected CLIs: {}", available.join(", "));
+        let hint = format!(
+            "Detected  {}\n  Type all, none, or names separated by spaces.",
+            available.join(", ")
+        );
         let default = if installer { "all" } else { "none" };
         loop {
             let choice = if interactive {
-                ask("Plugins (all, none, or space-separated CLI names)", default)?
+                ask("Which agents should get the plugin?", &hint, default)?
             } else {
                 default.to_owned()
             };
@@ -99,7 +113,7 @@ pub fn setup(
             match integrations::run(true, false, &install, false, None) {
                 Ok(_) => break,
                 Err(error) if interactive => {
-                    eprintln!("{error}");
+                    eprintln!("  ! {error}");
                     install.clear();
                 }
                 Err(error) => return Err(error),
@@ -107,31 +121,40 @@ pub fn setup(
         }
     }
     let advanced = interactive
-        && (!installer || choose("Setup", "quick", &["quick", "advanced"])? == "advanced");
-    for (section, key, option, default, label, choices) in [
+        && (!installer
+            || choose(
+                "Which setup mode do you want?",
+                "quick",
+                &["quick", "advanced"],
+                "Quick keeps current settings or uses defaults. Advanced lets you edit them.",
+            )? == "advanced");
+    for (section, key, option, default, question, choices, help) in [
         (
             "discovery",
             "scope",
             scope,
             "scope",
-            "Discovery (remote allows configured A2A peers)",
+            "Which sessions should be discoverable?",
             &["workspace", "local", "remote"],
+            "Choose the current workspace, this machine, or configured A2A peers.",
         ),
         (
             "notifications",
             "mode",
             mode,
             "notifications",
-            "Notifications (autonomous can start paid turns)",
+            "How should agents receive messages?",
             &["passive", "notify", "autonomous"],
+            "Autonomous mode can start paid turns.",
         ),
         (
             "daemon",
             "startup",
             startup,
             "startup",
-            "Start daemon",
+            "When should the daemon start?",
             &["on-demand", "login", "manual"],
+            "Start on first use, at sign-in, or only when started manually.",
         ),
     ] {
         let current = old[default]
@@ -139,7 +162,7 @@ pub fn setup(
             .context("missing configuration default")?;
         let selected = match option {
             Some(v) => v.to_owned(),
-            None if advanced => choose(label, current, choices)?,
+            None if advanced => choose(question, current, choices, help)?,
             None if installer => current.to_owned(),
             None => continue,
         };
@@ -160,27 +183,36 @@ pub fn setup(
     let updated = doc.to_string();
     let settings = Providers::parse(&updated)?.summary();
     if interactive || installer {
-        if let Some(bundle) = &bundle
-            && !install.is_empty()
-        {
-            eprintln!("Source  {}", bundle.plugins.display());
-        }
-        eprintln!(
-            "Plugins: {}\nDiscovery: {}   Notifications: {}   Startup: {}",
-            if install.is_empty() {
+        eprintln!("\nSetup summary");
+        let row = |label: &str, value: &str| eprintln!("  {label:<15}{value}");
+        row(
+            "Plugins",
+            &if install.is_empty() {
                 "none".into()
             } else {
                 install.join(", ")
             },
-            settings["scope"].as_str().unwrap_or_default(),
-            settings["notifications"].as_str().unwrap_or_default(),
-            settings["startup"].as_str().unwrap_or_default()
         );
+        for (label, key) in [
+            ("Discovery", "scope"),
+            ("Notifications", "notifications"),
+            ("Startup", "startup"),
+        ] {
+            row(label, settings[key].as_str().unwrap_or_default());
+        }
+        if let Some(bundle) = &bundle {
+            eprintln!();
+            row("CLI", &bundle.binary.to_string_lossy());
+            row("Config", &path.to_string_lossy());
+            if !install.is_empty() {
+                row("Plugin source", &bundle.plugins.to_string_lossy());
+            }
+        }
     }
     let apply = yes
         || (interactive
             && matches!(
-                ask("Apply these changes? (yes/no)", "no")?
+                ask("Apply these changes?", "yes / no", "no")?
                     .to_ascii_lowercase()
                     .as_str(),
                 "yes" | "y"
@@ -229,7 +261,7 @@ pub fn setup(
             bundle.finish(&install);
         }
     } else if installer {
-        eprintln!("Canceled. No changes applied.");
+        eprintln!("\nCanceled. No changes applied.");
     }
     Ok(
         json!({"applied":apply,"config":path,"settings":settings,"plugins":install,

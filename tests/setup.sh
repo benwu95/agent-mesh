@@ -34,10 +34,23 @@ subprocess.run(["sh", "install.sh", "--local"], stdin=slave,
 }
 
 printf '\n\nno\n' | wizard > "$tmp/transcript"
+grep -Fx '? Which agents should get the plugin?' "$tmp/transcript"
+grep -Fx '? Which setup mode do you want?' "$tmp/transcript"
+grep -Fx '? Apply these changes?' "$tmp/transcript"
+test "$(grep -c '^? ' "$tmp/transcript")" -eq 3
+for default in all quick no; do
+    grep -F "  [Enter for $default] > " "$tmp/transcript" >/dev/null
+done
+if grep -F "$(printf '\033')" "$tmp/transcript"; then exit 1; fi
 grep -F 'Canceled' "$tmp/transcript"
 test ! -e "$cli" && test ! -e "$config" && test ! -e "$plugin" && test ! -e "$HOME/calls" || exit 1
 
 printf 'missing\ncodex\nadvanced\nbad\nlocal\npassive\nlogin\nyes\n' | wizard > "$tmp/transcript"
+test "$(grep -c '^? ' "$tmp/transcript")" -eq 8
+grep -Fx '  Plugins        codex' "$tmp/transcript"
+grep -Fx '  Discovery      local' "$tmp/transcript"
+grep -Fx '  Notifications  passive' "$tmp/transcript"
+grep -Fx '  Startup        login' "$tmp/transcript"
 grep -F 'unsupported or missing CLI' "$tmp/transcript"
 grep -F 'Choose one of workspace, local, remote' "$tmp/transcript"
 cmp target/release/agent-mesh "$cli"
@@ -56,7 +69,8 @@ printf '\n\ny\n' | wizard > "$tmp/transcript"
 grep -F 'claude plugin install agent-mesh --marketplace' "$HOME/calls" | grep -F "plugin-${version#agent-mesh }"
 cmp "$config" "$tmp/saved"
 test "$(wc -l < "$HOME/calls")" -eq 5
-sh install.sh --yes --local </dev/null
+sh install.sh --yes --local </dev/null 2>"$tmp/transcript"
+if grep -E '^\? |\[Enter for ' "$tmp/transcript"; then exit 1; fi
 test "$(wc -l < "$HOME/calls")" -eq 8
 mkdir "$tmp/release"
 cp target/release/agent-mesh "$tmp/release/"

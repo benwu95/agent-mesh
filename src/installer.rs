@@ -61,7 +61,7 @@ impl Installer {
         }
         fs::rename(&self.staged, &self.binary)?;
         eprintln!(
-            "Installed agent-mesh {} at {}",
+            "\nInstalled agent-mesh {} at {}",
             env!("CARGO_PKG_VERSION"),
             self.binary.display()
         );
@@ -70,23 +70,24 @@ impl Installer {
 
     pub fn finish(&self, plugins: &[String]) {
         if !plugins.is_empty() {
+            eprintln!("\nNext steps");
             eprintln!(
-                "Restart {} and review plugin permissions.",
+                "  Restart {} and review plugin permissions.",
                 plugins.join(", ")
             );
             if plugins.iter().any(|p| p == "codex") {
-                eprintln!("In Codex, check /hooks.");
+                eprintln!("  In Codex, check /hooks.");
             }
-            eprintln!(
-                "Check sessions with ~/.local/bin/agent-mesh list --all --skill agent-communication"
-            );
+            eprintln!("  Check registered sessions with");
+            eprintln!("    ~/.local/bin/agent-mesh list --all --skill agent-communication");
         }
         if !env::split_paths(&env::var_os("PATH").unwrap_or_default())
             .any(|p| p.join("agent-mesh") == self.binary)
         {
             eprintln!(
-                r#"To use agent-mesh by name, add this to your shell profile:
-export PATH="$HOME/.local/bin:$PATH""#
+                r#"
+To use agent-mesh by name, add this to your shell profile
+  export PATH="$HOME/.local/bin:$PATH""#
             );
         }
     }

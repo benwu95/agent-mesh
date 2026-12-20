@@ -492,7 +492,7 @@ pub async fn run() -> Result<()> {
             )
         {
             if result["restart_required"] == true {
-                eprintln!("Restart the running daemon after outstanding tasks finish.");
+                eprintln!("\nNote  Restart the running daemon after outstanding tasks finish.");
             }
             return Ok(());
         }
