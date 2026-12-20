@@ -4,7 +4,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $zip = Join-Path $root 'target/release/agent-mesh-x86_64-pc-windows-msvc.zip'
 $work = Join-Path ([IO.Path]::GetTempPath()) "mesh test $([guid]::NewGuid())"
 $stage = Join-Path $work 'package'
-$saved = $env:LOCALAPPDATA, $env:Path, $env:AGENT_HOME, $env:USERPROFILE, $env:AGENT_ID, $env:AGENT_MESH_WAKE
+$saved = $env:LOCALAPPDATA, $env:Path, $env:AGENT_HOME, $env:USERPROFILE, $env:AGENT_ID, $env:AGENT_MESH_WAKE, $env:CLAUDE_CONFIG_DIR, $env:CODEX_HOME
 function Test-StartHook($command, $name) {
     $info = [Diagnostics.ProcessStartInfo]::new()
     $info.UseShellExecute = $false
@@ -32,6 +32,8 @@ try {
     $installer = Join-Path $stage 'install-local.ps1'
     $env:LOCALAPPDATA = Join-Path $work 'Local AppData'
     $env:AGENT_HOME = Join-Path $work 'home'
+    $env:CLAUDE_CONFIG_DIR = Join-Path $work 'claude config'
+    $env:CODEX_HOME = Join-Path $work 'codex config'
     $dir = Join-Path $env:LOCALAPPDATA 'Programs\agent-mesh'
     $exe = Join-Path $dir 'agent-mesh.exe'
     $checker = Join-Path $stage 'SHA256SUMS'
@@ -57,9 +59,14 @@ fn main() {
     assert!(!args.iter().any(|v| v=="remove" || v=="uninstall"));
     let legacy = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap())
         .join("Programs/agent-mesh/plugin-0.4.0");
-    let path = legacy.to_string_lossy().replace('\\', "/");
+    let codex=args[0].ends_with("codex.exe");
+    let file=if codex {std::path::PathBuf::from(std::env::var_os("CODEX_HOME").unwrap()).join("config.toml")}
+        else {std::path::PathBuf::from(std::env::var_os("CLAUDE_CONFIG_DIR").unwrap()).join("plugins/known_marketplaces.json")};
+    let settings=std::fs::read_to_string(file).unwrap_or_default();
+    let current=if settings.contains("plugin-0.4.0"){legacy.clone()}else{legacy.with_file_name("marketplace")};
+    let path=current.to_string_lossy().replace('\\', "/");
     if args[2] == "marketplace" && args[3] == "list" {
-        match (args[0].ends_with("codex.exe"), legacy.exists()) {
+        match (codex, !settings.is_empty()) {
             (true,true) => println!(r#"{{"marketplaces":[{{"name":"agent-mesh","marketplaceSource":{{"sourceType":"local","source":"{path}"}}}}]}}"#),
             (true,false) => println!("{{\"marketplaces\":[]}}"),
             (false,true) => println!(r#"[{{"name":"agent-mesh","source":"directory","path":"{path}"}}]"#),
@@ -81,11 +88,20 @@ fn main() {
     & $installer -SessionPathOnly
     $legacy = Join-Path $dir 'plugin-0.4.0'
     Move-Item -LiteralPath (Join-Path $dir 'marketplace') -Destination $legacy
-    [IO.File]::WriteAllText((Join-Path $legacy 'README.md'), 'old source')
+    $legacyPath = $legacy.Replace('\', '/')
+    $known = Join-Path $env:CLAUDE_CONFIG_DIR 'plugins/known_marketplaces.json'
+    $config = Join-Path $env:CODEX_HOME 'config.toml'
+    [IO.Directory]::CreateDirectory((Split-Path -Parent $known)) | Out-Null
+    [IO.Directory]::CreateDirectory($env:CODEX_HOME) | Out-Null
+    [IO.File]::WriteAllText($known, (@{'agent-mesh'=@{source=@{source='directory';path=$legacyPath};installLocation=$legacyPath}} | ConvertTo-Json -Depth 4))
+    [IO.File]::WriteAllText($config, "[marketplaces.agent-mesh]`nsource_type='local'`nsource='$legacyPath'`n")
     [IO.File]::AppendAllText($exe, 'previous build')
     & $installer -SessionPathOnly
     if ((Get-FileHash -LiteralPath $exe).Hash -ne (Get-FileHash -LiteralPath (Join-Path $stage 'agent-mesh.exe')).Hash) { throw 'Upgrade failed' }
-    if ((Get-FileHash -LiteralPath (Join-Path $legacy 'README.md')).Hash -ne (Get-FileHash -LiteralPath (Join-Path $stage 'plugin/README.md')).Hash) { throw 'Legacy marketplace upgrade failed' }
+    if (Test-Path -LiteralPath $legacy) { throw 'Legacy marketplace was not cleaned up' }
+    foreach ($registration in $known, $config) {
+        if ([IO.File]::ReadAllText($registration).Contains('plugin-0.4.0')) { throw 'Legacy registration still active' }
+    }
     $preview = & $exe --json install --all | ConvertFrom-Json
     if ($LASTEXITCODE -or $preview.providers.Count -ne 3 -or $preview.applied) { throw 'Windows provider preview failed' }
     $plugin = Join-Path $dir 'marketplace'
@@ -124,6 +140,6 @@ fn main() {
     }
     if ([IO.File]::ReadAllText($exe) -ne 'existing user file') { throw 'Unrelated file was changed' }
 } finally {
-    $env:LOCALAPPDATA, $env:Path, $env:AGENT_HOME, $env:USERPROFILE, $env:AGENT_ID, $env:AGENT_MESH_WAKE = $saved
+    $env:LOCALAPPDATA, $env:Path, $env:AGENT_HOME, $env:USERPROFILE, $env:AGENT_ID, $env:AGENT_MESH_WAKE, $env:CLAUDE_CONFIG_DIR, $env:CODEX_HOME = $saved
     if ([IO.Directory]::Exists($work)) { [IO.Directory]::Delete($work, $true) }
 }

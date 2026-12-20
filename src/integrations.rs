@@ -1,9 +1,12 @@
-use crate::marketplace::{self, Publication};
+use crate::{
+    marketplace::{self, Publication},
+    migration::{self, Edit},
+};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{
     env,
-    path::{Path, PathBuf},
+    path::Path,
     process::{Command, Stdio},
 };
 
@@ -220,10 +223,9 @@ fn execute(
 
     let mut commands = Vec::new();
     let _lock = bundled.map(|_| marketplace::lock()).transpose()?;
-    let mut destinations = Vec::<PathBuf>::new();
-    if bundled.is_some() {
-        destinations.push(PathBuf::from(marketplace));
-    }
+    let stable = Path::new(marketplace);
+    let mut edits = Vec::new();
+    let mut migrated = Vec::new();
     for provider in providers {
         if install
             && yes
@@ -239,13 +241,19 @@ fn execute(
                         path.display()
                     );
                     let directory = marketplace::canonical(path)?;
-                    if !destinations.iter().any(|d| {
-                        d == path
-                            || marketplace::canonical(d)
-                                .as_ref()
-                                .is_ok_and(|p| p == &directory)
-                    }) {
-                        destinations.push(directory);
+                    let base = marketplace::canonical(&marketplace::root()?)?;
+                    let target = base.join("marketplace");
+                    if directory != target {
+                        ensure!(
+                            directory.parent() == Some(base.as_path())
+                                && migration::legacy(&directory)
+                                && marketplace::version(&directory)?
+                                    <= semver::Version::parse(env!("CARGO_PKG_VERSION"))?,
+                            "refusing to change unrelated or newer marketplace {}",
+                            path.display()
+                        );
+                        edits.extend(Edit::plan(provider, path, &target)?);
+                        migrated.push(provider);
                     }
                 } else {
                     ensure!(
@@ -318,13 +326,13 @@ fn execute(
         }
     }
     if yes {
-        let mut publications = Vec::new();
-        if let Some(source) = bundled {
-            for dest in destinations {
-                publications.push(Publication::prepare(source, &dest)?);
-            }
-            for entry in &mut publications {
-                entry.publish()?;
+        let mut publication = bundled
+            .map(|src| Publication::prepare(src, stable))
+            .transpose()?;
+        if let Some(entry) = &mut publication {
+            entry.publish()?;
+            for edit in &mut edits {
+                edit.apply()?;
             }
         }
         for (i, args) in commands.iter().enumerate() {
@@ -338,8 +346,22 @@ fn execute(
                 "{args:?} failed ({status}) after {i} successful commands"
             );
         }
-        for entry in publications {
+        if let Some(entry) = publication {
+            for provider in migrated {
+                let info = registered(provider)?.context("missing marketplace after migration")?;
+                let current = local_path(&info).context("expected a local marketplace")?;
+                ensure!(
+                    marketplace::canonical(current)? == marketplace::canonical(stable)?,
+                    "{provider} did not switch to the new marketplace"
+                );
+            }
+            for edit in edits {
+                edit.commit();
+            }
             entry.commit();
+            if let Err(e) = migration::cleanup(stable) {
+                eprintln!("Skipped legacy marketplace cleanup ({e})");
+            }
         }
     }
     Ok(json!({

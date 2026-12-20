@@ -37,7 +37,7 @@ pub fn canonical(path: &Path) -> std::io::Result<PathBuf> {
     path.canonicalize()
 }
 
-fn version(path: &Path) -> Result<Version> {
+pub fn version(path: &Path) -> Result<Version> {
     let manifest: Value =
         serde_json::from_slice(&fs::read(path.join(".claude-plugin/plugin.json"))?)?;
     ensure!(manifest["name"] == "agent-mesh", "not an Agent Mesh plugin");
@@ -95,20 +95,9 @@ pub struct Publication {
 impl Publication {
     pub fn prepare(source: &Path, target: &Path) -> Result<Self> {
         let base = root()?;
-        let name = target
-            .file_name()
-            .and_then(|n| n.to_str())
-            .context("missing marketplace directory")?;
-        let legacy = name
-            .strip_prefix("plugin-")
-            .and_then(|v| Version::parse(v).ok());
         ensure!(
-            (name == "marketplace" || legacy.is_some())
-                && !target.is_symlink()
-                && canonical(target.parent().context("missing marketplace parent")?)?
-                    == canonical(&base)?,
-            "refusing to change unrelated marketplace {}",
-            target.display()
+            target == base.join("marketplace") && !target.is_symlink(),
+            "invalid marketplace destination"
         );
         let incoming = version(source)?;
         ensure!(

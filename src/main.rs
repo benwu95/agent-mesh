@@ -10,6 +10,7 @@ mod ipc;
 mod login;
 mod manage;
 mod marketplace;
+mod migration;
 mod presence;
 mod processes;
 mod remote;

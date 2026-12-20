@@ -72,6 +72,12 @@ case $(uname -s) in
 esac
 grep -F '/.local/bin/agent-mesh' "$unit"
 cp "$config" "$tmp/saved"
+export CODEX_HOME="$HOME/.codex"
+mkdir -p "$CODEX_HOME"
+referenced="$HOME/.local/share/agent-mesh/plugin-0.4.0"
+cp -R "$plugin" "$referenced"
+printf '[marketplaces.other]\nsource = "%s"\n' "$referenced" > "$CODEX_HOME/config.toml"
+ln -s "$referenced" "$HOME/.local/share/agent-mesh/plugin-0.3.0"
 printf '\n\ny\n' | wizard > "$tmp/transcript"
 grep -F 'claude plugin install agent-mesh --marketplace' "$HOME/calls" | grep -F "/agent-mesh/marketplace"
 cmp "$config" "$tmp/saved"
@@ -79,6 +85,8 @@ test "$(wc -l < "$HOME/calls")" -eq 5
 sh install.sh --yes --local </dev/null 2>"$tmp/transcript"
 if grep -E '^\? |\[Enter for ' "$tmp/transcript"; then exit 1; fi
 test "$(wc -l < "$HOME/calls")" -eq 8
+test -d "$referenced"
+test -L "$HOME/.local/share/agent-mesh/plugin-0.3.0"
 printf 'older cli' > "$cli"
 printf 'older source' > "$plugin/README.md"
 if PLUGIN_FAIL=1 sh install.sh --local --yes </dev/null 2>"$tmp/transcript"; then exit 1; fi

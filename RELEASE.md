@@ -51,13 +51,13 @@ Windows 升級時，等待進行中的任務結束，關閉使用中的 Agent �
 | macOS / Linux 安裝包 | 新版解壓目錄執行 `sh install-local.sh`，可在後方指定平台名稱 |
 | Windows ZIP | 新版解壓目錄執行 `.\install-local.ps1` |
 
-新安裝將 marketplace 維持在固定目錄。macOS / Linux 使用 `~/.local/share/agent-mesh/marketplace`，Windows 使用 `%LOCALAPPDATA%\Programs\agent-mesh\marketplace`。舊版已登記的 `plugin-<版本>` 目錄會原地更新。名稱中的舊版本只代表最初的註冊路徑，實際版本請用 `claude plugin list --json`、`codex plugin list` 或 `agy plugin list --json` 查看。若多個平台共用來源目錄，建議一起升級。
+新安裝將 marketplace 維持在固定目錄。macOS / Linux 使用 `~/.local/share/agent-mesh/marketplace`，Windows 使用 `%LOCALAPPDATA%\Programs\agent-mesh\marketplace`。從 0.5.2 開始，安裝器會將所選平台的使用者層級登記從同一安裝目錄的 `plugin-<版本>` 遷移至 `marketplace`。安裝器只會修改相符的 Claude Code 和 Codex 來源欄位，並用原生 CLI 核對遷移結果。確認更新成功後，只清理在已檢查設定中沒有引用、內容與目前套件或已知發行版本完全一致的舊目錄。自訂檔案、無法比對的版本、符號連結及平台快取都會保留。實際版本請用 `claude plugin list --json`、`codex plugin list` 或 `agy plugin list --json` 查看。若多個平台共用來源目錄，建議一起升級。
 
 ### GitHub marketplace
 
 若是直接從 `benwu95/agent-mesh` 安裝 Plugin，先以新版 `sh install.sh --cli-only` 更新共用 CLI。再用 `agent-mesh install claude codex agy --yes` 更新所需的平台。Claude Code 會更新 marketplace 與使用者層級的 Plugin，Codex 會更新 Git snapshot 再套用 Plugin。agy 透過原生 install 更新。自訂本機 marketplace 請先更新該來源，再以 `agent-mesh install claude codex --source PATH --yes` 指定同一路徑。
 
-同名 marketplace 指向其他來源時，安裝器會停止。請核對 `claude plugin marketplace list --json` 或 `codex plugin marketplace list --json`，沿用原本來源。若原生更新指令失敗，安裝器會還原受管理的本機來源，保留舊 CLI。各平台自行管理快取，已成功更新的平台可能保留新版。排除失敗原因後可重跑相同升級指令。
+同名 marketplace 指向其他來源時，安裝器會停止。請核對 `claude plugin marketplace list --json` 或 `codex plugin marketplace list --json`，沿用原本來源。若原生更新指令失敗，安裝器會嘗試還原來源登記和受管理的本機目錄，保留舊 CLI。各平台自行管理快取，已成功更新的平台可能保留新版。排除失敗原因後可重跑相同升級指令。
 
 ### 驗證與回復
 

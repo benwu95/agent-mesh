@@ -1,5 +1,5 @@
 {
   "name": "agent-mesh",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Connect agent sessions, delegate work and reply through the agent-mesh CLI."
 }

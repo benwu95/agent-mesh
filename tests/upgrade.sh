@@ -29,15 +29,39 @@ printf '[notifications]\nmode = "passive"\n' > "$AGENT_HOME/config.toml"
 chmod 600 "$AGENT_HOME/config.toml"
 cp "$AGENT_HOME/config.toml" "$tmp/config"
 version=$(target/release/agent-mesh --version | cut -d ' ' -f2)
-for pass in upgrade repeat; do
+stable="$HOME/.local/share/agent-mesh/marketplace"
+unused="$HOME/.local/share/agent-mesh/plugin-0.5.0"
+sh scripts/package.sh "$unused"
+mkdir "$tmp/fail"
+export REAL_CODEX
+REAL_CODEX=$(command -v codex)
+cat > "$tmp/fail/codex" <<'MOCK'
+#!/bin/sh
+if [ "$1 $2" = 'plugin add' ]; then exit 73; fi
+exec "$REAL_CODEX" "$@"
+MOCK
+chmod +x "$tmp/fail/codex"
+for pass in rollback upgrade repeat; do
     stage=$(mktemp -d "$HOME/.local/bin/.agent-mesh.XXXXXXXX")
     cp target/release/agent-mesh "$stage/"
     sh scripts/package.sh "$stage/plugin"
+    if [ "$pass" = rollback ]; then
+        if PATH="$tmp/fail:$PATH" "$stage/agent-mesh" setup --installer --yes 2>"$tmp/failure"; then exit 1; fi
+        grep -F '73' "$tmp/failure" >/dev/null
+        claude plugin marketplace list --json | diff -u "$tmp/claude-before" -
+        codex plugin marketplace list --json | diff -u "$tmp/codex-before" -
+        test ! -e "$stable"
+        test -d "$unused"
+        echo 'Marketplace rollback checks passed'
+        continue
+    fi
     "$stage/agent-mesh" setup --installer --yes
     cmp "$tmp/config" "$AGENT_HOME/config.toml"
-    claude plugin marketplace list --json | cmp "$tmp/claude-before" -
-    codex plugin marketplace list --json | cmp "$tmp/codex-before" -
-    for root in "$legacy" "$CLAUDE_CONFIG_DIR/plugins/cache/agent-mesh/agent-mesh/$version" \
+    claude plugin marketplace list --json | grep -F '/agent-mesh/marketplace"' >/dev/null
+    codex plugin marketplace list --json | grep -F '/agent-mesh/marketplace"' >/dev/null
+    grep -F 'previous release' "$legacy/skills/agent-communication/SKILL.md" >/dev/null
+    test ! -e "$unused"
+    for root in "$stable" "$CLAUDE_CONFIG_DIR/plugins/cache/agent-mesh/agent-mesh/$version" \
         "$CODEX_HOME/plugins/cache/agent-mesh/agent-mesh/$version" "$HOME/.gemini/config/plugins/agent-mesh"; do
         for item in skills/agent-communication/SKILL.md integrations/claude.json integrations/codex.json hooks.json bin/agent-mesh; do
             cmp "$root/$item" "$item"
@@ -61,7 +85,7 @@ for url in https://github.com/benwu95/agent-mesh.git git@github.com:benwu95/agen
 done
 cli="$HOME/.local/bin/agent-mesh"
 "$cli" install claude codex --yes
-cp -R "$legacy/." "$remote/"
+cp -R "$stable/." "$remote/"
 git -C "$remote" add .
 git -C "$remote" -c user.name=fixture -c user.email=test@example.org commit -qm next
 "$cli" install claude codex --yes

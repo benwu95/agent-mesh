@@ -326,7 +326,7 @@ cargo test --locked
 
 ### CLI 安裝與背景服務
 
-在 macOS 或 glibc Linux（arm64、x86_64），`sh install.sh` 預設從 GitHub Release 下載對應版本，即使在 repo 內也一樣。安裝程式會核對 SHA256SUMS 與版本，下載失敗時保留現有 CLI。開發者在原始碼目錄執行 `sh install.sh --local`，用 Cargo 依 Cargo.lock 建置，目前版本無須先發布。首次建置可能需要下載 Rust 相依套件。兩種方式都會將 CLI 安裝到 `~/.local/bin/agent-mesh`，並將選用的 Plugin 來源保留在 `~/.local/share/agent-mesh/marketplace`。舊版已登記的 `plugin-<版本>` 目錄會在原位更新。請保留這些目錄供 marketplace 使用。
+在 macOS 或 glibc Linux（arm64、x86_64），`sh install.sh` 預設從 GitHub Release 下載對應版本，即使在 repo 內也一樣。安裝程式會核對 SHA256SUMS 與版本，下載失敗時保留現有 CLI。開發者在原始碼目錄執行 `sh install.sh --local`，用 Cargo 依 Cargo.lock 建置，目前版本無須先發布。首次建置可能需要下載 Rust 相依套件。兩種方式都會將 CLI 安裝到 `~/.local/bin/agent-mesh`，並將選用的 Plugin 來源保留在 `~/.local/share/agent-mesh/marketplace`。0.5.2 起，安裝器會將所選平台的舊版本化來源遷移至此固定目錄。未選平台仍在使用或內容無法核對的舊目錄會保留。平台自行管理的版本化快取不受影響。
 
 第一次連線會按需啟動本機 daemon，閒置 1800 秒後停止。`agent-mesh --no-start list` 僅查詢執行中的服務，`agent-mesh stop` 停止服務。若要完全手動管理，在 config.toml 的 `[daemon]` 設定 `startup = "manual"`。前景 `agent-mesh daemon` 不會因閒置自動停止。只有手動加上 `--listen` 或設定 `[a2a]` 的 `enabled = true` 才會開啟 HTTP。
 
