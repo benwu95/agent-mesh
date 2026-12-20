@@ -34,7 +34,7 @@ fn one(c: &Connection, sql: &str, args: impl Params) -> Result<Value> {
 }
 
 fn profile(c: &Connection, id: &str) -> Result<Value> {
-    one(c, "SELECT data FROM agent_json WHERE id=?", [id])
+    one(c, "SELECT data FROM session_json WHERE id=?", [id])
         .with_context(|| format!("unknown agent {id}"))
 }
 
@@ -65,8 +65,30 @@ fn set_activity(c: &Connection, id: &str, req: &Value) -> Result<()> {
     } else {
         "hook"
     };
-    c.execute("UPDATE agents SET profile=json_set(profile,'$.activity',?1,'$.activity_source',?2,'$.activity_at',unixepoch()) WHERE id=?3",
-        params![state,source,id])?;
+    let summary = req["summary"].as_str();
+    if let Some(text) = summary {
+        ensure!(
+            state == "working"
+                && !text.trim().is_empty()
+                && text.chars().count() <= 160
+                && !text.contains(char::is_control),
+            "summary requires working and 1..160 printable characters"
+        );
+    }
+    let tool = req["tool"].as_str();
+    c.execute(
+        "UPDATE agents SET profile=json_set(profile,'$.activity',?1,'$.activity_source',?2,
+            '$.activity_at',unixepoch(),'$.tool',?3,'$.summary',
+            iif(?4, json_extract(profile,'$.summary'), ?5)) WHERE id=?6",
+        params![
+            state,
+            source,
+            tool,
+            req.get("tool").is_some() && state == "working",
+            summary,
+            id
+        ],
+    )?;
     Ok(())
 }
 
@@ -219,13 +241,13 @@ impl Store {
                 r,
                 rows(
                     c,
-                    "SELECT data FROM agent_json WHERE NOT remote ORDER BY id",
+                    "SELECT data FROM session_json WHERE NOT remote ORDER BY id",
                     [],
                 )?,
             )
         };
         let agents = || -> Result<Vec<Value>> {
-            let mut all = rows(c, "SELECT data FROM agent_json ORDER BY id", [])?;
+            let mut all = rows(c, "SELECT data FROM session_json ORDER BY id", [])?;
             all.retain(visible);
             Ok(all)
         };
@@ -282,10 +304,10 @@ impl Store {
                 } else {
                     let mut local = rows(
                         c,
-                        "SELECT data FROM agent_json WHERE NOT remote AND NOT ?1
+                        "SELECT data FROM session_json WHERE NOT remote AND NOT ?1
                          UNION ALL
                          SELECT json_remove(json_set(profile,'$.status','offline'),
-                             '$.activity','$.activity_source','$.activity_at') AS data FROM agents
+                             '$.activity','$.activity_source','$.activity_at','$.summary','$.tool') AS data FROM agents
                          WHERE NOT active AND NOT remote",
                         [r["offline"] == true],
                     )?;

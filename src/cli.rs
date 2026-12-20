@@ -121,6 +121,8 @@ enum Command {
     Activity {
         #[arg(value_parser = ["working", "idle", "unknown"])]
         activity: String,
+        /// Short public description, only for working
+        summary: Option<String>,
     },
     /// Unregister the calling session
     Unregister,
@@ -391,6 +393,16 @@ fn dashboard(snapshot: &Value, live: bool) {
                 "  {}   {:.20}   {:.20}   {:.58}",
                 values[0], values[1], values[2], values[3]
             );
+            if key == "agents" {
+                for name in ["summary", "tool"] {
+                    if let Some(text) = row[name].as_str() {
+                        println!("    {name}  {:.100}", clean(text));
+                    }
+                }
+                for task in row["mesh_tasks"].as_array().into_iter().flatten() {
+                    println!("    task  {:.100}", field(&task["summary"]));
+                }
+            }
         }
     }
     if live {

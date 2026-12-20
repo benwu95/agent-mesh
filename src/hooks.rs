@@ -24,7 +24,7 @@ fn notification(id: &str) -> String {
 pub async fn run(home: &Path, provider: &str, event: &str, start: bool) -> Result<()> {
     ensure!(
         matches!(provider, "claude" | "codex" | "agy")
-            && matches!(event, "start" | "prompt" | "stop" | "end"),
+            && matches!(event, "start" | "prompt" | "tool" | "stop" | "end"),
         "invalid hook"
     );
     if env::var_os("AGENT_ID").is_some()
@@ -46,9 +46,22 @@ pub async fn run(home: &Path, provider: &str, event: &str, start: bool) -> Resul
         return Ok(());
     }
     let id = format!("{provider}-{session}");
-    if matches!(event, "stop" | "end") {
+    if matches!(event, "tool" | "stop" | "end") {
         let request = if event == "end" {
             json!({"op":"leave","agent":id})
+        } else if event == "tool" {
+            let name = if agy {
+                &input["toolCall"]["name"]
+            } else {
+                &input["tool_name"]
+            };
+            let tool = name.as_str().filter(|s| {
+                !s.is_empty()
+                    && s.len() <= 128
+                    && s.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
+            });
+            json!({"op":"heartbeat","agent":id,"activity":"working","tool":tool})
         } else {
             json!({"op":"heartbeat","agent":id,"activity":"idle"})
         };

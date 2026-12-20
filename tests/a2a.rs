@@ -1,8 +1,8 @@
 use reqwest::Client;
 use serde_json::{Value, json};
 use std::{
-    net::{TcpListener, TcpStream},
-    process::{Child, Command, Output},
+    io::{BufRead, BufReader},
+    process::{Child, Command, Output, Stdio},
     thread::sleep,
     time::{Duration, Instant},
 };
@@ -36,29 +36,29 @@ fn command(dir: &TempDir) -> Command {
 impl Node {
     fn start(id: &'static str) -> Self {
         let dir = tempdir_in("/tmp").unwrap();
-        let address = TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap();
         let daemon = command(&dir)
             .env("AGENT_TOKEN", TOKEN)
             .env("AGENT_PEER_BAD_TOKEN", WRONG)
             .env("AGENT_PEER_TEST_TOKEN", TOKEN)
-            .args(["daemon", "--listen", &address.to_string()])
+            .args(["daemon", "--listen", "127.0.0.1:0"])
+            .stderr(Stdio::piped())
             .spawn()
             .unwrap();
         let mut node = Self {
             daemon,
             dir,
             id,
-            base: format!("http://{address}/agents/{id}"),
+            base: String::new(),
         };
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while TcpStream::connect(address).is_err() {
-            assert_eq!(node.daemon.try_wait().unwrap(), None, "daemon exited");
-            assert!(Instant::now() < deadline, "daemon startup timed out");
-            sleep(Duration::from_millis(25));
-        }
+        let mut ready = String::new();
+        BufReader::new(node.daemon.stderr.as_mut().unwrap())
+            .read_line(&mut ready)
+            .unwrap();
+        let address = ready
+            .trim()
+            .strip_prefix("A2A listening at ")
+            .unwrap_or_else(|| panic!("daemon startup failed: {ready}"));
+        node.base = format!("http://{address}/agents/{id}");
         node.ok(&["register", id]);
         node
     }
@@ -129,7 +129,9 @@ fn two_daemons_exchange_messages_and_cancel_remote_work() {
         let task = from.ok(&[op, to.id, text]);
         let id = task["id"].as_str().unwrap();
         let incoming = to.receive(text);
+        assert_eq!(to.ok(&["whoami"])["mesh_tasks"][0]["summary"], text);
         to.ok(&["reply", &incoming, answer]);
+        assert_eq!(to.ok(&["whoami"])["mesh_tasks"], json!([]));
         from.receive(answer);
         let status = from.ok(&["status", id]);
         assert_eq!(status["state"], "completed");

@@ -435,3 +435,31 @@ fn manual_agents_report_activity_without_claiming_liveness() {
         assert_eq!(row["status"], "registered");
     }
 }
+
+#[test]
+fn work_summary_retains_only_public_turn_metadata() {
+    let mesh = Mesh::start("[notifications]\nmode='passive'");
+    for provider in ["claude", "codex", "agy"] {
+        let input = json!({"cwd":mesh.home.path(),"session_id":"one","conversationId":"one",
+            "prompt":TOKEN,"tool_name":"Bash","tool_input":{"command":TOKEN},
+            "toolCall":{"name":"Shell","args":TOKEN}});
+        let id = format!("{provider}-one");
+        let event = |name| hook(&mesh, provider, name, input.clone());
+        event("prompt");
+        mesh.ok(&["--as", &id, "activity", "working", "檢查相依套件"]);
+        event("tool");
+        let row = mesh.ok(&["inspect", &id]);
+        assert_eq!(row["summary"], "檢查相依套件");
+        assert_eq!(
+            row["tool"],
+            if provider == "agy" { "Shell" } else { "Bash" }
+        );
+        assert!(!row.to_string().contains(TOKEN));
+        event("stop");
+        let row = mesh.ok(&["inspect", &id]);
+        assert!(row["summary"].is_null() && row["tool"].is_null());
+        event("tool");
+        event("prompt");
+        assert!(mesh.ok(&["inspect", &id])["tool"].is_null());
+    }
+}

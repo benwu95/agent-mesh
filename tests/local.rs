@@ -666,3 +666,40 @@ fn local_history_survives_restart_but_never_supplies_recipients() {
     );
     assert_eq!(list(&["--provider", "codex"]), json!([]));
 }
+
+#[test]
+fn discovery_distinguishes_open_assignments_from_activity() {
+    let home = Home::new();
+    let _daemon = home.start();
+    home.register(&["alice", "bob"]);
+    let tasks = || {
+        home.ok(&["list", "--all"])
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["id"] == "bob")
+            .unwrap()["mesh_tasks"]
+            .clone()
+    };
+    let text = "字".repeat(161);
+    let delegate = || {
+        home.ok(&["--as", "alice", "delegate", "bob", &text])["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let a = delegate();
+    let b = delegate();
+    home.ok(&["--as", "bob", "inbox", "--peek"]);
+    assert_eq!(tasks(), json!([]));
+    home.ok(&["--as", "bob", "inbox"]);
+    assert_eq!(tasks().as_array().unwrap().len(), 2);
+    assert_eq!(tasks()[0]["summary"], "字".repeat(160));
+    assert_eq!(home.ok(&["inspect", "bob"])["activity"], "unknown");
+    home.ok(&["--as", "bob", "reply", &a, "done"]);
+    assert_eq!(tasks()[0]["id"], b);
+    home.ok(&["--as", "alice", "cancel", &b]);
+    assert_eq!(tasks(), json!([]));
+    home.fails(&["--as", "bob", "activity", "working", &text]);
+    home.fails(&["--as", "bob", "activity", "idle", "bad"]);
+}

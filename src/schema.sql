@@ -29,3 +29,10 @@ SELECT rowid AS seq, *, json_object('id',id,'from',src,'to',dst,'state',state,
 CREATE VIEW IF NOT EXISTS agent_json AS
 SELECT *, json_set(profile,'$.wake_error',wake_error) AS data FROM agents WHERE active;
 CREATE TABLE IF NOT EXISTS presence(id TEXT PRIMARY KEY, expires INTEGER);
+CREATE INDEX IF NOT EXISTS working_tasks ON tasks(dst) WHERE state='working';
+CREATE VIEW IF NOT EXISTS session_json AS
+SELECT a.id, a.remote, iif(a.remote,a.data,json_set(a.data,'$.mesh_tasks',(
+    SELECT json_group_array(json_object('id',t.id,'summary',substr(m.body,1,160)))
+    FROM tasks t JOIN messages m ON m.id=t.id
+    WHERE t.dst=a.id AND t.state='working' AND t.route!='out'
+))) AS data FROM agent_json a;
