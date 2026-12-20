@@ -1,0 +1,37 @@
+features:
+  - feature: a2a-interoperability
+    req_prefixes: [A2A-INTEROPERABILITY]
+    modules: [cli-daemon, sessions, networking, runtime, tests]
+    status: active
+  - feature: hooks-and-notifications
+    req_prefixes: [HOOKS-AND-NOTIFICATIONS]
+    modules: [cli-daemon, sessions, networking, runtime, distribution, tests]
+    status: active
+  - feature: managed-agents
+    req_prefixes: [MANAGED-AGENTS]
+    modules: [cli-daemon, sessions, runtime, distribution, tests]
+    status: active
+  - feature: messaging-and-discussions
+    req_prefixes: [MESSAGING-AND-DISCUSSIONS]
+    modules: [cli-daemon, sessions, distribution, tests]
+    status: active
+  - feature: plugin-installation-and-upgrades
+    req_prefixes: [PLUGIN-INSTALLATION-AND-UPGRADES]
+    modules: [cli-daemon, distribution, tests]
+    status: active
+  - feature: session-discovery
+    req_prefixes: [SESSION-DISCOVERY]
+    modules: [cli-daemon, sessions, runtime, tests]
+    status: active
+  - feature: setup-and-daemon
+    req_prefixes: [SETUP-AND-DAEMON]
+    modules: [cli-daemon, sessions, runtime, distribution, tests]
+    status: active
+  - feature: task-delegation
+    req_prefixes: [TASK-DELEGATION]
+    modules: [cli-daemon, sessions, runtime, tests]
+    status: active
+  - feature: worktree-routing
+    req_prefixes: [WORKTREE-ROUTING]
+    modules: [cli-daemon, sessions, distribution, tests]
+    status: active

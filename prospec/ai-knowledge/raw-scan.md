@@ -42,6 +42,7 @@
 ## Config Files
 
 - `.gitignore`
+- `.prospec.yaml`
 - `Cargo.toml`
 
 ## Directory Tree
@@ -49,15 +50,84 @@
 ```
 .agents/
   plugins/
+  skills/
+    prospec-archive/
+      references/
+    prospec-backfill-spec/
+      references/
+    prospec-explore/
+    prospec-ff/
+      references/
+    prospec-implement/
+      references/
+    prospec-knowledge-generate/
+    prospec-knowledge-update/
+    prospec-learn/
+      references/
+    prospec-new-story/
+      references/
+    prospec-plan/
+      references/
+    prospec-promote-backfill/
+      references/
+    prospec-quickstart/
+    prospec-review/
+      references/
+    prospec-tasks/
+      references/
+    prospec-upgrade/
+    prospec-verify/
+      references/
 .antigravity-plugin/
 .cargo/
 .claude-plugin/
+.claude/
+  skills/
+    prospec-archive/
+      references/
+    prospec-backfill-spec/
+      references/
+    prospec-explore/
+    prospec-ff/
+      references/
+    prospec-implement/
+      references/
+    prospec-knowledge-generate/
+    prospec-knowledge-update/
+    prospec-learn/
+      references/
+    prospec-new-story/
+      references/
+    prospec-plan/
+      references/
+    prospec-promote-backfill/
+      references/
+    prospec-quickstart/
+    prospec-review/
+      references/
+    prospec-tasks/
+      references/
+    prospec-upgrade/
+    prospec-verify/
+      references/
 .codex-plugin/
 .github/
   workflows/
 bin/
 examples/
 integrations/
+prospec/
+  ai-knowledge/
+    modules/
+      cli-daemon/
+      distribution/
+      networking/
+      runtime/
+      sessions/
+      tests/
+  specs/
+    _archived-history/
+    features/
 scripts/
 skills/
   agent-communication/
@@ -83,9 +153,11 @@ tests/
 > non-source ancestor, and both lists are ordered by file volume — a cap keeps the biggest, not the
 > alphabetically first.
 
+- `.agents/` — 66 files: `.md`, `.json`
+- `.claude/` — 65 files: `.md`
+- `prospec/` — 38 files: `.md`, `.yaml`, `(no extension)`
 - `.claude-plugin/` — 2 files: `.json`
 - `integrations/` — 2 files: `.json`
-- `.agents/` — 1 file: `.json`
 - `.antigravity-plugin/` — 1 file: `.json`
 - `.cargo/` — 1 file: `.toml`
 - `.codex-plugin/` — 1 file: `.json`
@@ -97,5 +169,5 @@ tests/
 
 | Metric | Value |
 |--------|-------|
-| Total files | 67 |
+| Total files | 238 |
 | Directory Tree depth | 10 |
