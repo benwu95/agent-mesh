@@ -29,7 +29,7 @@
 ## Modification Guide
 1. **Change provider launch.** Box both adapter payloads to keep the enum small across platforms. Check the `--acp` gate in `src/cli.rs`, adapter selection in `src/runtime.rs` and the runtime label in `src/main.rs`. Test native resume in `src/runtime/native.rs` and ACP exit in `tests/managed.rs`.
 2. **Change notifications.** Update `automatic`, `resolve` and `notify` together. Compare `examples/config.toml` and test configured overrides in `tests/providers.rs`.
-3. **Change a hook.** Pair event parsing with the packaged hook manifest. Preserve the guards for nested sessions and wake children.
+3. **Change a hook.** Pair event parsing with the packaged manifest. Preserve nested and wake exclusions. For Claude prompts and compaction, resolve the launch workspace before Skill discovery. Match the canonical project or both host PID and lifetime. Pass the same evidence to join.
 4. **Change ACP startup.** Negotiate version 1 and obtain a session ID from `session/new` before joining Mesh. Reuse that ID for subsequent prompts in the same checkout.
 
 ## Ripple Effects

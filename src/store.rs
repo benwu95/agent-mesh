@@ -83,6 +83,11 @@ fn mailbox(c: &Connection, id: &str) -> Result<Value> {
         .with_context(|| format!("unknown agent {id}"))
 }
 
+pub(crate) fn binding_evidence(profile: &Value) -> Value {
+    json!({"workspace":profile["workspace"],
+        "host_pid":profile["host_pid"],"host_start":profile["host_start"]})
+}
+
 mod eligibility {
     use super::*;
 
@@ -349,6 +354,18 @@ impl Store {
                     || (dst["provider"] != "remote" && src["workspace"] == dst["workspace"])
             })
         };
+        let hook_binding = |id: &str| -> Result<Value> {
+            let dst = mailbox(c, id)?;
+            ensure!(visible(&dst), "outside workspace");
+            ensure!(
+                dst["managed"] == true
+                    && dst["provider"] != "remote"
+                    && dst["runtime"].is_null()
+                    && matches!(dst["status"].as_str(), Some("online" | "unknown")),
+                "no native session binding"
+            );
+            Ok(binding_evidence(&dst))
+        };
         let selected = |pinned: Option<&str>| {
             repo::candidates(
                 r,
@@ -372,6 +389,12 @@ impl Store {
                 ensure!(provider != "remote", "reserved provider");
                 let workspace = Path::new(field(r, "workspace")?).canonicalize()?;
                 ensure!(workspace.is_dir(), "invalid workspace");
+                if !r["expected_binding"].is_null() {
+                    ensure!(
+                        hook_binding(id)? == r["expected_binding"],
+                        "session binding changed"
+                    );
+                }
                 let declared = if r["automatic"] == true {
                     rows(c, "SELECT json_extract(profile,'$.skills') FROM agents WHERE id=? AND NOT remote AND json_type(profile,'$.skills')='array'", [id])?
                         .pop().unwrap_or_else(||json!([]))
@@ -465,6 +488,7 @@ impl Store {
                 }
                 return Ok(json!(list));
             }
+            "inspect" if r["hook_binding"] == true => return hook_binding(id()?),
             "inspect" => {
                 let dst = profile(c, id()?)?;
                 ensure!(visible(&dst), "outside workspace");
@@ -885,6 +909,67 @@ mod tests {
             .as_str()
             .unwrap()
             .to_string()
+    }
+
+    #[test]
+    fn hook_refresh_rechecks_the_binding_before_claiming_mail() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store::open(dir.path()).unwrap();
+        let mut join = json!({"op":"join","id":"claude-a","provider":"claude","session":"a",
+            "workspace":dir.path(),"host_pid":42,"host_start":"original","wake":"none"});
+        let profile = db.query(&join).unwrap();
+        let inspect = json!({"op":"inspect","id":"claude-a","hook_binding":true});
+        let binding = db.query(&inspect).unwrap();
+        assert_eq!(
+            db.query(&json!({"op":"inspect","id":"claude-a"})).unwrap()["provider"],
+            "claude"
+        );
+        let other = tempfile::tempdir().unwrap();
+        db.query(
+            &json!({"op":"join","id":"claude-b","provider":"claude","session":"b",
+            "workspace":other.path(),"runtime":"cli","wake":"none"}),
+        )
+        .unwrap();
+        assert!(
+            db.query(&json!({"op":"inspect","id":"claude-b","hook_binding":true}))
+                .is_err()
+        );
+        assert!(
+            db.query(
+                &json!({"op":"inspect","id":"claude-a","agent":"claude-b","hook_binding":true})
+            )
+            .is_err()
+        );
+        assert_eq!(
+            binding,
+            json!({"workspace":profile["workspace"],"host_pid":42,"host_start":"original"})
+        );
+        db.query(&json!({"op":"register","id":"sender","provider":"manual","workspace":dir.path(),"wake":"none"})).unwrap();
+        assert!(
+            db.query(&json!({"op":"inspect","id":"sender","hook_binding":true}))
+                .is_err()
+        );
+        db.query(&json!({"op":"send","agent":"sender","to":"claude-a","text":"waiting"}))
+            .unwrap();
+        join["automatic"] = json!(true);
+        join["notify_on_join"] = json!(true);
+        for (key, value) in [
+            ("host_start", json!("other")),
+            ("host_pid", json!(43)),
+            ("workspace", json!("elsewhere")),
+        ] {
+            join["expected_binding"] = binding.clone();
+            join["expected_binding"][key] = value;
+            assert!(db.query(&join).is_err(), "{key}");
+            assert_eq!(db.query(&inspect).unwrap(), binding);
+        }
+        join["expected_binding"] = binding;
+        db.query(&json!({"op":"leave","agent":"claude-a"})).unwrap();
+        assert!(db.query(&inspect).is_err());
+        assert!(db.query(&join).is_err());
+        join["expected_binding"] = Value::Null;
+        assert_eq!(db.query(&join).unwrap()["pending_on_join"], true);
+        assert_eq!(db.query(&join).unwrap()["pending_on_join"], false);
     }
 
     #[test]

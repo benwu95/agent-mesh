@@ -1,3 +1,6 @@
+<!-- prospec:auto-start -->
+<!-- prospec:auto-end -->
+<!-- prospec:user-start -->
 # Agent Mesh conventions
 
 ## Source layout and names
@@ -27,3 +30,4 @@ Pass provider arguments separately and apply `wake::agent_environment` to manage
 Keep unit tests in the owning Rust module. Use a temporary home and the compiled binary for process-level tests in `tests/`. Run a target with `cargo test --locked --test local`, substituting its file stem. For the full Rust suite use `prospec exclusive -- cargo test --locked`.
 
 Check `.github/workflows/ci.yml` for formatting, Clippy and native build checks. Shell and PowerShell installer tests run separately. Follow `RELEASE.md` for release checks and `docs/guides/upgrading.md` for user upgrades and rollback.
+<!-- prospec:user-end -->
