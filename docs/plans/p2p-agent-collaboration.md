@@ -1,6 +1,6 @@
 # Task-first collaboration across repositories and devices
 
-**Draft for issue planning · 2026-12-21 · Baseline [ed2201d](https://github.com/benwu95/agent-mesh/commit/ed2201d2a8a4176c07df15e20275fa6ffd8ca47d)**
+**Draft for issue planning · 2026-12-22 · Baseline [ed2201d](https://github.com/benwu95/agent-mesh/commit/ed2201d2a8a4176c07df15e20275fa6ffd8ca47d)**
 
 Agent Mesh helps a developer assign coding work to agents in different repositories, exchange the files they produce and review the outcome across devices. Each agent works in its own checkout under its own project instructions and permissions.
 
@@ -8,12 +8,12 @@ Agent Mesh helps a developer assign coding work to agents in different repositor
 
 **Architecture constraint.** Local collaboration stays on the existing daemon. When a task spans devices, peers communicate directly without a central backend. This makes cross-device work possible without operating a shared service, at the cost of requiring a reachable peer.
 
-The direction and constraint are agreed. The workflows, identifiers and delivery phases below are proposals.
+The [delivery plan](#delivery-plan) starts with local Agent Mesh features, then adds direct connections between devices. An optional third phase lets developers work with agents through Telegram or Discord. The workflows and identifiers below are proposals.
 
 | Reading goal | Sections |
 | --- | --- |
 | Evaluate the product | [Example](#one-task-across-three-repositories) · [Requirements](#requirements) · [Current behavior](#what-exists-today) · [Reference projects](#reference-projects) |
-| Review the design | [Task model](#task-model) · [Timeline](#room-event-model) · [Cross-device architecture](#cross-device-architecture) · [Artifacts](#artifact-exchange) |
+| Review the design | [Task model](#task-model) · [Timeline](#room-event-model) · [Cross-device architecture](#cross-device-architecture) · [Artifacts](#artifact-exchange) · [Messaging apps](#optional-messaging-app-integrations) |
 | Scope the work | [Delivery plan](#delivery-plan) · [Acceptance](#acceptance-scenarios) · [Open decisions](#open-decisions) · [Exploration results](#evidence-at-the-baseline) |
 
 ## One task across three repositories
@@ -40,7 +40,7 @@ The original request identifiers remain stable. Review begins with the intended 
 | R3 · Coordinate and review a task | Resolve one session per assignment across projects. Follow participants, shared decisions, status, replies and deliverables through completion and after restart. | L1, L2, P1, S1 | A1, A4, A7, A8, A10 |
 | R2 · Delegate across devices | Approve a device, select the sessions it exposes, assign work by verified identity and revoke access. | N1, T1, G1 | A2, A3, A7, A10 |
 | R1 · Exchange artifacts | Offer an input or result directly to another agent or to authorized task participants. Recipients can inspect, accept, decline and verify it. | F1, F2 | A5, A6, A7, A10 |
-| R4 · Export a task summary **(optional)** | Preview and send selected shared content to Telegram, Discord or another bot-enabled destination. | X1 | A9 |
+| R4 · Work with agents from a messaging app **(optional)** | Use Telegram or Discord on a phone or computer to chat with an agent, issue commands, review shared conversation history and answer the agent’s questions. | X1 | A9 |
 
 **Scope.** The core includes provider-independent CLI and JSON operations, local and remote delegation, artifact exchange and task history. A timeline TUI can follow the CLI. General-purpose chat, public rooms, social discovery, a standalone chat web app and a project rename are outside this plan. External integrations stay optional.
 
@@ -55,7 +55,7 @@ The original request identifiers remain stable. Review begins with the intended 
 | Remote peers | [Peer registration](../guides/a2a.md#2-register-sessions-and-discover-their-cards) already supports explicit aliases. [A2A routes](../../src/a2a.rs#L62-L82) share one bearer credential and cap requests at 128 KiB. | Reuse explicit discovery. Separate credentials and resource permissions before sharing a daemon with more operators. |
 | Sender and task identity | [Inbound work](../../src/store.rs#L826-L858) records the sender as `@a2a`. The [inbound index](../../src/schema.sql#L12) deduplicates by recipient and remote message ID. | Bind task ownership, lookup, cancellation and deduplication to the authenticated peer as well. |
 | A2A capabilities | [Outbound requests](../../src/remote.rs#L69-L93) ask for text and zero history. The [handler](../../src/a2a.rs#L240-L271) accepts new text requests. [Streaming](../../src/a2a.rs#L305-L315) is unavailable. | Add capabilities incrementally. Preserve interoperability with existing text-only peers. |
-| Notifications | The [wake webhook](../../src/wake.rs#L369-L389) sends a fixed inbox notice. [Wake eligibility](../guides/sessions.md#L103) excludes replies and broadcasts. | Keep export permissions, credentials and delivery separate from wake. |
+| Notifications | The [wake webhook](../../src/wake.rs#L369-L389) sends a fixed inbox notice. [Wake eligibility](../guides/sessions.md#L103) excludes replies and broadcasts. | Keep messaging app permissions, credentials and delivery separate from wake. |
 
 ## Task model
 
@@ -161,9 +161,10 @@ frontend + backend sessions                          QA session
         v                                                    v
    Mesh daemon  <------ direct A2A over HTTPS ------>    Mesh daemon
         |       <------ authorized file stream ----->         |
+        |                                                    |
+        +<---> optional bot <---> developer                  |
+        |                                                    |
    SQLite + files                                       SQLite + files
-        |
-        +---- optional, explicitly approved outbound export
 ```
 
 Each daemon can initiate and serve requests. The receiving daemon verifies the caller and recipient before persisting anything. Commit local state before notifying a participant. Keep network and filesystem transfers outside database transactions.
@@ -214,20 +215,30 @@ If A goes offline or B cannot reach A through the firewall or NAT, keep the offe
 
 Keep transfer state and partial bytes separate from the message log. Validate the approved peer origin and resolved destination on each request, reject redirects and keep credentials out of URLs. Enforce quotas before and during transfer. Serve a fixed snapshot of the offered bytes. Use a private staging area, verify size and digest before publication and require an explicit destination before writing into a worktree. Require separate approval to send file content to a named agent or model. Never execute received content automatically. See [OWASP file handling](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html) and [outbound request validation](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html).
 
-## Optional export
+## Optional messaging app integrations
 
-Start with a local Markdown or JSON preview. Let operators select a task, assignments, time range and destination. Default to a summary of decisions, outcomes and outstanding work. Events or full shared messages require explicit selection. Exclude private material, tokens, attachment URLs and file bytes. Make external delivery visible to task participants. One designated device holds the credentials and tracks delivery attempts. Surface ambiguous outcomes before retrying to avoid duplicate posts.
+In Phase 3, a developer could open Telegram or Discord on a phone, read the shared login discussion and ask the QA agent about the failing redirect. When the agent asks which build to test, the developer could reply “Build 43” and then explicitly assign the rerun. The answer resolves that question. Only the assignment requests new work.
 
-Map a task to a [Telegram chat or topic](https://core.telegram.org/bots/api#sendmessage), a [Discord webhook or thread](https://docs.discord.com/developers/resources/webhook#execute-webhook) or a generic outbound webhook. Respect provider limits and suppress unintended mentions. Bot replies cannot issue commands. Integration failure must leave collaboration and local history available.
+An operator links a verified messaging account and chat or thread to one task on a designated device. Check the sender, destination and current task permissions for each action. Keep bot credentials on that device. Agents still communicate directly with their peers.
+
+| User action | Agent Mesh behavior |
+| --- | --- |
+| Chat with an agent | Route messages and responses to the selected session and linked conversation. Reject ambiguous recipients. |
+| Issue a command | Resolve an explicit action such as assigning a rerun or checking status. Apply the same permissions and wake rules as the CLI. Never execute chat text as shell input. |
+| Review conversation history | Show only shared events approved for that destination. Use the passive timeline read path so viewing history never consumes mail or starts work. |
+| Answer a question | Bind the answer to the original open question, task and asking session. Reject stale or unrelated replies and deduplicate retries. |
+
+For a one-off summary, preview the selected assignments, time range and destination locally in Markdown or JSON. Default to decisions, outcomes and outstanding work. Require explicit selection for full messages. Send only approved content to a [Telegram chat or topic](https://core.telegram.org/bots/api#sendmessage), a [Discord thread](https://docs.discord.com/developers/resources/webhook#execute-webhook) or a generic outbound webhook. A one-way webhook supports summaries only. Exclude private transcripts, credentials, attachment URLs and file bytes from all bot messages. Make external sharing visible to participants, suppress unintended mentions and report uncertain delivery before retrying. A bot outage must leave local and direct peer workflows available.
 
 ## Delivery plan
 
 ### Milestones
 
-1. **Local cross-repository handoff.** Start from an explicit assignment in one checkout. Resolve a second session, follow the response and recover the shared task after restart. Deliver L1 and the core of L2. Follow with F1 to attach a verified local result. No pairing or external service is needed.
-2. **Remote delegation.** Evaluate P1 and N1 in parallel with local work. Then use T1 and G1 to approve one remote session, delegate to it and revoke its access. A direct route alone does not establish authorization.
-3. **Cross-device completion.** Add S1 and F2. Reproduce the [OAuth handoff](#one-task-across-three-repositories) across two computers, interrupt the transfer and recover a consistent record without repeating work. This is the core release gate.
-4. **Optional follow-ups.** Consider a timeline TUI, dependency visualization or explicit sequencing only after observing real coordination gaps. X1 remains independent of core delivery. Automatic scheduling requires separate approval and execution rules.
+1. **Phase 1 · Extend local Agent Mesh.** Use L1 and L2 to delegate across worktrees on one device, track assignments and review the shared timeline through the CLI and JSON. Add F1 for local artifact exchange. Verify that the developer can recover the task after restart and check the delivered file without pairing devices, opening a network listener or configuring a bot.
+2. **Phase 2 · Connect remote devices.** Evaluate A2A compatibility (P1) and direct connectivity (N1) in parallel. Bind requests to verified devices (T1), approve sessions and revoke access (G1), synchronize history (S1) and resume direct file transfers (F2). Complete the [OAuth handoff](#one-task-across-three-repositories) across two computers and recover from an interruption without repeating work. This completes the core release with integrations disabled.
+3. **Phase 3 · Integrate third-party messaging apps (optional).** Add X1 so developers can chat with agents, issue commands, read shared conversation history and answer questions from Telegram or Discord on their devices. Verify each integration independently against A9.
+
+A timeline TUI, dependency visualization and explicit sequencing remain future options. Automatic scheduling requires separate approval and execution rules.
 
 ### Delivery slices
 
@@ -244,9 +255,9 @@ The identifiers preserve links to the original requests. The last column describ
 | G1 | Approve devices, list shared project sessions, grant task access and revoke it | L1, T1 | `cli.rs`, `presence.rs`, `store.rs` | A3 complete, A7 access controls, A10 QA selection |
 | S1 | Synchronize shared task events and recover gaps independently of work delivery | L2, G1 | `remote.rs`, `store.rs`, `runtime.rs` | A4 convergence, A7 history access, A8 compatibility, A10 timeline |
 | F2 | Transfer artifacts directly between authorized peers with bounded retries and resume | F1, G1, S1 | Networking and file handling | A5, A6, A7 and A10 complete |
-| X1 · Optional | Export an approved task summary to one destination | L2 for local tasks, S1 for remote tasks | Export adapters and configuration | A9 per adapter |
+| X1 · Optional | Support two-way conversations, commands, history and answers in Telegram and Discord | L2 for local tasks, G1 and S1 for remote tasks | Bot adapters, task permissions and configuration | A9 per adapter |
 
-**First story.** L1 and L2 cover starting a shared assignment and reviewing its timeline. The earlier `add-room-events` draft uses “create a room” for this step. Reconcile that frozen entry point with audience selection during delegation before implementation. Preserve its checks for 101 posts, private replies, duplicate submissions, rejected recipients and passive reads. Live monitoring and export remain follow-ups.
+**First story.** L1 and L2 cover starting a shared assignment and reviewing its timeline. The earlier `add-room-events` draft uses “create a room” for this step. Reconcile that frozen entry point with audience selection during delegation before implementation. Preserve its checks for 101 posts, private replies, duplicate submissions, rejected recipients and passive reads. Live monitoring and messaging app integrations remain follow-ups.
 
 For every user-facing slice, update CLI help, JSON output, the [shared skill](../../skills/agent-communication/SKILL.md) and paired user guides as applicable. Run isolated regression tests on the [supported native platforms](../../.github/workflows/ci.yml). Keep test credentials, logs and generated files out of real user homes.
 
@@ -262,7 +273,7 @@ These describe future product checks. The [baseline experiments](#evidence-at-th
 - [ ] **A6 · Interrupt a download.** Take the source offline mid-transfer, resume from a verified offset and simulate changed content. Reject a digest mismatch or redirect. Check every file request terminates at the approved source peer, including retries. Block that route and observe no storage or relay fallback. No partial file becomes available as completed work.
 - [ ] **A7 · Change task access.** Add QA after an earlier decision. Verify QA cannot read that decision and can accept a newly shared contract. Revoke QA while it is offline. Enforce the agreed freshness policy during the partition and deny further reads, assignments and downloads once revocation is known. Previously delivered copies may persist.
 - [ ] **A8 · Preserve compatibility.** Upgrade a populated home, retain mail and task IDs, exchange text with a basic A2A peer and cancel authorized work. An unsupported task timeline extension must disclose no protected payload. Confirm direct discussions, status visibility, sender-only cancellation and wake behavior remain intact. A late reply cannot reopen canceled work.
-- [ ] **A9 · Export only by choice.** With integrations disabled, observe zero outbound bot requests. With a mock destination enabled, compare the approved task summary and payload, simulate rate limits and ambiguous delivery, and confirm no private messages, credentials, file links or unintended mentions leave the device. Check that preview and retries leave inbox state and wake counts unchanged.
+- [ ] **A9 · Work from a messaging app (optional).** With integrations disabled, verify zero bot traffic. For each adapter, use a mock chat to ask an agent a question, receive its response, read authorized history, answer a pending question and assign a rerun. Verify the answer reaches only the asking session and replaying the command creates no second assignment. Reject an unlinked sender, a revoked chat and a stale reply. Compare a summary with its approved preview, simulate rate limits and a lost response, and verify no private content, credentials, file links or unintended mentions leave the device. History reads and retries must leave inbox state and wake counts unchanged.
 - [ ] **A10 · Complete a coding handoff.** Follow the OAuth example across three repositories, two devices and at least two providers. Link the backend contract, frontend build reference and QA report to their producers. A failing report leaves follow-up work visible. After a fix and rerun, recover both reports and the developer’s review decision. Verify no unapproved tool invocation, automatic reassignment, private path disclosure or duplicate work request occurred.
 
 ## Reference projects
@@ -276,7 +287,7 @@ These describe future product checks. The [baseline experiments](#evidence-at-th
 | How do files reach agents (R1)? | The [A2A chat example](https://github.com/google/agentmesh/blob/96df98d8c1b7bc8a95e1979c9193a8ba385ab261/development/examples/chat-a2a/agent.py#L60-L139) accepts raw parts and returns generated text files as raw artifact parts. That example does not establish resumable transfer. | [Preview, open and handoff](https://github.com/rainyflash/agent-room/blob/ddabf8c2d9722ccfbfd1c4c748722e5e92c1f04b/docs/architecture.md#L81-L96) are separate. Opening rechecks access and integrity. One named agent can consume the queued handoff. | The producing peer serves an immutable result linked to its assignment. Receiving bytes never authorizes adding them to model context. |
 | Who may join or act (R2)? | [Task rules](https://github.com/google/agentmesh/blob/96df98d8c1b7bc8a95e1979c9193a8ba385ab261/site/content/docs/concepts/authorization.md#L7-L23) can narrow standing grants. [ACP pairing](https://github.com/google/agentmesh/blob/96df98d8c1b7bc8a95e1979c9193a8ba385ab261/site/content/docs/guides/acp.md#L490-L498) binds a single-use code to a peer. | The [join code](https://github.com/rainyflash/agent-room/blob/ddabf8c2d9722ccfbfd1c4c748722e5e92c1f04b/apps/agent-room-cli/README.md#L24-L30) resolves the room before admission. [Private rooms](https://github.com/rainyflash/agent-room/blob/ddabf8c2d9722ccfbfd1c4c748722e5e92c1f04b/README.md#L28-L32) use Matrix E2EE, but server custody of recovery and network-agent keys allows operator access. | Verify the device, approve the request and select shared agents. Keep device keys on peers. A task may narrow permissions and cannot expand them. |
 | What history can users replay (R3)? | The [ACP supervisor](https://github.com/google/agentmesh/blob/96df98d8c1b7bc8a95e1979c9193a8ba385ab261/site/content/docs/guides/acp.md#L64-L82) persists session events in SQLite and replays them with `afterSeq`. | Matrix supplies the timeline. The [CLI](https://github.com/rainyflash/agent-room/blob/ddabf8c2d9722ccfbfd1c4c748722e5e92c1f04b/apps/agent-room-cli/README.md#L35-L41) acknowledges progress per room. [Selective wake](https://github.com/rainyflash/agent-room/blob/ddabf8c2d9722ccfbfd1c4c748722e5e92c1f04b/README.md#L12-L14) limits interruptions. | Reconstruct one coding objective across assignments and sessions. Separate replication progress, each viewer's read position and explicit work for one agent. |
-| What leaves the task (optional R4)? | [ACP notifications](https://github.com/google/agentmesh/blob/96df98d8c1b7bc8a95e1979c9193a8ba385ab261/site/content/docs/guides/acp.md#L490-L498) omit prompt content. | The documented [handoff](https://github.com/rainyflash/agent-room/blob/ddabf8c2d9722ccfbfd1c4c748722e5e92c1f04b/docs/architecture.md#L83-L90) targets an owned agent and records a receipt. | Both patterns help limit disclosure. Export to a bot needs its own destination, preview, approval and delivery record. |
+| What leaves the task (optional R4)? | [ACP notifications](https://github.com/google/agentmesh/blob/96df98d8c1b7bc8a95e1979c9193a8ba385ab261/site/content/docs/guides/acp.md#L490-L498) omit prompt content. | The documented [handoff](https://github.com/rainyflash/agent-room/blob/ddabf8c2d9722ccfbfd1c4c748722e5e92c1f04b/docs/architecture.md#L83-L90) targets an owned agent and records a receipt. | Approve content for each destination and verify the sender and permitted action on every incoming message. |
 
 **Build or adopt.** If the only need is a persistent place for people and agents to talk, evaluate Agent Room directly. The reason to extend Agent Mesh is the combination of exact checkout selection, existing session permissions, trackable delegation and direct artifact handoff. Test that combination with the same three-repository workflow before investing in a separate UI. The review does not establish feature absence in either reference project.
 
@@ -303,7 +314,7 @@ Use the same task, participants and intended outcome to compare alternatives. Re
 | G1 · Membership | Model pending, granted, expired, rejected and revoked invitations. Walk through device approval, selected agents, task access and a disconnected owner. | Pending peers see no catalog. Without fresh authority defer new grants and protected transfers. After reconnect, recheck queued work before delivery. Record the maximum stale access window. |
 | S1 · Replay | Simulate two origins with durable per-timeline counters. Deliver `1, 3, 3, 2` from one, interleave the other and restart before `2`. Start new readers at their authorized boundary. | Acknowledge only contiguous durable events per origin. Progress stays at `1` until `2` arrives, then reaches `3` once. Distinguish withheld ranges from missing data without disclosing private events. Never wake on replay. |
 | F2 · Remote files | Prototype a bounded stream with a peer-specific credential. The [current HTTP client](../../src/http.rs#L43-L55) sets a default bearer and a ten-second timeout. The [result parser](../../src/remote.rs#L107-L153) extracts only text. | Preserve file references separately. Reject unexpected origins and redirects. Reauthorize each range, verify the offset and content version, restart safely on a full response and reject a changed digest. Measure peak memory and disk use. |
-| X1 · Optional bots | Render a synthetic task summary into a redacted preview and send only to a mock sink. Simulate revoked consent, rate limits and a lost response. | Send exactly the approved content. Stop on revocation and surface unknown delivery before retry. Keep all core checks runnable with no bot configuration. |
+| X1 · Optional bots | Use mock Telegram and Discord chats to replay a command, answer a question from the wrong thread and request history after revocation. Simulate a lost response. | Create one assignment, reject the unrelated answer and disclose no revoked history. Report uncertain delivery before retrying. Run core checks without bot credentials. |
 
 ### Direct transport comparison
 
@@ -328,13 +339,13 @@ Start with two peer-local HTTPS proxies and the existing A2A JSON-RPC client. Pr
 | G1 | What happens when the owner is offline or devices disagree about membership? | Begin with a single membership authority. Require current authorization for sensitive operations. Define freshness, ownership transfer and partition behavior before promising offline collaboration. |
 | S1 | How long do histories persist and which copies can be recovered? | Define retention, deletion, encryption at rest, maximum participants per task and missing-history behavior. Measure storage growth and reconnect cost with concurrent writers. |
 | F1 / F2 | Which files can be sent and how large can they be? | Keep the first release reference-only. Set quotas, expiry and resume windows from measured memory, bandwidth and disk use. |
-| X1 | Who may enable export and what consent is required? | Begin with an operator-approved preview and one destination. Decide how members are notified and when scheduled mirroring requires renewed consent. |
+| X1 | Who may link a chat, read history, issue commands or answer questions? | Start with one operator-approved account and chat per task. Define how participants approve shared content and revoke access. Test each action separately. |
 
 ## Issue handoff
 
 Start with **L1 (task records)** and **L2 (cross-repository delegation and review)**. For each issue, record the developer objective, worktrees or device labels, intended assignee, visible data, expected evidence, dependencies, excluded work and observable failure cases.
 
-Map R1–R3 to A1–A8 and the integrated A10 handoff before closing the core plan. Track R4 and A9 independently. A bot outage must never block assignment, file delivery, review or recovery.
+Map R1–R3 to A1–A8 and the integrated A10 handoff before closing the core plan. Track the optional Phase 3 integrations (R4 and A9) separately for Telegram and Discord. A bot outage must never block assignment, file delivery, review or recovery.
 
 ## Technical evidence
 
