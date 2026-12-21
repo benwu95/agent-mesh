@@ -1,6 +1,6 @@
 ---
 name: release
-description: "Prepare, publish or verify an Agent Mesh GitHub Release from main using a version tag and GitHub Actions. Use for cut a release, publish a version, 發版, 出版本 or 發布 release."
+description: "Prepare, publish or verify an Agent Mesh GitHub Release from main using a version tag and GitHub Actions. Draft or update release notes. Use for cut a release, publish a version, 發版, 出版本 or 發布 release."
 ---
 
 # Release Agent Mesh
@@ -8,12 +8,15 @@ description: "Prepare, publish or verify an Agent Mesh GitHub Release from main 
 Follow `RELEASE.md`, `.github/workflows/ci.yml` and `.github/workflows/release.yml` at the
 revision being shipped. A tag push starts publication. Actions reruns native CI, builds
 the public artifacts, generates notes and creates the GitHub Release. Never create a
-competing release or upload local builds.
+competing release or upload local builds. Before any GitHub write, confirm
+`gh auth status` and `gh api user -q .login` identify `benwu95`.
 
 For a plan or notes draft, use read-only queries and existing refs. Skip the fetch and
 report any uncertainty about remote state. Stop before making changes.
 For preparation only, leave publication to a separate request. For verification of an
-existing tag, go directly to the published release checks.
+existing tag, go directly to the published release checks. For a notes-only update,
+read the current release first. Follow only the drafting and notes editing steps.
+Preserve the title unless a title change was requested.
 
 ## Select the version
 
@@ -63,9 +66,8 @@ Record `sha=$(git rev-parse HEAD)` and recompute the range and shortstat against
 
 ## Publish the tested commit
 
-Before GitHub writes, confirm `gh auth status` and `gh api user -q .login` identify
-`benwu95`. Confirm authorization for pushing main and publishing the specific version
-before their respective steps. Reuse approval already given.
+Confirm authorization for pushing main and publishing the specific version before
+their respective steps. Reuse approval already given.
 
 ```sh
 git push origin main
@@ -74,8 +76,64 @@ gh run list --repo "$repo" --workflow ci.yml --event push --branch main --commit
 
 Identify the matching run and use `gh run watch "$run_id" --repo "$repo" --exit-status`.
 Require success on all five native targets for this SHA. If the run is missing, pending
-or failed, withhold the tag. Fetch main again, verify HEAD and origin/main still equal
-the tested SHA and recheck tag availability. Reassess any drift before publishing.
+or failed, withhold the tag.
+
+## Draft the release notes
+
+Every release needs English notes. Use the two preceding stable releases for context
+when available. For an existing tag, use its peeled commit as `sha`, the preceding
+stable tag on that history as `last`, and the docs and test results for that revision.
+Recompute the evidence after any change to the target SHA.
+
+```sh
+git log --first-parent --oneline "$last..$sha"
+git diff --shortstat "$last..$sha"
+```
+
+Match merged PRs to the first-parent history, including squash merges. Count each PR
+once and list direct commits separately. Check authors' earlier merged PRs to main
+before crediting first-time contributors. For the first release, use the full history
+through `$sha` and diff against the empty tree.
+
+### Release-notes format
+
+Set `title` separately to `vX.Y.Z — <headline>` with a short subtitle if useful.
+Use the following Markdown order. Omit sections with no applicable content.
+Support every claim with release evidence. Flag missing measurements in the review.
+
+1. Start with `# Agent Mesh X.Y.Z`. Follow with one paragraph explaining the release
+   type, what changed and why it matters to users.
+2. Add `N files changed · +A / −B · M merged PRs · D direct commits` with PR links,
+   then a horizontal rule (`---`). Use final counts, including the version bump.
+3. `## ✨ Headline features` — use a `###` heading per feature, link the PR or commit
+   and explain the user-visible behavior before listing commands or flags.
+4. `## 🐛 Bug fixes` — start each bullet with the **symptom**, then explain the cause
+   and fix. A patch may go directly to this section.
+5. `## 🔧 CI maintenance` — describe changes to builds, packaging or verification.
+6. `## 🧪 Quality & tests` — report measured Rust test totals by platform and link
+   the native CI run. List installer, plugin and upgrade checks separately. Include
+   coverage or test deltas only with comparable measurements. Never sum the same
+   suite across targets or claim pending checks passed.
+7. `## 📊 Compared to <previous tag>` — use a table with columns for the dimension,
+   previous version and **new version**. Show only verified changes. Skip this for
+   the first release.
+8. `## ⬆️ Upgrade notes` — give numbered steps for affected platforms and installation
+   sources. Link the tagged `docs/guides/upgrading.md` and call out required migrations,
+   provider restarts or hook permission reviews.
+9. `## New Contributors` — one line per first-time contributor in GitHub's format,
+   `* @<login> made their first contribution in https://github.com/benwu95/agent-mesh/pull/<n>`.
+10. End with **Full Changelog** linking to `https://github.com/benwu95/agent-mesh/compare/<last>...<tag>`
+    or `https://github.com/benwu95/agent-mesh/commits/<tag>` for the first release.
+
+For a draft-only request, return the title and body in chat. For publication, save
+only the exact Markdown body in `notes=".tasks/main/release-notes-$tag.md"`. Show
+the title and body for approval before pushing the tag or editing public notes.
+Reuse approval for the same draft and SHA.
+
+## Push the approved tag
+
+Fetch main again, verify HEAD and origin/main still equal the tested SHA and recheck
+tag availability. Reassess any drift before publishing.
 
 ```sh
 git tag -a "$tag" "$sha" -m "Agent Mesh $tag"
@@ -92,7 +150,7 @@ the remote tag resolves to that SHA, peeling annotated tags.
 ```sh
 gh run list --repo "$repo" --workflow release.yml --event push --commit "$sha"
 gh run watch "$release_run_id" --repo "$repo" --exit-status
-gh release view "$tag" --repo "$repo" --json url,tagName,body,assets,isDraft,isPrerelease
+gh release view "$tag" --repo "$repo" --json url,tagName,name,body,assets,isDraft,isPrerelease
 ```
 
 Select the run for the exact tag and commit. Check native verification and publication.
@@ -110,8 +168,24 @@ Confirm the release is public and stable. Download into a new temporary director
    `HOME="$pinned_home" AGENT_MESH_INSTALL_VERSION="$tag" sh -s -- --cli-only`.
    Verify the installed version under each home's `.local/bin`. Clean up temporary files.
 
-Review generated notes against the release range, including direct commits. If custom notes
-are requested, draft English highlights, fixes, measured test results and upgrade guidance
-from `docs/guides/upgrading.md`. Show the draft and obtain approval before editing public notes.
+## Apply and verify the approved notes
+
+For verification only, compare the public notes with merged PRs and direct commits
+in the release range and report gaps without editing.
+
+For a new release, replace the temporary `--generate-notes`
+text on the release created by Actions. Preserve manual edits, contributor credits
+and the changelog link. Recheck the tag SHA and public text before writing.
+Reconcile unexpected changes and obtain approval for any revised draft.
+
+For a new release or an approved title change, add `--title "$title"` to the edit.
+
+```sh
+gh release edit "$tag" --repo "$repo" --notes-file "$notes"
+gh release view "$tag" --repo "$repo" --json url,tagName,name,body,assets,isDraft,isPrerelease
+```
+
+Verify the title and body against the approved draft. Confirm that the tag, assets
+and release status are unchanged.
 Report the release URL, tag, SHA, CI and release run links, verified totals and any gaps.
 Correct published payload defects with a new version, preserving earlier releases for rollback.
