@@ -21,6 +21,19 @@ fn notification(id: &str) -> String {
     )
 }
 
+async fn claude_workspace(home: &Path, id: &str, cwd: &str) -> Option<String> {
+    // cwd follows cd, but Desktop can set CLAUDE_PROJECT_DIR to the main checkout of a worktree.
+    let project = env::var("CLAUDE_PROJECT_DIR").ok()?;
+    if project == cwd || !Path::new(&project).is_absolute() {
+        return None;
+    }
+    let path = Path::new(&project).canonicalize().ok()?;
+    let bound = rpc(home, json!({"op":"inspect","id":id}), false)
+        .await
+        .ok()?;
+    (bound["workspace"] == path.to_str()?).then_some(project)
+}
+
 pub async fn run(home: &Path, provider: &str, event: &str, start: bool) -> Result<()> {
     ensure!(
         matches!(provider, "claude" | "codex" | "agy")
@@ -73,15 +86,18 @@ pub async fn run(home: &Path, provider: &str, event: &str, start: bool) -> Resul
         println!("{{}}");
         return Ok(());
     }
-    let workspace = field(&input, "cwd").or_else(|_| {
+    let cwd = field(&input, "cwd").or_else(|_| {
         input["workspacePaths"][0]
             .as_str()
             .context("missing workspace")
     })?;
-    ensure!(
-        Path::new(workspace).is_absolute(),
-        "expected absolute workspace"
-    );
+    ensure!(Path::new(cwd).is_absolute(), "expected absolute workspace");
+    let project = if provider == "claude" && (event == "prompt" || input["source"] == "compact") {
+        claude_workspace(home, &id, cwd).await
+    } else {
+        None
+    };
+    let workspace = project.as_deref().unwrap_or(cwd);
     let activity = if event == "start" { "idle" } else { "working" };
     let (pid, token) = crate::processes::host_identity(provider).unzip();
     let joined = rpc(

@@ -36,6 +36,7 @@ fn cli(dir: &Path) -> Command {
         .env("HOME", dir)
         .env_remove("CODEX_HOME")
         .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("CLAUDE_PROJECT_DIR")
         .env_remove("AGENT_ID")
         .env(
             "AGENT_HOME",
@@ -294,9 +295,15 @@ if test "$4" = "%1"; then echo delivered; fi
 }
 
 fn hook(mesh: &Mesh, provider: &str, event: &str, payload: Value) -> Value {
+    run_hook(
+        cli(mesh.home.path()).args(["hook", provider, event]),
+        payload,
+    )
+}
+
+fn run_hook(command: &mut Command, payload: Value) -> Value {
     use std::{io::Write, process::Stdio};
-    let mut child = cli(mesh.home.path())
-        .args(["hook", provider, event])
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -310,6 +317,64 @@ fn hook(mesh: &Mesh, provider: &str, event: &str, payload: Value) -> Value {
     let output = child.wait_with_output().unwrap();
     assert!(output.status.success(), "{output:?}");
     serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn claude_prompt_keeps_the_launch_workspace_after_cd() {
+    let mesh = Mesh::start("[notifications]\nmode='passive'");
+    let dir = mesh.home.path();
+    let child = dir.join("service");
+    fs::create_dir_all(child.join(".git")).unwrap();
+    let skill = child.join(".claude/skills/child-only");
+    fs::create_dir_all(&skill).unwrap();
+    fs::write(skill.join("SKILL.md"), "---\nname: child-only\n---").unwrap();
+    let event = |name: &str, payload| {
+        run_hook(
+            cli(dir)
+                .env("CLAUDE_PROJECT_DIR", dir)
+                .args(["hook", "claude", name]),
+            payload,
+        )
+    };
+    event("start", json!({"session_id":"one","cwd":dir}));
+    mesh.send("claude-one");
+    let nested = json!({"session_id":"one","cwd":child,"agent_id":"worker"});
+    assert_eq!(event("prompt", nested), json!({}));
+    let prompt = json!({"session_id":"one","cwd":child});
+    check_notice(&event("prompt", prompt.clone()).to_string());
+    assert_eq!(event("prompt", prompt), json!({}));
+    let session = mesh.ok(&["inspect", "claude-one"]);
+    assert_eq!(session["workspace"], json!(dir.canonicalize().unwrap()));
+    assert_eq!(session["discovered_skills"], json!([]));
+    assert_eq!(session["activity"], "working");
+    assert_eq!(
+        mesh.ok(&["--as", "claude-one", "inbox"])[0]["text"],
+        MESSAGE
+    );
+    event(
+        "start",
+        json!({"session_id":"one","cwd":child,"source":"compact"}),
+    );
+}
+
+#[test]
+fn claude_desktop_keeps_the_worktree_when_project_dir_is_the_main_checkout() {
+    let mesh = Mesh::start("");
+    let dir = mesh.home.path();
+    let worktree = dir.join("worktree");
+    fs::create_dir(&worktree).unwrap();
+    for event in ["start", "prompt"] {
+        run_hook(
+            cli(dir)
+                .env("CLAUDE_PROJECT_DIR", dir)
+                .args(["hook", "claude", event]),
+            json!({"session_id":"desktop","cwd":worktree}),
+        );
+    }
+    assert_eq!(
+        mesh.ok(&["inspect", "claude-desktop"])["workspace"],
+        json!(worktree.canonicalize().unwrap())
+    );
 }
 
 #[cfg(unix)]
