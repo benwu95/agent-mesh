@@ -1,7 +1,7 @@
 ---
 feature: hooks-and-notifications
 status: active
-last_updated: 2026-12-20
+last_updated: 2026-12-21
 story_count: 5
 req_count: 15
 ---
@@ -29,8 +29,13 @@ As a developer using a native coding CLI, I want its hooks to identify my curren
 - WHEN automatic registration is disabled, the process already has AGENT_ID or AGENT_MESH_WAKE, or input identifies a nested conversation or subagent, THEN the hook returns an empty JSON object without joining.
 
 #### REQ-HOOKS-AND-NOTIFICATIONS-003: Conversation identity
+Native conversations retain their launch workspace when continuity is established.
 
 - WHEN start or prompt reaches the hook, THEN it requires `session_id` for Claude or Codex, `conversationId` for agy and an absolute workspace from `cwd` or the first workspace path. An empty terminal alone supplies no identity. The join includes available host evidence and discovered Skills. Refreshing the same binding preserves declared Skills and rejects reuse across workspaces.
+- WHEN a native Claude prompt or compact start matches an online or unknown native binding by session ID and either the canonical launch project or both host PID and lifetime, THEN it retains that identity and discovers Skills in the launch workspace even if the current directory differs.
+- WHEN a prompt resumes such an unknown binding, THEN it reports working and delivers any pending reminder once without marking mail read.
+- WHEN the daemon is stopped and on-demand startup is allowed, THEN the hook starts it before resolving the continuing workspace. Disabled startup stays disabled.
+- WHEN evidence fails to establish continuity, THEN ordinary workspace checks reject conflicting reuse. At refresh, reject a resolved binding that is no longer eligible or whose workspace, host PID or host lifetime differs from the lookup. Rejection leaves the binding and pending reminders untouched.
 
 #### REQ-HOOKS-AND-NOTIFICATIONS-004: Post-join checks
 
@@ -120,5 +125,6 @@ _(None)_
 
 | Date | Change | Impact | Stories/REQs |
 |------|--------|--------|-------------|
+| 2026-12-21 | preserve-claude-workspace | MODIFIED REQ-HOOKS-AND-NOTIFICATIONS-003 | REQ-HOOKS-AND-NOTIFICATIONS-003 |
 | 2026-12-20 | fix-delivery-and-upgrade-guards | MODIFIED REQ-HOOKS-AND-NOTIFICATIONS-014 | REQ-HOOKS-AND-NOTIFICATIONS-014 |
 | 2026-12-20 | hooks-and-notifications | Created from archive | REQ-HOOKS-AND-NOTIFICATIONS-001, REQ-HOOKS-AND-NOTIFICATIONS-002, REQ-HOOKS-AND-NOTIFICATIONS-003, REQ-HOOKS-AND-NOTIFICATIONS-004, REQ-HOOKS-AND-NOTIFICATIONS-005, REQ-HOOKS-AND-NOTIFICATIONS-006, REQ-HOOKS-AND-NOTIFICATIONS-007, REQ-HOOKS-AND-NOTIFICATIONS-008, REQ-HOOKS-AND-NOTIFICATIONS-009, REQ-HOOKS-AND-NOTIFICATIONS-010, REQ-HOOKS-AND-NOTIFICATIONS-011, REQ-HOOKS-AND-NOTIFICATIONS-012, REQ-HOOKS-AND-NOTIFICATIONS-013, REQ-HOOKS-AND-NOTIFICATIONS-014, REQ-HOOKS-AND-NOTIFICATIONS-015 |

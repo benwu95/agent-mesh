@@ -30,7 +30,11 @@ impl Drop for Mesh {
 }
 
 fn cli(dir: &Path) -> Command {
-    let mut cmd = Command::new(BIN);
+    cli_with(dir, Path::new(BIN))
+}
+
+fn cli_with(dir: &Path, binary: &Path) -> Command {
+    let mut cmd = Command::new(binary);
     cmd.current_dir(dir)
         .env("USERPROFILE", dir)
         .env("HOME", dir)
@@ -302,10 +306,17 @@ fn hook(mesh: &Mesh, provider: &str, event: &str, payload: Value) -> Value {
 }
 
 fn run_hook(command: &mut Command, payload: Value) -> Value {
+    let output = hook_output(command, payload);
+    assert!(output.status.success(), "{output:?}");
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+fn hook_output(command: &mut Command, payload: Value) -> std::process::Output {
     use std::{io::Write, process::Stdio};
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .spawn()
         .unwrap();
     child
@@ -314,9 +325,22 @@ fn run_hook(command: &mut Command, payload: Value) -> Value {
         .unwrap()
         .write_all(payload.to_string().as_bytes())
         .unwrap();
-    let output = child.wait_with_output().unwrap();
-    assert!(output.status.success(), "{output:?}");
-    serde_json::from_slice(&output.stdout).unwrap()
+    child.wait_with_output().unwrap()
+}
+
+fn start_untracked_claude(mesh: &Mesh, session: &str) {
+    let dir = mesh.home.path();
+    // A different provider stops host discovery before it reaches a real Claude test runner.
+    let binary = dir.join(format!("agy{}", std::env::consts::EXE_SUFFIX));
+    fs::copy(BIN, &binary).unwrap();
+    run_hook(
+        cli_with(dir, &binary)
+            .env("CLAUDE_PROJECT_DIR", dir)
+            .args(["hook", "claude", "start"]),
+        json!({"session_id":session,"cwd":dir}),
+    );
+    let profile = mesh.ok(&["inspect", &format!("claude-{session}")]);
+    assert!(profile["host_pid"].is_null() && profile["host_start"].is_null());
 }
 
 #[test]
@@ -336,7 +360,7 @@ fn claude_prompt_keeps_the_launch_workspace_after_cd() {
             payload,
         )
     };
-    event("start", json!({"session_id":"one","cwd":dir}));
+    start_untracked_claude(&mesh, "one");
     mesh.send("claude-one");
     let nested = json!({"session_id":"one","cwd":child,"agent_id":"worker"});
     assert_eq!(event("prompt", nested), json!({}));
@@ -355,6 +379,80 @@ fn claude_prompt_keeps_the_launch_workspace_after_cd() {
         "start",
         json!({"session_id":"one","cwd":child,"source":"compact"}),
     );
+}
+
+#[test]
+fn claude_prompt_after_expiry_requires_evidence_of_the_launch_workspace() {
+    let mesh = Mesh::start("[session]\nidle_timeout=1\nheartbeat_interval=1");
+    let dir = mesh.home.path();
+    let child = dir.join("service");
+    fs::create_dir_all(child.join(".git")).unwrap();
+    start_untracked_claude(&mesh, "one");
+    sleep(Duration::from_millis(1100));
+    assert_eq!(mesh.ok(&["list", "--unknown"])[0]["id"], "claude-one");
+    mesh.send("claude-one");
+    let prompt = json!({"session_id":"one","cwd":child});
+    let event = |project: &Path| {
+        let mut cmd = cli(dir);
+        cmd.env("CLAUDE_PROJECT_DIR", project)
+            .args(["hook", "claude", "prompt"]);
+        cmd
+    };
+    let rejected = hook_output(&mut event(&child), prompt.clone());
+    assert!(!rejected.status.success());
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("another identity or workspace"));
+    assert_eq!(mesh.ok(&["list", "--unknown"])[0]["id"], "claude-one");
+    let notice = run_hook(&mut event(dir), prompt.clone());
+    check_notice(&notice.to_string());
+    assert!(notice.to_string().contains("inbox updated"));
+    assert_eq!(run_hook(&mut event(dir), prompt), json!({}));
+    let session = mesh.ok(&["inspect", "claude-one"]);
+    assert_eq!(session["workspace"], json!(dir.canonicalize().unwrap()));
+    assert_eq!(session["activity"], "working");
+    let unread = mesh.ok(&["--as", "claude-one", "inbox", "--peek"]);
+    assert_eq!(unread.as_array().unwrap().len(), 1);
+    assert_eq!(unread[0]["text"], MESSAGE);
+    assert_eq!(unread[0]["read"], false);
+}
+
+#[test]
+fn claude_prompt_resolves_the_workspace_on_cold_start_only_when_allowed() {
+    let mut mesh = Mesh::start("");
+    let dir = mesh.home.path();
+    let child = dir.join("service");
+    fs::create_dir_all(child.join(".git")).unwrap();
+    start_untracked_claude(&mesh, "cold");
+    mesh.ok(&["stop"]);
+    mesh.daemon.wait().unwrap();
+    let prompt = json!({"session_id":"cold","cwd":child});
+    let event = || {
+        let mut cmd = cli(dir);
+        cmd.env("CLAUDE_PROJECT_DIR", dir)
+            .args(["hook", "claude", "prompt"]);
+        cmd
+    };
+    let disabled = hook_output(event().arg("--no-start"), prompt.clone());
+    assert!(!disabled.status.success());
+    assert!(
+        !cli(dir)
+            .args(["--no-start", "list"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+
+    let result = hook_output(&mut event(), prompt);
+    let profile = cli(dir)
+        .args(["--no-start", "inspect", "claude-cold"])
+        .output()
+        .unwrap();
+    mesh.ok(&["--no-start", "stop"]);
+    assert!(result.status.success(), "{result:?}");
+    assert!(profile.status.success(), "{profile:?}");
+    let session: Value = serde_json::from_slice(&profile.stdout).unwrap();
+    assert_eq!(session["workspace"], json!(dir.canonicalize().unwrap()));
+    assert_eq!(session["activity"], "working");
 }
 
 #[test]

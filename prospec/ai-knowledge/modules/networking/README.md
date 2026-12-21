@@ -33,7 +33,7 @@ Changes in `src/http.rs` affect both peer and webhook requests. Keep `AGENT_PEER
 ## Pitfalls
 - PeerTaskId validates nonblank IDs up to 256 bytes. Preserve all accepted bytes when polling or canceling.
 - Managed shutdown fails unfinished inbound tasks. Blocking responses and GetTask expose TASK_STATE_FAILED with the original IDs. Only completed results carry artifacts.
-- The authenticated URL path selects the session. Ignore caller-supplied tenant data for routing.
+- The authenticated URL path selects the session. Ignore caller-supplied tenant data for routing. Keep `Network::local` on active-only inspect. Hook recovery must not expose unknown sessions over A2A.
 - Discovery adds the standard card path only at the origin root. Supply the full per-agent card URL for another Mesh daemon.
 - SDK errors can include response bodies. Report the error code only.
 <!-- prospec:auto-end -->

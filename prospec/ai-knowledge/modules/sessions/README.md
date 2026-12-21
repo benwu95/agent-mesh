@@ -31,6 +31,7 @@
 1. To change inbox behavior, update `Store::execute` and the `message_json` view together. Exercise concurrent reads and restart in `tests/local.rs`.
 2. To change routing, trace `selector`, `candidates` and `recipient` in `src/repo.rs`. Cover duplicate checkout names before filtering by provider.
 3. To change host detection, test PID reuse in `src/processes.rs` and stale snapshots after rejoin in `src/presence.rs`.
+4. Keep hook binding lookup separate from ordinary inspect. Project only the workspace and host pair of eligible online or unknown native sessions. Recheck the projection inside the join transaction before changing presence or claiming reminders.
 
 ## Ripple Effects
 Changes to task states affect remote polling, A2A replies and the runtime's cancellation handling.

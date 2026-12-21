@@ -21,17 +21,36 @@ fn notification(id: &str) -> String {
     )
 }
 
-async fn claude_workspace(home: &Path, id: &str, cwd: &str) -> Option<String> {
-    // cwd follows cd, but Desktop can set CLAUDE_PROJECT_DIR to the main checkout of a worktree.
-    let project = env::var("CLAUDE_PROJECT_DIR").ok()?;
-    if project == cwd || !Path::new(&project).is_absolute() {
-        return None;
+fn same_host(bound: &Value, host: Option<&(u32, String)>) -> bool {
+    host.is_some_and(|(pid, token)| {
+        *pid != 0 && !token.is_empty() && bound["host_pid"] == *pid && bound["host_start"] == *token
+    })
+}
+
+async fn claude_binding(
+    home: &Path,
+    id: &str,
+    host: Option<&(u32, String)>,
+    start: bool,
+) -> Option<Value> {
+    let bound = rpc(
+        home,
+        json!({"op":"inspect","id":id,"hook_binding":true}),
+        start,
+    )
+    .await
+    .ok()?;
+    let workspace = bound["workspace"].as_str()?;
+    // cwd follows cd, and Desktop can report the main checkout instead of its worktree.
+    if !same_host(&bound, host) {
+        let project = env::var("CLAUDE_PROJECT_DIR").ok()?;
+        let path = Path::new(&project);
+        if !path.is_absolute() || path.canonicalize().ok()? != Path::new(workspace) {
+            return None;
+        }
     }
-    let path = Path::new(&project).canonicalize().ok()?;
-    let bound = rpc(home, json!({"op":"inspect","id":id}), false)
-        .await
-        .ok()?;
-    (bound["workspace"] == path.to_str()?).then_some(project)
+    // Older daemons return the full profile for inspect.
+    Some(crate::store::binding_evidence(&bound))
 }
 
 pub async fn run(home: &Path, provider: &str, event: &str, start: bool) -> Result<()> {
@@ -92,18 +111,22 @@ pub async fn run(home: &Path, provider: &str, event: &str, start: bool) -> Resul
             .context("missing workspace")
     })?;
     ensure!(Path::new(cwd).is_absolute(), "expected absolute workspace");
-    let project = if provider == "claude" && (event == "prompt" || input["source"] == "compact") {
-        claude_workspace(home, &id, cwd).await
+    let host = crate::processes::host_identity(provider);
+    let binding = if provider == "claude" && (event == "prompt" || input["source"] == "compact") {
+        claude_binding(home, &id, host.as_ref(), start).await
     } else {
         None
     };
-    let workspace = project.as_deref().unwrap_or(cwd);
+    let workspace = binding
+        .as_ref()
+        .and_then(|b| b["workspace"].as_str())
+        .unwrap_or(cwd);
     let activity = if event == "start" { "idle" } else { "working" };
-    let (pid, token) = crate::processes::host_identity(provider).unzip();
+    let (pid, token) = host.unzip();
     let joined = rpc(
         home,
         json!({"op":"join","provider":provider,"session":session,
-        "workspace":workspace,"automatic":true,"notify_on_join":true,"host_pid":pid,"host_start":token,
+        "workspace":workspace,"expected_binding":binding,"automatic":true,"notify_on_join":true,"host_pid":pid,"host_start":token,
         "discovered_skills":crate::skills::discover(provider,workspace),"activity":activity}),
         start,
     )
@@ -186,4 +209,20 @@ pub async fn monitor(home: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn claude_host_requires_a_matching_process_lifetime() {
+        let bound = json!({"host_pid":42,"host_start":"first"});
+        assert!(same_host(&bound, Some(&(42, "first".into()))));
+        assert!(!same_host(&bound, None));
+        assert!(!same_host(&bound, Some(&(42, "second".into()))));
+        assert!(!same_host(&bound, Some(&(43, "first".into()))));
+        let empty = json!({"host_pid":0,"host_start":""});
+        assert!(!same_host(&empty, Some(&(0, String::new()))));
+    }
 }

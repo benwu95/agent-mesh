@@ -78,6 +78,9 @@
     prospec-upgrade/
     prospec-verify/
       references/
+    release/
+    submit-issue/
+    submit-pr/
 .antigravity-plugin/
 .cargo/
 .claude-plugin/
@@ -110,10 +113,18 @@
     prospec-upgrade/
     prospec-verify/
       references/
+    release/
+    submit-issue/
+    submit-pr/
 .codex-plugin/
 .github/
   workflows/
 bin/
+docs/
+  concepts/
+  guides/
+  plans/
+  reference/
 examples/
 integrations/
 prospec/
@@ -153,21 +164,21 @@ tests/
 > non-source ancestor, and both lists are ordered by file volume — a cap keeps the biggest, not the
 > alphabetically first.
 
-- `.agents/` — 66 files: `.md`, `.json`
-- `.claude/` — 65 files: `.md`
-- `prospec/` — 38 files: `.md`, `.yaml`, `(no extension)`
+- `.agents/` — 69 files: `.md`, `.json`
+- `.claude/` — 68 files: `.md`
+- `prospec/` — 39 files: `.md`, `.yaml`, `(no extension)`
+- `docs/` — 19 files: `.md`
 - `.claude-plugin/` — 2 files: `.json`
+- `.github/` — 2 files: `.yml`
 - `integrations/` — 2 files: `.json`
 - `.antigravity-plugin/` — 1 file: `.json`
 - `.cargo/` — 1 file: `.toml`
 - `.codex-plugin/` — 1 file: `.json`
-- `.github/` — 1 file: `.yml`
-- `bin/` — 1 file: `(no extension)`
 - `skills/` — 1 file: `.md`
 
 ## File Stats
 
 | Metric | Value |
 |--------|-------|
-| Total files | 238 |
+| Total files | 276 |
 | Directory Tree depth | 10 |

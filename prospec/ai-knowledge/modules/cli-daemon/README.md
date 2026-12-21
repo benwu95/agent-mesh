@@ -27,7 +27,7 @@
 
 ## Modification Guide
 1. **Add a command.** Extend `Command` in `cli.rs`. Handle local actions in `run`. For IPC, check `request`, then `dispatch` in `main.rs` and `Store::execute` in `src/store.rs`. Test JSON and terminal output.
-2. **Change startup.** Trace `connect` through `serve` and both IPC implementations. Cover manual mode, simultaneous launches and shutdown in `tests/local.rs`.
+2. **Change startup.** Trace `connect` through `serve` and both IPC implementations. Cover manual mode, simultaneous launches and shutdown in `tests/local.rs`. Keep the same startup policy for Claude binding lookup and join in `tests/providers.rs`.
 3. **Change settings.** Pair `manage::setup` with `Providers::parse` in `src/wake.rs`. Check preview and apply behavior in `tests/management.rs`.
 
 ## Ripple Effects

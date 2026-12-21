@@ -35,7 +35,7 @@
 
 ## Modification Guide
 1. For a release, follow `RELEASE.md`. Align Cargo files, the three plugin manifests, installer version and test fixtures. Check both archive formats.
-2. For a hook change, edit `integrations/claude.json`, `integrations/codex.json` or `hooks.json`. Check the Windows command conversion and update both package lists for new assets.
+2. Check hook events in `integrations/claude.json`, `integrations/codex.json` or `hooks.json`. Preserve Claude project variables and stdin through launchers. Check Windows conversion and both package lists for new assets.
 3. For upgrade changes, trace `integrations::execute` through publication and migration. Exercise direct upgrades with `tests/upgrade.sh`. Keep user instructions in both languages under `docs/guides/upgrading*.md`.
 4. For Codex reinstall decisions, check both `migration::same_package` and `codex_current` in `src/integrations.rs`. Exercise an unchanged package and a missing cache separately.
 
