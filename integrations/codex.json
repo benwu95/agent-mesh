@@ -6,6 +6,7 @@
           {
             "type": "command",
             "command": "sh \"${PLUGIN_ROOT}/bin/agent-mesh\" hook codex start",
+            "commandWindows": "& \"$env:PLUGIN_ROOT/bin/agent-mesh.ps1\" hook codex start",
             "timeout": 60
           }
         ]
@@ -17,6 +18,7 @@
           {
             "type": "command",
             "command": "sh \"${PLUGIN_ROOT}/bin/agent-mesh\" hook codex prompt",
+            "commandWindows": "& \"$env:PLUGIN_ROOT/bin/agent-mesh.ps1\" hook codex prompt",
             "timeout": 5
           }
         ]
@@ -28,6 +30,7 @@
           {
             "type": "command",
             "command": "sh \"${PLUGIN_ROOT}/bin/agent-mesh\" hook codex tool",
+            "commandWindows": "& \"$env:PLUGIN_ROOT/bin/agent-mesh.ps1\" hook codex tool",
             "timeout": 3
           }
         ]
@@ -39,6 +42,7 @@
           {
             "type": "command",
             "command": "sh \"${PLUGIN_ROOT}/bin/agent-mesh\" hook codex stop",
+            "commandWindows": "& \"$env:PLUGIN_ROOT/bin/agent-mesh.ps1\" hook codex stop",
             "timeout": 3
           }
         ]
@@ -50,6 +54,7 @@
           {
             "type": "command",
             "command": "sh \"${PLUGIN_ROOT}/bin/agent-mesh\" hook codex end",
+            "commandWindows": "& \"$env:PLUGIN_ROOT/bin/agent-mesh.ps1\" hook codex end",
             "timeout": 5
           }
         ]

@@ -202,6 +202,10 @@ fn execute(
     );
     let available = detect();
     let providers = if all { &available[..] } else { providers };
+    if bundled.is_some() && all && providers.is_empty() {
+        eprintln!("No supported CLI detected. Skipping plugins.");
+        return Ok(Value::Null);
+    }
     ensure!(
         !providers.is_empty(),
         "no supported CLI found on PATH (claude, codex, agy)"

@@ -1,21 +1,21 @@
 {
   "agent-mesh": {
     "SessionStart": [
-      { "type": "command", "command": "sh ./bin/agent-mesh hook agy start", "timeout": 60 }
+      { "type": "command", "command": "\"./bin/agent-mesh.cmd\" hook agy start", "timeout": 60 }
     ],
     "PreInvocation": [
-      { "type": "command", "command": "sh ./bin/agent-mesh hook agy prompt", "timeout": 60 }
+      { "type": "command", "command": "\"./bin/agent-mesh.cmd\" hook agy prompt", "timeout": 60 }
     ],
     "PreToolUse": [
       {
         "matcher": "*",
         "hooks": [
-          { "type": "command", "command": "sh ./bin/agent-mesh hook agy tool", "timeout": 3 }
+          { "type": "command", "command": "\"./bin/agent-mesh.cmd\" hook agy tool", "timeout": 3 }
         ]
       }
     ],
     "Stop": [
-      { "type": "command", "command": "sh ./bin/agent-mesh hook agy stop", "timeout": 3 }
+      { "type": "command", "command": "\"./bin/agent-mesh.cmd\" hook agy stop", "timeout": 3 }
     ]
   }
 }

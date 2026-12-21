@@ -13,6 +13,8 @@ if ($CrossBuild) {
 $version = & $runner --version
 if ($LASTEXITCODE -or $version -notmatch '^agent-mesh (\d+\.\d+\.\d+)$') { throw 'Invalid agent-mesh version' }
 $version = $Matches[1]
+$pin = Get-Content -LiteralPath (Join-Path $root 'install.ps1')
+if ($pin.Trim() -cnotcontains ("`$tag = 'v$version'")) { throw 'Windows bootstrap version mismatch' }
 
 $files = @(
     '.agents/plugins/marketplace.json', '.claude-plugin/marketplace.json',
@@ -50,10 +52,11 @@ try {
                 foreach ($entry in $event.Value) {
                     $handlers = if ($entry.hooks) { $entry.hooks } else { $entry }
                     foreach ($handler in $handlers) {
-                        if ($handler.command -notmatch '^sh .+ (hook (claude|codex|agy) [a-z]+)$') {
+                        if ($handler.command -notmatch '^(?:sh ".+/bin/agent-mesh"|\. ".+/bin/claude\.ps1"; InvokeAgentMesh ".+"|"\./bin/agent-mesh\.cmd") (hook (claude|codex|agy) [a-z]+)$') {
                             throw "Unknown hook in $file"
                         }
                         $action = $Matches[1]
+                        $handler.PSObject.Properties.Remove('commandWindows')
                         if ($Matches[2] -eq 'agy') {
                             $handler.command = '"%LOCALAPPDATA%\Programs\agent-mesh\agent-mesh.exe" ' + $action
                         } else {

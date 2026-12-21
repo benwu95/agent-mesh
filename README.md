@@ -32,7 +32,9 @@ The shared [agent-communication Skill](./skills/agent-communication/SKILL.md) he
 
 ### 1. Install the CLI and plugins
 
-Install the provider CLIs you want to use first. On **macOS or Linux** (glibc), run this in a terminal to install the CLI and selected plugins from the [latest GitHub Release](https://github.com/benwu95/agent-mesh/releases/latest).
+Agent Mesh works with any agent that can run shell commands. If the installer detects no supported provider CLI, it skips plugins.
+
+On **macOS or Linux** (glibc), run this in a terminal to install the CLI and selected plugins from the [latest GitHub Release](https://github.com/benwu95/agent-mesh/releases/latest).
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/benwu95/agent-mesh/main/install.sh | sh
@@ -40,9 +42,13 @@ curl -fsSL https://raw.githubusercontent.com/benwu95/agent-mesh/main/install.sh 
 
 Select providers, choose `quick`, review the plan and type `yes`. The installer verifies the checksum and version. No Rust toolchain or clone is required. For just the CLI, replace `| sh` with `| sh -s -- --cli-only`.
 
-On **Windows 10/11 x64**, download the [Windows ZIP](https://github.com/benwu95/agent-mesh/releases/latest/download/agent-mesh-x86_64-pc-windows-msvc.zip), check its SHA-256 against [SHA256SUMS](https://github.com/benwu95/agent-mesh/releases/latest/download/SHA256SUMS), extract it and run `.\install-local.ps1` in PowerShell from that directory.
+On **Windows 10/11 x64**, open PowerShell to install the latest release and plugins for all detected providers.
 
-On macOS and Linux, you can also [install from a provider marketplace](./docs/getting-started.md#provider-marketplace). The first approved session start installs the shared CLI if needed.
+```powershell
+irm https://raw.githubusercontent.com/benwu95/agent-mesh/main/install.ps1 | iex
+```
+
+On Windows, macOS and Linux you can also [install directly from a provider marketplace](./docs/getting-started.md#provider-marketplace). The first approved `SessionStart` hook downloads the pinned CLI if missing. For manual verification or offline installation, use the [Windows ZIP](./docs/getting-started.md#windows-10--11-x64).
 
 [All installation methods](./docs/getting-started.md) • [Upgrade an existing installation](./docs/guides/upgrading.md)
 

@@ -24,8 +24,8 @@ modules:
     relationships:
       depends_on: [ sessions, networking, runtime, distribution ]
       used_by: [ tests ]
-    last_verified: 2026-12-20T18:00:13.224Z
-    source_digest: source-v1:f8790fa56c441df027c842aba2968dc25a4f03e3a4cd7f543a485fef1613f054
+    last_verified: 2026-12-21T14:21:41.526Z
+    source_digest: source-v1:d5ec67135e179f2962b272db5e410dfaa6a22d713487e346f0f9809905c331dd
   - name: sessions
     category: [ Application ]
     description: Stores profiles, messages, tasks and host presence in SQLite.
@@ -90,6 +90,8 @@ modules:
       - .cargo/config.toml
       - .github/workflows/**
       - install.sh
+      - install.ps1
+      - .gitattributes
       - scripts/**
       - bin/**
       - .agents/plugins/**
@@ -105,13 +107,21 @@ modules:
       - src/migration.rs
       - src/login.rs
       - src/login_windows.rs
-    keywords: [ install.sh, marketplace, migration, plugin.json, agent-communication ]
+    keywords:
+      [
+        install.sh,
+        install.ps1,
+        marketplace,
+        migration,
+        plugin.json,
+        agent-communication
+      ]
     aliases: [ bundle, upgrade, login startup, release ]
     relationships:
       depends_on: []
       used_by: [ cli-daemon, runtime, tests ]
-    last_verified: 2026-12-20T18:00:13.224Z
-    source_digest: source-v1:74f96a7f2dae71e33bdfc05db053d3339ecc24f095aca832fa01c48025977204
+    last_verified: 2026-12-21T14:21:41.526Z
+    source_digest: source-v1:6ede5ffafd7c6ac26580c085656bf7c23296a9ec3bf3f24d400afb3408e87f19
   - name: tests
     category: [ Delivery ]
     description: Exercises the binary, provider adapters and installers.
@@ -124,5 +134,5 @@ modules:
     relationships:
       depends_on: [ cli-daemon, sessions, networking, runtime, distribution ]
       used_by: []
-    last_verified: 2026-12-20T18:00:13.224Z
-    source_digest: source-v1:e29008715f52ae8adcf1de52534f557a6ad0ab27b825cbbb220dd0eb1a642b62
+    last_verified: 2026-12-21T14:25:35.310Z
+    source_digest: source-v1:b60581551ca62da041f116b1e4a0154dc248af3a7d582f6a99aca6e252a3cfb2

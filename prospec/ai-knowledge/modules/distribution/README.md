@@ -7,7 +7,9 @@
 | File | Purpose |
 |------|---------|
 | `install.sh` | Stage a verified release or explicit local build on Unix. |
-| `bin/agent-mesh` | Locate the shared CLI or bootstrap it for plugin use. |
+| `install.ps1` | Verify the online Windows ZIP or stage the pinned EXE for plugin use. |
+| `bin/agent-mesh`, `bin/agent-mesh.ps1` | Reuse the shared CLI or bootstrap it only on session start. |
+| `bin/claude.ps1`, `bin/agent-mesh.cmd` | Bridge Claude and agy shell differences. Codex has a native Windows override. |
 | `scripts/doc-pages.txt` | List reader pages without extensions. Both packagers include the English and Traditional Chinese files. |
 | `scripts/package.sh` | Copy the Unix plugin file list into a new directory. |
 | `scripts/bundle.sh` | Build and check the native Unix archive. |
@@ -20,6 +22,7 @@
 | `.github/workflows/release.yml` | Reuse CI and publish verified artifacts on version tags. |
 
 ## Public API
+- `.\install.ps1 [-CliOnly] [-SessionPathOnly]` uses the same archive installer as a manual Windows download. Default archive installs skip plugins when no provider is detected. The online script uses the verified CLI to detect providers for older ZIPs. Repository bootstrap leaves PATH unchanged.
 - `sh install.sh [--local] [--yes | --cli-only]` selects the source and setup mode independently.
 - `integrations::run(install, all, providers, yes, source)` previews or executes plugin changes.
 - `integrations::bundle(all, providers, source)` installs from a staged package into the stable marketplace.

@@ -18,9 +18,24 @@
 | macOS / Linux 原始碼 | 新版 repo 根目錄 | `sh install.sh --local` |
 | macOS / Linux GitHub Release | 下載 [install.sh](https://raw.githubusercontent.com/benwu95/agent-mesh/main/install.sh)，切換到下載目錄 | `sh install.sh` |
 | macOS / Linux 安裝包 | 新版 tarball 解壓目錄 | `sh install-local.sh` |
+| Windows 線上安裝 | 下載並檢查新版 [install.ps1](https://raw.githubusercontent.com/benwu95/agent-mesh/main/install.ps1)，用 PowerShell 執行 | `.\install.ps1` |
 | Windows x64 ZIP | 在 PowerShell 切換到新版 ZIP 解壓目錄 | `.\install-local.ps1` |
 
 互動式安裝請選原有平台，選擇 `quick` 保留現有設定，輸入 `yes` 確認。使用 `install-local.sh` 時，可在指令後列出要更新的平台。只更新共用執行檔時，Unix 加上 `--cli-only`，Windows 加上 `-CliOnly`。
+
+### Windows 上的 GitHub marketplace
+
+先下載並檢查新版 [install.ps1](https://raw.githubusercontent.com/benwu95/agent-mesh/main/install.ps1)，用 `.\install.ps1 -CliOnly` 更新共用 CLI，保留原本的 GitHub 來源。接著只執行已安裝平台的更新指令，重新啟動後檢查 Hook 權限。
+
+```powershell
+claude plugin marketplace update agent-mesh
+claude plugin update agent-mesh@agent-mesh --scope user
+
+codex plugin marketplace upgrade agent-mesh
+codex plugin add agent-mesh@agent-mesh
+
+agy plugin install https://github.com/benwu95/agent-mesh
+```
 
 ### macOS 或 Linux 上的 GitHub marketplace
 

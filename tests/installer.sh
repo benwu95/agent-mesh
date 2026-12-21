@@ -7,7 +7,7 @@ trap 'exit 1' INT TERM HUP
 unset AGENT_MESH_INSTALL_VERSION AGENT_MESH_BOOTSTRAP
 export HOME="$tmp/home dir" PATH="$tmp/mock:/usr/bin:/bin"
 mkdir -p "$tmp/mock" "$tmp/plugin/bin" "$HOME"
-cp bin/agent-mesh "$tmp/plugin/bin/"
+cp bin/agent-mesh bin/agent-mesh.cmd bin/claude.ps1 "$tmp/plugin/bin/"
 cp install.sh "$tmp/plugin/"
 chmod 600 "$tmp/plugin/bin/agent-mesh" "$tmp/plugin/install.sh"
 
@@ -184,4 +184,28 @@ wait "$pid"
 test "$(cat "$tmp/one")" = one
 test "$(cat "$tmp/two")" = two
 cmp "$HOME/release" "$installed"
+export PLUGIN_ROOT="$tmp/plugin" CLAUDE_PLUGIN_ROOT="$tmp/plugin"
+: > "$HOME/requests"
+for provider in claude codex agy; do
+    command=$(python3 - "$provider" <<'PYTHON'
+import json, sys
+provider = sys.argv[1]
+if provider == 'agy':
+    event = json.load(open('hooks.json'))['agent-mesh']['SessionStart'][0]
+else:
+    event = json.load(open(f'integrations/{provider}.json'))['hooks']['SessionStart'][0]['hooks'][0]
+print(event['command'])
+PYTHON
+)
+    test "$(cd "$tmp/plugin" && printf '%s\n' "$provider" | sh -c "$command")" = "$provider"
+done
+test ! -s "$HOME/requests"
+monitor=$(python3 - "$tmp/plugin" <<'PYTHON'
+import json, sys
+command = json.load(open('.claude-plugin/plugin.json'))['experimental']['monitors'][0]['command']
+print(command.replace('${CLAUDE_PLUGIN_ROOT}', sys.argv[1]))
+PYTHON
+)
+unset CLAUDE_PLUGIN_ROOT
+test "$(sh -c "$monitor")" = monitor
 echo 'Installer and wrapper checks passed'

@@ -18,9 +18,24 @@ Update all providers sharing a local source together. For archives, [verify the 
 | macOS / Linux source build | Updated checkout | `sh install.sh --local` |
 | macOS / Linux GitHub Release | Download [install.sh](https://raw.githubusercontent.com/benwu95/agent-mesh/main/install.sh) and run it from its directory | `sh install.sh` |
 | macOS / Linux archive | Extracted tarball | `sh install-local.sh` |
+| Windows online installer | Review the updated [install.ps1](https://raw.githubusercontent.com/benwu95/agent-mesh/main/install.ps1) and use PowerShell | `.\install.ps1` |
 | Windows x64 ZIP | Extracted ZIP in PowerShell | `.\install-local.ps1` |
 
 In the interactive installer, select the existing providers, choose `quick` to keep settings and confirm with `yes`. With `install-local.sh`, append provider names to limit installation. To update only the shared executable, append `--cli-only` on Unix or `-CliOnly` on Windows.
+
+### GitHub marketplace on Windows
+
+Download and review [install.ps1](https://raw.githubusercontent.com/benwu95/agent-mesh/main/install.ps1). Run `.\install.ps1 -CliOnly` to upgrade the shared CLI while keeping the GitHub source. Run only the commands for your installed providers and review changed hooks after restarting.
+
+```powershell
+claude plugin marketplace update agent-mesh
+claude plugin update agent-mesh@agent-mesh --scope user
+
+codex plugin marketplace upgrade agent-mesh
+codex plugin add agent-mesh@agent-mesh
+
+agy plugin install https://github.com/benwu95/agent-mesh
+```
 
 ### GitHub marketplace on macOS or Linux
 

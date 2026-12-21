@@ -1,5 +1,8 @@
 #!/bin/sh
 set -eu
+case "${MSYSTEM:-}" in
+    ?*) exec powershell.exe -NoProfile -NonInteractive -File "$(cygpath -w "$(dirname "$0")/agent-mesh.ps1")" "$@" ;;
+esac
 bin="$HOME/.local/bin/agent-mesh"
 if [ -x "$bin" ] && [ ! "$bin" -ef "$0" ]; then
     exec "$bin" "$@"

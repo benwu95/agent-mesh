@@ -1,7 +1,7 @@
 # Getting Started
 [繁體中文](./getting-started.zh-TW.md) • [Documentation](./README.md)
 
-Use two terminals in the same working directory to exchange a task and a reply. The CLI alone is enough. For automatic registration and the shared `agent-communication` Skill, install the plugin for each provider you use. Install and sign in to Claude Code (`claude`), Codex (`codex`) or Antigravity CLI (`agy`) first so the installer can find them on `PATH`.
+Use two terminals in the same working directory to exchange a task and a reply. The CLI alone is enough. For automatic registration and the shared `agent-communication` Skill, install the plugin for each provider you use. The installer looks for Claude Code (`claude`), Codex (`codex`) and Antigravity CLI (`agy`) on `PATH` only for plugin setup.
 
 ## 1. Choose one installation method
 
@@ -9,13 +9,21 @@ For an existing installation, follow [Upgrading](./guides/upgrading.md). For a d
 
 ### Windows 10 / 11 x64
 
-Use the native [`agent-mesh-x86_64-pc-windows-msvc.zip`](https://github.com/benwu95/agent-mesh/releases/latest/download/agent-mesh-x86_64-pc-windows-msvc.zip) package. It includes PowerShell hooks for Claude Code and Codex and `cmd.exe` hooks for agy. No WSL, Git Bash or Rust is required. Follow your organization's script execution policy. Run the installer in PowerShell from the extracted directory.
+**Online installation.** Run this in Windows PowerShell 5.1 or PowerShell 7. It immediately executes the script from GitHub.
+
+```powershell
+irm https://raw.githubusercontent.com/benwu95/agent-mesh/main/install.ps1 | iex
+```
+
+To inspect the script first, download [install.ps1](https://raw.githubusercontent.com/benwu95/agent-mesh/main/install.ps1), review it and run `.\install.ps1`. It resolves the latest release or uses `$env:AGENT_MESH_INSTALL_VERSION = "v0.6.0"` if set. It verifies the ZIP checksum and CLI version against the same tag. If no provider is detected, installation continues without plugins.
+
+**Offline installation.** Use the native [`agent-mesh-x86_64-pc-windows-msvc.zip`](https://github.com/benwu95/agent-mesh/releases/latest/download/agent-mesh-x86_64-pc-windows-msvc.zip) package. It includes PowerShell hooks for Claude Code and Codex and `cmd.exe` hooks for agy. No WSL, Git Bash or Rust is required. Follow your organization's script execution policy. Run the installer in PowerShell from the extracted directory.
 
 ```powershell
 .\install-local.ps1
 ```
 
-This installs the CLI in `%LOCALAPPDATA%\Programs\agent-mesh`, adds it to the current and user `PATH` and installs bundled plugins for all detected providers. Pass `-CliOnly` if you have no supported CLI or want to skip plugins. Add `-SessionPathOnly` to change only this shell's `PATH`. Reopen terminals and providers. If older apps still see the previous path, sign out of Windows and back in.
+This installs the CLI in `%LOCALAPPDATA%\Programs\agent-mesh`, adds it to the current and user `PATH` and installs bundled plugins for all detected providers. If no provider is detected, the installer skips plugins automatically. Use `-CliOnly` to skip them even when providers are present. ZIPs from v0.6.0 and v0.6.1 require `-CliOnly` when no provider is detected. Add `-SessionPathOnly` to change only this shell's `PATH`. Reopen terminals and providers. If older apps still see the previous path, sign out of Windows and back in.
 
 ### macOS and Linux with glibc (arm64 or x86_64)
 
@@ -39,11 +47,11 @@ For unattended setup, use `sh install.sh --yes` for quick setup with all detecte
 sh install-local.sh
 ```
 
-To select providers, run `sh install-local.sh claude codex` instead. With no provider or for a CLI-only installation, use `sh install-local.sh --cli-only`.
+To select providers, run `sh install-local.sh claude codex` instead. The default skips plugins when no provider is detected. Use `sh install-local.sh --cli-only` to skip plugins explicitly or when installing a v0.6.0 or v0.6.1 archive without providers.
 
-#### Provider marketplace
+### Provider marketplace
 
-This route requires public access to both the GitHub repo and the release pinned by the plugin. Run only the commands for your provider.
+Use the same commands on Windows 10/11 x64, macOS and Linux. Use current providers with plugin hook support, including `commandWindows` for Codex. Agent Mesh uses PowerShell or `cmd.exe` on Windows and requires no Node.js, WSL or Git Bash. Follow your organization’s script policy. This route requires public access to both the GitHub repo and the release pinned by the plugin. Run only the commands for your provider.
 
 Claude Code
 
@@ -64,9 +72,15 @@ Antigravity CLI
 agy plugin install https://github.com/benwu95/agent-mesh
 ```
 
-Enable the plugin, review the hooks and open a new session. At `SessionStart`, the launcher tries `~/.local/bin/agent-mesh` and then `PATH`. Only if both fail does it use `curl` to download and verify the shared CLI. It skips setup and other providers. If the download fails, check connectivity and the release, then start a new session to retry. An existing CLI needs a [separate upgrade](./guides/upgrading.md).
+Enable the plugin, review hooks (use `/hooks` in Codex) and open a new session. The first approved `SessionStart` checks `%LOCALAPPDATA%\Programs\agent-mesh\agent-mesh.exe` on Windows or `~/.local/bin/agent-mesh` on Unix, then searches `PATH`. Only if missing does it download the pinned CLI and verify its SHA-256 and version. It leaves the user PATH unchanged, skips setup and installs no other plugins. If download fails, check connectivity and release availability and start a new session to retry. An existing CLI needs a [separate upgrade](./guides/upgrading.md).
 
-#### Check your shell path
+### Check your shell path
+
+If the CLI is missing from your Windows PATH, add it to the current PowerShell session.
+
+```powershell
+$env:Path = "$env:LOCALAPPDATA\Programs\agent-mesh;$env:Path"
+```
 
 The Unix installers use `~/.local/bin` for a new CLI. If needed, run this in each terminal and add it to your shell profile.
 

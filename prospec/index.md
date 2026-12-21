@@ -33,7 +33,7 @@ Load these specific convention files only when their topics are relevant to the 
 
 | Module | Keywords | Aliases | Status | Description | Rationale | Depends On |
 | --- | --- | --- | --- | --- | --- | --- |
-| **distribution** | install.sh, marketplace, migration, plugin.json, agent-communication | bundle, upgrade, login startup, release | Active | Builds releases and installs the CLI and provider plugins. | Upgrades must preserve user settings and marketplace registrations. | — |
+| **distribution** | install.sh, install.ps1, marketplace, migration, plugin.json, agent-communication | bundle, upgrade, login startup, release | Active | Builds releases and installs the CLI and provider plugins. | Upgrades must preserve user settings and marketplace registrations. | — |
 | **tests** | cargo test, managed.rs, setup.sh, upgrade.sh, demo.sh | integration tests, smoke checks, fixtures | Active | Exercises the binary, provider adapters and installers. | Process boundaries require isolated homes and external fixtures. | cli-daemon, sessions, networking, runtime, distribution |
 
 _Table format: Module | Keywords | Aliases | Status | Description | Rationale | Depends On_
