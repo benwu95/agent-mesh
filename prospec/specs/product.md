@@ -1,7 +1,7 @@
 ---
 product: agent-mesh
 version: 0.6.0
-last_updated: 2026-12-20
+last_updated: 2026-12-21
 ---
 
 # Agent Mesh — Collaboration across coding sessions
