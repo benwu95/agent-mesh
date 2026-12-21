@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 umask 077
-version=0.6.1
+version=0.6.2
 releases=https://github.com/benwu95/agent-mesh/releases
 
 fail() { echo "agent-mesh: $*" >&2; exit 1; }

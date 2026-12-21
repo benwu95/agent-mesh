@@ -10,7 +10,7 @@ param([switch]$CliOnly, [switch]$SessionPathOnly, [switch]$Bootstrap)
 
     $tag = $env:AGENT_MESH_INSTALL_VERSION
     if ($Bootstrap) {
-        $tag = 'v0.6.1'
+        $tag = 'v0.6.2'
     } elseif (!$tag) {
         $tag = (Invoke-RestMethod -Uri 'https://api.github.com/repos/benwu95/agent-mesh/releases/latest' -TimeoutSec 20).tag_name
     }

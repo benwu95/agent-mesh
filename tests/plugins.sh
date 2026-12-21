@@ -33,8 +33,8 @@ cmp "$root/README.md" "$HOME/.local/share/agent-mesh/marketplace/README.md"
 echo 'Archive upgrade checks passed'
 claude plugin validate "$root" --strict --json
 agy plugin validate "$root" --strict --json
-for plugin in "$CLAUDE_CONFIG_DIR/plugins/cache/agent-mesh/agent-mesh/0.6.1" \
-              "$CODEX_HOME/plugins/cache/agent-mesh/agent-mesh/0.6.1" \
+for plugin in "$CLAUDE_CONFIG_DIR/plugins/cache/agent-mesh/agent-mesh/0.6.2" \
+              "$CODEX_HOME/plugins/cache/agent-mesh/agent-mesh/0.6.2" \
               "$HOME/.gemini/config/plugins/agent-mesh"; do
     for item in skills/agent-communication/SKILL.md bin/agent-mesh bin/agent-mesh.cmd bin/claude.ps1 install.sh integrations/claude.json integrations/codex.json hooks.json; do
         cmp "$root/$item" "$plugin/$item"
@@ -45,8 +45,8 @@ done
 echo 'Three native plugin installs passed'
 mv "$root" "$tmp/moved"
 "$cli" setup --notifications passive --yes
-claude="$CLAUDE_CONFIG_DIR/plugins/cache/agent-mesh/agent-mesh/0.6.1"
-codex="$CODEX_HOME/plugins/cache/agent-mesh/agent-mesh/0.6.1"
+claude="$CLAUDE_CONFIG_DIR/plugins/cache/agent-mesh/agent-mesh/0.6.2"
+codex="$CODEX_HOME/plugins/cache/agent-mesh/agent-mesh/0.6.2"
 agy="$HOME/.gemini/config/plugins/agent-mesh"
 git init -q "$tmp/service"
 printf '{"session_id":"one","cwd":"%s"}' "$tmp" | CLAUDE_PLUGIN_ROOT="$claude" sh -c '. "$CLAUDE_PLUGIN_ROOT/bin/claude.ps1"; InvokeAgentMesh "$CLAUDE_PLUGIN_ROOT" hook claude start' | grep -F -- '--as claude-one'
