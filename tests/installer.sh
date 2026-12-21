@@ -28,13 +28,13 @@ if [ "${PROBE:-}" = hook ]; then
 fi
 while [ "$1" != --output ]; do shift; done
 releases=https://github.com/benwu95/agent-mesh/releases
-base=$releases/download/v${EXPECTED_VERSION:-0.6.0}
+base=$releases/download/v${EXPECTED_VERSION:-0.6.1}
 echo "$3" >> "$HOME/requests"
 if [ "$3" = "$releases/latest" ]; then
     case "${FAILURE:-}" in
-        redirect) printf '200 https://github.com/other/project/releases/tag/v0.6.0' ;;
+        redirect) printf '200 https://github.com/other/project/releases/tag/v0.6.1' ;;
         notfound) printf '404 %s/latest' "$releases"; exit 22 ;;
-        *) printf '200 %s/tag/v%s' "$releases" "${LATEST_VERSION:-0.6.0}" ;;
+        *) printf '200 %s/tag/v%s' "$releases" "${LATEST_VERSION:-0.6.1}" ;;
     esac
     exit 0
 fi
@@ -56,7 +56,7 @@ SH
 cat > "$HOME/release" <<'SH'
 #!/bin/sh
 case "$1" in
-    --version) echo 'agent-mesh 0.6.0' ;;
+    --version) echo 'agent-mesh 0.6.1' ;;
     hook) cat ;;
     *) printf '%s\n' "$@" ;;
 esac
@@ -82,7 +82,7 @@ sh install.sh --cli-only
 test "$(head -n 1 "$HOME/requests")" = https://github.com/benwu95/agent-mesh/releases/latest
 test "$(wc -l < "$HOME/requests")" -eq 3
 : > "$HOME/requests"
-LATEST_VERSION=0.7.0 AGENT_MESH_INSTALL_VERSION=v0.6.0 sh install.sh --cli-only
+LATEST_VERSION=0.7.0 AGENT_MESH_INSTALL_VERSION=v0.6.1 sh install.sh --cli-only
 test "$(wc -l < "$HOME/requests")" -eq 2
 : > "$HOME/requests"
 if AGENT_MESH_INSTALL_VERSION=../bad sh install.sh --cli-only 2>"$tmp/error"; then exit 1; fi
@@ -96,7 +96,7 @@ done
 if LATEST_VERSION=0.7.0 EXPECTED_VERSION=0.7.0 sh install.sh --cli-only 2>"$tmp/error"; then exit 1; fi
 grep -F 'unexpected binary version' "$tmp/error"
 cmp "$HOME/release" "$installed"
-export AGENT_MESH_INSTALL_VERSION=0.6.0
+export AGENT_MESH_INSTALL_VERSION=0.6.1
 for failure in 404 partial empty missing network binary; do
     : > "$HOME/requests"
     if FAILURE=$failure sh install.sh --cli-only 2>"$tmp/error"; then exit 1; fi
@@ -105,7 +105,7 @@ for failure in 404 partial empty missing network binary; do
         *) file=SHA256SUMS; requests=1 ;;
     esac
     test "$(wc -l < "$HOME/requests")" -eq "$requests"
-    grep -F "download failed" "$tmp/error" | grep -F "/v0.6.0/$file" >/dev/null
+    grep -F "download failed" "$tmp/error" | grep -F "/v0.6.1/$file" >/dev/null
     if grep -E 'awk:|missing or duplicate checksum' "$tmp/error"; then exit 1; fi
     cmp "$HOME/release" "$installed"
 done
@@ -143,17 +143,17 @@ test ! -s "$HOME/requests"
 cmp "$HOME/release" "$installed"
 printf '\n# tampered\n' >> "$HOME/release"
 if sh install.sh --cli-only; then exit 1; fi
-test "$("$installed" --version)" = "agent-mesh 0.6.0"
+test "$("$installed" --version)" = "agent-mesh 0.6.1"
 if cmp -s "$HOME/release" "$installed"; then exit 1; fi
 test "$(sh bin/agent-mesh 'two words' --json)" = "$(printf 'two words\n--json')"
 mv "$installed" "$tmp/mock/agent-mesh"
-test "$(sh bin/agent-mesh --version)" = "agent-mesh 0.6.0"
-test "$(PATH="$PWD/bin:$PATH" sh bin/agent-mesh --version)" = "agent-mesh 0.6.0"
+test "$(sh bin/agent-mesh --version)" = "agent-mesh 0.6.1"
+test "$(PATH="$PWD/bin:$PATH" sh bin/agent-mesh --version)" = "agent-mesh 0.6.1"
 test ! -f "$installed"
 mv "$tmp/mock/agent-mesh" "$HOME/release"
-test "$(sh "$tmp/plugin/bin/agent-mesh" --version)" = "agent-mesh 0.6.0"
+test "$(sh "$tmp/plugin/bin/agent-mesh" --version)" = "agent-mesh 0.6.1"
 rm "$installed"
-test "$(PATH="$PWD/bin:$PATH" sh bin/agent-mesh --version)" = "agent-mesh 0.6.0"
+test "$(PATH="$PWD/bin:$PATH" sh bin/agent-mesh --version)" = "agent-mesh 0.6.1"
 test -x "$installed"
 rm "$installed"
 wrapper="$tmp/plugin/bin/agent-mesh"
