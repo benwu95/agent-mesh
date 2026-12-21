@@ -11,7 +11,7 @@
       {
         "name": "agent-mesh-inbox",
         "description": "Notify this Claude session of new messages",
-        "command": "sh \"${CLAUDE_PLUGIN_ROOT}/bin/agent-mesh\" monitor"
+        "command": ". \"${CLAUDE_PLUGIN_ROOT}/bin/claude.ps1\"; InvokeAgentMesh \"${CLAUDE_PLUGIN_ROOT}\" monitor"
       }
     ]
   }

@@ -32,7 +32,9 @@
 
 ### 1. 安裝 CLI 與 Plugin
 
-先安裝要使用的 agent CLI。在 **macOS 或 Linux**（glibc）終端機執行以下指令，從[最新的 GitHub Release](https://github.com/benwu95/agent-mesh/releases/latest) 安裝共用 CLI 和選定的 Plugin。
+任何能執行 shell 指令的 agent 都能使用 Agent Mesh。安裝程式若未偵測到支援的 Provider CLI，會自動略過 Plugin。
+
+在 **macOS 或 Linux**（glibc）終端機執行以下指令，從[最新的 GitHub Release](https://github.com/benwu95/agent-mesh/releases/latest) 安裝共用 CLI 和選定的 Plugin。
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/benwu95/agent-mesh/main/install.sh | sh
@@ -40,9 +42,13 @@ curl -fsSL https://raw.githubusercontent.com/benwu95/agent-mesh/main/install.sh 
 
 選擇平台與 `quick`，核對摘要後輸入 `yes`。安裝程式會驗證 SHA-256 和版本，無須安裝 Rust 或下載原始碼。只需要 CLI 時，將 `| sh` 改為 `| sh -s -- --cli-only`。
 
-在 **Windows 10/11 x64** 上，下載 [Windows ZIP](https://github.com/benwu95/agent-mesh/releases/latest/download/agent-mesh-x86_64-pc-windows-msvc.zip)，依 [SHA256SUMS](https://github.com/benwu95/agent-mesh/releases/latest/download/SHA256SUMS) 核對雜湊值。解壓縮後，在該目錄用 PowerShell 執行 `.\install-local.ps1`。
+在 **Windows 10/11 x64** 上，開啟 PowerShell，執行以下指令安裝最新版本和所有偵測到的 Plugin。
 
-macOS 和 Linux 也能[直接從 marketplace 安裝 Plugin](./docs/getting-started.zh-TW.md#從-marketplace-安裝)。首次獲准執行的 SessionStart Hook 會在找不到共用 CLI 時自動安裝。
+```powershell
+irm https://raw.githubusercontent.com/benwu95/agent-mesh/main/install.ps1 | iex
+```
+
+也可在 Windows、macOS 和 Linux [直接從 Provider marketplace 安裝](./docs/getting-started.zh-TW.md#從-marketplace-安裝)。第一次核准的 `SessionStart` Hook 會在缺少 CLI 時下載 Plugin 指定的版本。若需手動核對安裝包或離線安裝，請參閱 [Windows ZIP 安裝方式](./docs/getting-started.zh-TW.md#windows-10--11-x64)。
 
 [所有安裝方式](./docs/getting-started.zh-TW.md) • [升級現有安裝](./docs/guides/upgrading.zh-TW.md)
 

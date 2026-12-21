@@ -36,7 +36,7 @@ agy plugin validate "$root" --strict --json
 for plugin in "$CLAUDE_CONFIG_DIR/plugins/cache/agent-mesh/agent-mesh/0.6.1" \
               "$CODEX_HOME/plugins/cache/agent-mesh/agent-mesh/0.6.1" \
               "$HOME/.gemini/config/plugins/agent-mesh"; do
-    for item in skills/agent-communication/SKILL.md bin/agent-mesh install.sh integrations/claude.json integrations/codex.json hooks.json; do
+    for item in skills/agent-communication/SKILL.md bin/agent-mesh bin/agent-mesh.cmd bin/claude.ps1 install.sh integrations/claude.json integrations/codex.json hooks.json; do
         cmp "$root/$item" "$plugin/$item"
     done
     sh "$plugin/bin/agent-mesh" skill > "$tmp/skill"
@@ -49,9 +49,9 @@ claude="$CLAUDE_CONFIG_DIR/plugins/cache/agent-mesh/agent-mesh/0.6.1"
 codex="$CODEX_HOME/plugins/cache/agent-mesh/agent-mesh/0.6.1"
 agy="$HOME/.gemini/config/plugins/agent-mesh"
 git init -q "$tmp/service"
-printf '{"session_id":"one","cwd":"%s"}' "$tmp" | sh "$claude/bin/agent-mesh" hook claude start | grep -F -- '--as claude-one'
+printf '{"session_id":"one","cwd":"%s"}' "$tmp" | CLAUDE_PLUGIN_ROOT="$claude" sh -c '. "$CLAUDE_PLUGIN_ROOT/bin/claude.ps1"; InvokeAgentMesh "$CLAUDE_PLUGIN_ROOT" hook claude start' | grep -F -- '--as claude-one'
 printf '{"session_id":"two","cwd":"%s"}' "$tmp/service" | sh "$codex/bin/agent-mesh" hook codex start | grep -F -- '--as codex-two'
-printf '{"conversationId":"three","cwd":"%s"}' "$tmp" | sh "$agy/bin/agent-mesh" hook agy start | grep -F -- '--as agy-three'
+printf '{"conversationId":"three","cwd":"%s"}' "$tmp" | (cd "$agy" && sh -c '"./bin/agent-mesh.cmd" hook agy start') | grep -F -- '--as agy-three'
 for id in claude-one codex-two agy-three; do
     "$cli" --json list --all --skill agent-communication | grep -F "\"id\":\"$id\"" >/dev/null
 done

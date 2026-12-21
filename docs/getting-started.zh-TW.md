@@ -1,7 +1,7 @@
 # 入門指南
 [English](./getting-started.md) • [文件](./README.zh-TW.md)
 
-在同一個工作目錄開兩個終端機，只用 CLI 就能委派任務、收取回覆。若要自動註冊 session 並使用共用的 `agent-communication` Skill，請為各平台安裝 Plugin。先安裝並登入要用的 Claude Code（`claude`）、Codex（`codex`）或 Antigravity CLI（`agy`），讓安裝程式能從 `PATH` 找到它們。
+在同一個工作目錄開兩個終端機，只用 CLI 就能委派任務、收取回覆。若要自動註冊 session 並使用共用的 `agent-communication` Skill，請為各平台安裝 Plugin。安裝程式從 `PATH` 偵測 Claude Code（`claude`）、Codex（`codex`）和 Antigravity CLI（`agy`），只用來決定要安裝哪些 Plugin。
 
 ## 1. 選擇一種安裝方式
 
@@ -9,13 +9,21 @@
 
 ### Windows 10 / 11 x64
 
-使用原生 [`agent-mesh-x86_64-pc-windows-msvc.zip`](https://github.com/benwu95/agent-mesh/releases/latest/download/agent-mesh-x86_64-pc-windows-msvc.zip) 安裝包。包內的 Claude Code 和 Codex Hook 使用 PowerShell，agy Hook 使用 `cmd.exe`。不需要 WSL、Git Bash 或 Rust。請遵循組織的指令碼執行原則，在 PowerShell 切換到解壓目錄後執行安裝程式。
+**線上安裝。** 在 Windows PowerShell 5.1 或 PowerShell 7 執行。這行指令會立即執行 GitHub 上的指令碼。
+
+```powershell
+irm https://raw.githubusercontent.com/benwu95/agent-mesh/main/install.ps1 | iex
+```
+
+若要先檢查內容，可下載 [install.ps1](https://raw.githubusercontent.com/benwu95/agent-mesh/main/install.ps1)，檢查後執行 `.\install.ps1`。預設使用最新 Release，也可先設定 `$env:AGENT_MESH_INSTALL_VERSION = "v0.6.0"`。安裝程式會核對同一個 tag 的 ZIP、SHA-256 和 CLI 版本。未偵測到支援的 Provider 時，安裝程式會略過 Plugin，繼續安裝 CLI。
+
+**離線安裝。** 使用原生 [`agent-mesh-x86_64-pc-windows-msvc.zip`](https://github.com/benwu95/agent-mesh/releases/latest/download/agent-mesh-x86_64-pc-windows-msvc.zip) 安裝包。包內的 Claude Code 和 Codex Hook 使用 PowerShell，agy Hook 使用 `cmd.exe`。不需要 WSL、Git Bash 或 Rust。請遵循組織的指令碼執行原則，在 PowerShell 切換到解壓目錄後執行安裝程式。
 
 ```powershell
 .\install-local.ps1
 ```
 
-安裝程式會把 CLI 放在 `%LOCALAPPDATA%\Programs\agent-mesh`，更新目前 PowerShell 和使用者的 `PATH`，並為所有偵測到的平台安裝包內的 Plugin。若尚未安裝支援的 CLI 或只需要 Agent Mesh CLI，請加上 `-CliOnly`。加上 `-SessionPathOnly` 則只更新目前 PowerShell 的 `PATH`。重新開啟終端機和各平台 CLI。若其他應用程式仍使用舊路徑，請登出 Windows 再登入。
+安裝程式會把 CLI 放在 `%LOCALAPPDATA%\Programs\agent-mesh`，更新目前 PowerShell 和使用者的 `PATH`，並為所有偵測到的平台安裝包內的 Plugin。未偵測到支援的平台時會自動略過 Plugin。若已安裝平台但想略過 Plugin，請加上 `-CliOnly`。使用 v0.6.0 或 v0.6.1 的 ZIP 且未安裝支援的平台時，仍須加上 `-CliOnly`。加上 `-SessionPathOnly` 則只更新目前 PowerShell 的 `PATH`。重新開啟終端機和各平台 CLI。若其他應用程式仍使用舊路徑，請登出 Windows 再登入。
 
 ### macOS 和使用 glibc 的 Linux（arm64 或 x86_64）
 
@@ -39,11 +47,11 @@ curl -fsSL https://raw.githubusercontent.com/benwu95/agent-mesh/main/install.sh 
 sh install-local.sh
 ```
 
-要指定平台，改用 `sh install-local.sh claude codex`。尚未安裝任何平台或只需要 CLI 時，請用 `sh install-local.sh --cli-only`。
+要指定平台，改用 `sh install-local.sh claude codex`。未偵測到支援的平台時會自動略過 Plugin。若要主動略過 Plugin，或在沒有支援平台的環境中使用 v0.6.0 或 v0.6.1 的安裝包，請用 `sh install-local.sh --cli-only`。
 
-#### 從 marketplace 安裝
+### 從 marketplace 安裝
 
-這個方式需要 GitHub repo 和 Plugin 指定版本的 GitHub Release 都已公開。只執行所用平台的指令即可。
+Windows 10/11 x64、macOS 和 Linux 共用以下指令。請使用支援 Plugin Hook 的新版 Provider，Codex 需支援 `commandWindows`。Windows 使用內建 PowerShell 或 `cmd.exe`，Agent Mesh 無須 Node.js、WSL 或 Git Bash。請遵循組織的指令碼執行原則。這個方式需要 GitHub repo 和 Plugin 指定版本的 GitHub Release 都已公開。只執行所用平台的指令即可。
 
 Claude Code
 
@@ -64,9 +72,15 @@ Antigravity CLI
 agy plugin install https://github.com/benwu95/agent-mesh
 ```
 
-啟用 Plugin、審查 Hook 後，開啟新 session。在 `SessionStart`，啟動程式會先找 `~/.local/bin/agent-mesh`，再查 `PATH`。兩處都找不到才會用 `curl` 下載並驗證共用 CLI。這個流程不會開啟安裝精靈、修改設定或替其他平台安裝 Plugin。下載失敗時，檢查網路與 Release，再開啟新 session 重試。已有的 CLI 需要[另行升級](./guides/upgrading.zh-TW.md)。
+啟用 Plugin、審查 Hook 後，開啟新 session。Codex 可用 `/hooks` 確認。第一次核准的 `SessionStart` 會先找 Windows 的 `%LOCALAPPDATA%\Programs\agent-mesh\agent-mesh.exe` 或 Unix 的 `~/.local/bin/agent-mesh`，再查 `PATH`。找不到時才會下載 Plugin 指定版本的 CLI，核對 SHA-256 和版本後啟用。這個流程不會修改使用者的 `PATH`、執行互動設定或替其他平台安裝 Plugin。若失敗，確認網路與 Release 後重開 session。已有的 CLI 需要[另行升級](./guides/upgrading.zh-TW.md)。
 
-#### 確認 shell 路徑
+### 確認 shell 路徑
+
+在 Windows 若目前的 PowerShell 找不到 CLI，可以在該視窗執行以下指令。
+
+```powershell
+$env:Path = "$env:LOCALAPPDATA\Programs\agent-mesh;$env:Path"
+```
 
 在 Unix 上，安裝程式會把新安裝的共用 CLI 放在 `~/.local/bin`。若該目錄尚未加入 `PATH`，請在各終端機執行以下指令，並將它加入 shell 設定檔。
 

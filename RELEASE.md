@@ -1,6 +1,6 @@
 # 發行與回復
 
-從乾淨的 main 建置。同步更新 Cargo.toml、Cargo.lock、三個 plugin.json、install.sh 及測試中的版本。確認 GitHub repo 是 benwu95/agent-mesh，負責人已用 benwu95 登入。不要從開發中的工作目錄直接安裝 marketplace。
+從乾淨的 main 建置。同步更新 Cargo.toml、Cargo.lock、三個 plugin.json、install.sh、install.ps1 的 bootstrap tag 及測試中的版本。確認 GitHub repo 是 benwu95/agent-mesh，負責人已用 benwu95 登入。不要從開發中的工作目錄直接安裝 marketplace。
 
 ```sh
 cargo fmt --check
@@ -27,6 +27,8 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked -- --test-threads=1
 cargo build --release --locked
 .\scripts\package-windows.ps1
+powershell.exe -NoProfile -NonInteractive -File .\tests\online-windows.ps1
+.\tests\online-windows.ps1
 .\tests\installer-windows.ps1
 ```
 

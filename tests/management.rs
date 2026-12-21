@@ -54,6 +54,22 @@ fn run(dir: &Path, args: &[&str]) -> Value {
 }
 
 #[test]
+fn bundle_installs_without_providers_but_explicit_plugin_requests_fail() {
+    let home = fixture(&[]);
+    let dir = home.path();
+    let binary = dir.join(".local/bin/agent-mesh");
+    for args in [["install-bundle", "codex"], ["install", "--all"]] {
+        let out = cli(dir).args(args).output().unwrap();
+        assert!(!out.status.success(), "{args:?}");
+        assert!(!binary.exists());
+    }
+    let out = cli(dir).args(["install-bundle", "--all"]).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(binary.is_file());
+    assert!(!dir.join(".local/share/agent-mesh/marketplace").exists());
+}
+
+#[test]
 fn install_previews_before_running_only_detected_providers() {
     let home = fixture(&["claude", "codex", "agy"]);
     let dir = home.path();

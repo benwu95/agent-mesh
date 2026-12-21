@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/bin/agent-mesh\" hook claude start",
+            "command": ". \"${CLAUDE_PLUGIN_ROOT}/bin/claude.ps1\"; InvokeAgentMesh \"${CLAUDE_PLUGIN_ROOT}\" hook claude start",
             "timeout": 60
           }
         ]
@@ -16,7 +16,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/bin/agent-mesh\" hook claude prompt",
+            "command": ". \"${CLAUDE_PLUGIN_ROOT}/bin/claude.ps1\"; InvokeAgentMesh \"${CLAUDE_PLUGIN_ROOT}\" hook claude prompt",
             "timeout": 5
           }
         ]
@@ -27,7 +27,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/bin/agent-mesh\" hook claude tool",
+            "command": ". \"${CLAUDE_PLUGIN_ROOT}/bin/claude.ps1\"; InvokeAgentMesh \"${CLAUDE_PLUGIN_ROOT}\" hook claude tool",
             "timeout": 3
           }
         ]
@@ -38,7 +38,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/bin/agent-mesh\" hook claude stop",
+            "command": ". \"${CLAUDE_PLUGIN_ROOT}/bin/claude.ps1\"; InvokeAgentMesh \"${CLAUDE_PLUGIN_ROOT}\" hook claude stop",
             "timeout": 3
           }
         ]
@@ -49,7 +49,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/bin/agent-mesh\" hook claude end",
+            "command": ". \"${CLAUDE_PLUGIN_ROOT}/bin/claude.ps1\"; InvokeAgentMesh \"${CLAUDE_PLUGIN_ROOT}\" hook claude end",
             "timeout": 5
           }
         ]

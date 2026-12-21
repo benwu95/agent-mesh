@@ -10,11 +10,12 @@
 | `tests/a2a.rs` | Exchange remote tasks and probe JSON-RPC over loopback. |
 | `tests/providers.rs` | Exercise hooks, wake delivery, activity and discovered skills. |
 | `tests/managed.rs` | Drive a simulated ACP child, including cancellation and exit. |
-| `tests/management.rs` | Stub provider CLIs for installation and configuration. |
+| `tests/management.rs` | Check empty provider selection for bundled and explicit installs. Stub provider CLIs for installation and configuration. |
 | `tests/shell.rs` | Verify shell wrappers and argument forwarding. |
 | `tests/installer.sh` | Simulate latest and pinned release downloads, failed redirects and version-pinned plugin bootstrap. |
 | `tests/setup.sh` | Check Unix setup and compare installed documentation with both language versions, as on Windows. |
-| `tests/installer-windows.ps1` | Exercise the Windows ZIP and distinguish a blocked hook process from a leaked output pipe. |
+| `tests/online-windows.ps1` | Simulate Windows release downloads, launch the pipeline from a temporary directory and check failure and concurrent publication. |
+| `tests/installer-windows.ps1` | Exercise repository hooks and the Windows ZIP and distinguish a blocked hook process from a leaked output pipe. |
 | `tests/plugins.sh` | Check plugin installs and synthetic sessions. |
 | `tests/upgrade.sh` | Upgrade an older marketplace and check registrations. |
 

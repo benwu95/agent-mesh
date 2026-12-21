@@ -5,12 +5,22 @@ $zip = Join-Path $root 'target/release/agent-mesh-x86_64-pc-windows-msvc.zip'
 $work = Join-Path ([IO.Path]::GetTempPath()) "mesh test $([guid]::NewGuid())"
 $stage = Join-Path $work 'package'
 $saved = $env:LOCALAPPDATA, $env:Path, $env:AGENT_HOME, $env:USERPROFILE, $env:AGENT_ID, $env:AGENT_MESH_WAKE, $env:CLAUDE_CONFIG_DIR, $env:CODEX_HOME
-function Test-StartHook($command, $name) {
+function Test-StartHook($command, $name, $marketplace = $null) {
     $info = [Diagnostics.ProcessStartInfo]::new()
     $info.UseShellExecute = $false
     $info.RedirectStandardInput = $true
     $info.RedirectStandardOutput = $true
     $info.WorkingDirectory = $work
+    if ($marketplace) {
+        $info.WorkingDirectory = $marketplace
+        $info.Environment['LOCALAPPDATA'] = Join-Path $work "first $name"
+        $info.Environment['PATH'] = "$env:SystemRoot\System32"
+        $info.Environment['CLAUDE_PLUGIN_ROOT'] = $marketplace
+        $info.Environment['PLUGIN_ROOT'] = $marketplace
+        $info.Environment['FIXTURE_EXE'] = Join-Path $stage 'agent-mesh.exe'
+        $info.Environment['AGENT_MESH_INSTALL_VERSION'] = 'v99.99.99'
+        $command = $command.Replace('${CLAUDE_PLUGIN_ROOT}', '${env:CLAUDE_PLUGIN_ROOT}')
+    }
     if ($name -eq 'agy') {
         $info.FileName = "$env:SystemRoot\System32\cmd.exe"
         $info.Arguments = '/d /s /c "' + $command + '"'
@@ -64,10 +74,20 @@ try {
     if (!(Test-Path -LiteralPath $exe) -or (Get-ChildItem -LiteralPath $dir -Directory)) { throw 'CLI-only failed' }
     if ($dir -notin ($env:Path -split ';')) { throw 'Missing PATH entry' }
 
+    $buildPath = $env:Path
+    $env:Path = "$env:SystemRoot\System32"
+    Remove-Item -LiteralPath $exe
+    & $installer -SessionPathOnly
+    if (!(Test-Path -LiteralPath $exe) -or (Test-Path -LiteralPath (Join-Path $dir 'marketplace')) -or $dir -notin ($env:Path -split ';')) {
+        throw 'Default archive installation without providers failed'
+    }
+    $env:Path = $buildPath
+
     $stub = Join-Path $work 'stub.rs'
     [IO.File]::WriteAllText($stub, @'
 fn main() {
     let args: Vec<_> = std::env::args().collect();
+    std::fs::write(std::env::current_exe().unwrap().with_extension("called"), b"").unwrap();
     assert_eq!(args[1], "plugin");
     assert!(!args.iter().any(|v| v=="remove" || v=="uninstall"));
     let legacy = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap())
@@ -98,6 +118,13 @@ fn main() {
     Copy-Item -LiteralPath $stubExe -Destination (Join-Path $work 'claude.exe')
     Copy-Item -LiteralPath $stubExe -Destination (Join-Path $work 'agy.exe')
     $env:Path = "$work;$dir;$env:SystemRoot\System32"
+    $onlineTest = Join-Path $PSScriptRoot 'online-windows.ps1'
+    if ((Get-Command $onlineTest).Parameters.ContainsKey('Full')) { throw 'Unisolated test mode available' }
+    $prior = (Get-FileHash -LiteralPath $exe).Hash
+    & $onlineTest -ProviderStub $stubExe
+    if ((Get-FileHash -LiteralPath $exe).Hash -ne $prior -or (Test-Path (Join-Path $dir 'marketplace'))) {
+        throw 'Pipeline escaped fixture isolation'
+    }
     & $installer -SessionPathOnly
     $legacy = Join-Path $dir 'plugin-0.4.0'
     Move-Item -LiteralPath (Join-Path $dir 'marketplace') -Destination $legacy
@@ -156,6 +183,39 @@ if ($LASTEXITCODE -or $result.id -ne 'agent-mesh@agent-mesh') { throw 'Native ar
         }
         $hooks = Get-Content -Raw -LiteralPath (Join-Path $plugin 'hooks.json') | ConvertFrom-Json
         Test-StartHook $hooks.'agent-mesh'.SessionStart[0].command 'agy'
+        Write-Host "Testing repository SessionStart hooks from clean profiles"
+        $source = Join-Path $work 'Git plugin'
+        [IO.Directory]::CreateDirectory($source) | Out-Null
+        Copy-Item -LiteralPath (Join-Path $root 'bin') -Destination $source -Recurse
+        Copy-Item -LiteralPath (Join-Path $root 'install.ps1') -Destination (Join-Path $source 'online.ps1')
+        $wrapper = @'
+param([switch]$Bootstrap)
+function Invoke-WebRequest([switch]$UseBasicParsing, $Uri, $OutFile, $TimeoutSec) {
+    $asset = 'agent-mesh-x86_64-pc-windows-msvc.exe'
+    $tag = 'v' + ((& $env:FIXTURE_EXE --version) -split ' ')[1]
+    $url = "https://github.com/benwu95/agent-mesh/releases/download/$tag"
+    if ($Uri -eq "$url/SHA256SUMS") {
+        [IO.File]::WriteAllText($OutFile, "$( (Get-FileHash $env:FIXTURE_EXE).Hash )  $asset")
+    } elseif ($Uri -eq "$url/$asset") {
+        [IO.File]::Copy($env:FIXTURE_EXE, $OutFile)
+    } else { throw "Unexpected hook request $Uri" }
+}
+& "$PSScriptRoot/online.ps1" -Bootstrap:$Bootstrap
+'@
+        [IO.File]::WriteAllText((Join-Path $source 'install.ps1'), $wrapper)
+        foreach ($name in 'claude', 'codex', 'agy') {
+            if ($name -eq 'agy') {
+                $cmd = (Get-Content -Raw (Join-Path $root 'hooks.json') | ConvertFrom-Json).'agent-mesh'.SessionStart[0].command
+            } else {
+                $handler = (Get-Content -Raw (Join-Path $root "integrations/$name.json") | ConvertFrom-Json).hooks.SessionStart[0].hooks[0]
+                $cmd = if ($name -eq 'codex') { $handler.commandWindows } else { $handler.command }
+            }
+            Test-StartHook $cmd $name $source
+            $first = Join-Path $work "first $name/Programs/agent-mesh"
+            if (!(Test-Path (Join-Path $first 'agent-mesh.exe')) -or (Test-Path (Join-Path $first 'marketplace'))) {
+                throw "Invalid first installation for $name"
+            }
+        }
         Write-Host "Testing session registration and IPC"
         if ((& $exe --json list | ConvertFrom-Json).Count -ne 3) { throw 'Missing sessions' }
         & $exe --as claude-one send codex-one 'native message'
