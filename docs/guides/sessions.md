@@ -40,6 +40,18 @@ agent-mesh delegate --repo api --provider codex 'Find the page size limit. Cite 
 
 For a native session, ask the recipient to check its inbox. Preview with `agent-mesh inbox --peek`, then run `agent-mesh inbox` to mark messages read. Use the latest **received** ID for `follow-up RECEIVED_ID 'Do you need a total count?'` to continue a discussion or `reply RECEIVED_ID 'Conclusion'` to close it. The original partner stays bound even if more sessions join. Use `reply` for questions and completed tasks too. A Managed Agent handles the reply itself.
 
+### Delegate an edit to a native session
+
+Choose one online session in the intended worktree. For example, ask the API agent to change one file and verify the result.
+
+```sh
+agent-mesh delegate --repo api --provider codex 'Update the pagination example in README.md to use a limit of 50. Check the diff and report the changed lines.'
+```
+
+A joined native session can show `managed=true` with no `runtime`. After pickup, the recipient checks its binding with `whoami` and matches the message ID, sender and recipient against `status TASK_ID`. For a working local task (`route=local`, `state=working`) that explicitly requests an edit, it uses its existing permissions without a separate Mesh confirmation. Provider approvals and project rules still apply. Trust the other participants in the same local Mesh before allowing edits.
+
+Inspection tasks, questions, discussions and inbound A2A messages grant no write access. [Managed Agents](./managed-agents.md) still need explicit write access. Check the reply for changed files, verification or blockers. A completed task confirms a reply. Cancellation stops further work once observed and leaves prior edits in place.
+
 ## The terminal is open but the session is missing
 
 > Which terminal agents haven’t joined yet?

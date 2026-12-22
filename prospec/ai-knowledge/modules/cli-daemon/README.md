@@ -31,7 +31,7 @@
 3. **Change settings.** Pair `manage::setup` with `Providers::parse` in `src/wake.rs`. Check preview and apply behavior in `tests/management.rs`.
 
 ## Ripple Effects
-Derive native access from `runtime-start` or `runtime-start-write` in dispatch. Ordinary joins cannot declare runtime access.
+Derive managed access from `runtime-start` or `runtime-start-write` in dispatch. Ordinary joins cannot declare runtime access. Keep native delegation examples in both sessions guides aligned with the embedded Skill.
 
 Changing the reply envelope affects hooks and managed sessions. Keep the Windows client acknowledgement in sync with the server's wait before closing the pipe.
 

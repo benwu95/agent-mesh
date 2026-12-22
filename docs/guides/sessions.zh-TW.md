@@ -40,6 +40,18 @@ agent-mesh delegate --repo api --provider codex 'Find the page size limit. Cite 
 
 若收件端是原生 session，請對方檢查 inbox。先用 `agent-mesh inbox --peek` 預覽，再用 `agent-mesh inbox` 讀取並標為已讀。要繼續討論，用**最近收到的訊息 ID** 執行 `follow-up RECEIVED_ID 'Do you need a total count?'`，要結束則用 `reply RECEIVED_ID 'Conclusion'`。即使有新 session 加入，對象仍是原本的討論者。回答問題或完成委派也用 `reply`。Managed Agent 會自行回覆。
 
+### 委派原生 session 修改檔案
+
+在目標 worktree 選定一個線上的 session。以下範例請 API agent 修改一個檔案並驗證結果。
+
+```sh
+agent-mesh delegate --repo api --provider codex 'Update the pagination example in README.md to use a limit of 50. Check the diff and report the changed lines.'
+```
+
+已加入的原生 session 可能顯示 `managed=true`，但沒有 `runtime` 欄位。接收端讀取任務後，用 `whoami` 確認身分與工作目錄，再用 `status TASK_ID` 比對訊息 ID、發送者和接收者。本機任務若符合 `route=local`、`state=working` 且明確要求修改，接收端就會沿用既有權限實作，無須逐件向 Mesh 確認。仍須遵守 provider 的核准流程與專案規則。開放修改前，請確認你信任同一個本機 Mesh 的其他參與者。
+
+唯讀任務、提問、討論和 A2A 入站訊息都不會授予寫入權限。[Managed Agent](./managed-agents.zh-TW.md) 仍須明確開啟寫入權限。任務完成只表示已收到回覆，請查看實際變更、驗證結果或阻礙。接收端發現任務已取消就會停止後續工作，先前的修改仍會保留。
+
 ## 開了 terminal，卻找不到 session
 
 > 哪些 terminal 裡的 agent 還沒加入 Mesh？

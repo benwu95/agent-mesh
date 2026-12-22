@@ -41,7 +41,11 @@ impl Native {
                 "--sandbox",
                 "read-only",
                 "--ignore-user-config",
-                "--no-subagents",
+                // --no-subagents rejects resume, and v2 overrides agents.enabled.
+                "-c",
+                "agents.enabled=false",
+                "--disable",
+                "multi_agent_v2",
                 "--disable",
                 "hooks",
                 "--disable",
@@ -174,9 +178,13 @@ case "$input" in
 esac
 case " $* " in
     *" --trust "*) exit 4 ;;
+    *" --no-subagents "*" resume "*) exit 1 ;;
     *" --restricted "*" --tools Read,Glob,Grep "*|*" --no-session-persistence "*)
         echo "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"$input\",\"session_id\":\"$id\"}" ;;
     *" --sandbox read-only "*" --json "*|*" --ephemeral "*)
+        case " $* " in
+            *" --sandbox read-only "*) printf '%s\n' "$@" > "$input.args" ;;
+        esac
         echo "{\"type\":\"thread.started\",\"thread_id\":\"$id\"}"
         echo '{"type":"item.completed","item":{"type":"agent_message","text":"draft"}}'
         echo "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"$input\"}}"
@@ -205,6 +213,30 @@ esac
             let mut native = Native::configured(provider, cmd).unwrap();
             for text in ["first", "second --trust"] {
                 assert_eq!(native.prompt(text).await.unwrap(), text);
+            }
+            if provider == "codex" {
+                let mut expected = vec![
+                    "-a",
+                    "never",
+                    "exec",
+                    "--sandbox",
+                    "read-only",
+                    "--ignore-user-config",
+                    "-c",
+                    "agents.enabled=false",
+                    "--disable",
+                    "multi_agent_v2",
+                    "--disable",
+                    "hooks",
+                    "--disable",
+                    "plugins",
+                    "--json",
+                ];
+                let first = fs::read_to_string(tmp.path().join("first.args")).unwrap();
+                assert_eq!(first.lines().collect::<Vec<_>>(), expected);
+                expected.extend(["resume", "38a4bfdb-06e4-4fd9-98a2-94689645ec5a"]);
+                let second = fs::read_to_string(tmp.path().join("second --trust.args")).unwrap();
+                assert_eq!(second.lines().collect::<Vec<_>>(), expected);
             }
             native.session = Some(Uuid::nil());
             assert!(

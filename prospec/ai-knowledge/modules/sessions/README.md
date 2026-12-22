@@ -34,7 +34,7 @@
 4. Keep hook binding lookup separate from ordinary inspect. Project only the workspace and host pair of eligible online or unknown native sessions. Recheck the projection inside the join transaction before changing presence or claiming reminders.
 
 ## Ripple Effects
-Changes to task states affect remote polling, A2A replies and the runtime's cancellation handling.
+Changes to task states affect remote polling, A2A replies and cancellation. Native recipients match the working local task ID and participants from `status` with the inbox item and check their worktree through `whoami`.
 
 ## Pitfalls
 - Set write eligibility only on the local submitted-to-working transition in `runtime-next`. Hide access on inactive profiles in both session list paths.
