@@ -315,6 +315,7 @@ esac
                     conn.is_some()
                 });
                 let stream = conn.unwrap().0;
+                stream.set_nonblocking(false).unwrap();
                 stream.set_read_timeout(Some(WAIT)).unwrap();
                 let mut line = String::new();
                 BufReader::new(&stream).read_line(&mut line).unwrap();
