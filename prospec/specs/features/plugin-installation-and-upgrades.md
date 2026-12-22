@@ -1,9 +1,9 @@
 ---
 feature: plugin-installation-and-upgrades
 status: active
-last_updated: 2026-12-20
+last_updated: 2026-12-22
 story_count: 7
-req_count: 26
+req_count: 28
 ---
 
 # Plugin installation and upgrades
@@ -18,7 +18,7 @@ Provider installations share a CLI but have different registration and packaging
 
 ### US-001: Choose a release download or a source build [P0]
 
-As a macOS or Linux developer, I want to select the install source separately from the components so that I can use a published release or test a checkout before release.
+As a macOS or Linux developer, I want to select the install source separately from the components so that I can use a published release or test a checkout before release. On Windows x64, I want to install the published release from a PowerShell prompt.
 
 #### REQ-PLUGIN-INSTALLATION-AND-UPGRADES-001: Release artifact selection
 
@@ -31,6 +31,15 @@ As a macOS or Linux developer, I want to select the install source separately fr
 #### REQ-PLUGIN-INSTALLATION-AND-UPGRADES-003: Local source builds
 
 - WHEN I specify `--local` THEN the installer checks for the source checkout and Cargo, runs a locked release build, stages the binary and includes the plugin file list unless CLI-only. A failed build leaves the previous CLI in place.
+
+#### REQ-PLUGIN-INSTALLATION-AND-UPGRADES-028: Online PowerShell installer
+
+The online Windows x64 installer supports piping the script from Invoke-RestMethod to Invoke-Expression without a checkout.
+
+- WHEN invoked with defaults, THEN it resolves the latest GitHub release once, verifies the matching ZIP and binary version and uses the Windows archive installer to install the CLI, update PATH and install detected plugins.
+- WHEN AGENT_MESH_INSTALL_VERSION specifies a version, THEN downloads use that tag and -CliOnly skips all provider registration when requested.
+- WHEN the target or version is invalid, the download fails, a matching checksum is absent or duplicated, or the digest or binary version differs, THEN installation fails before activating files or changing provider settings.
+- WHEN the Unix installer or a downloaded archive is used instead, THEN their supported launchers and installation modes remain available.
 
 ### US-002: Choose how much to install [P0]
 
@@ -67,6 +76,16 @@ As an agent user, I want the plugin to find the shared executable so that I can 
 #### REQ-PLUGIN-INSTALLATION-AND-UPGRADES-010: Standalone Skill output
 
 - WHEN I invoke `skill` on the native CLI THEN it prints the embedded `agent-communication` document as text or a JSON string before resolving a home or connecting to the daemon.
+
+#### REQ-PLUGIN-INSTALLATION-AND-UPGRADES-027: Windows repository plugin first use
+
+Repository plugins support native Windows 10/11 x64 without requiring Node.js, WSL or Git Bash for Agent Mesh.
+
+- WHEN Claude Code, Codex or agy runs an approved start with an identity and no CLI, THEN the plugin downloads only its pinned Windows release ZIP, verifies the unique matching SHA-256 and the binary version, installs only the CLI from it and forwards the original event for registration without setup, other provider installs or persistent PATH changes.
+- WHEN the default user installation or an executable on PATH exists, THEN the launcher prefers them in that order without downloading or replacing them.
+- WHEN the CLI is absent outside startup, THEN hooks emit an empty JSON object and monitors exit silently without downloading.
+- WHEN the download or verification fails, THEN no unverified CLI becomes active and a later approved start can retry.
+- WHEN providers start concurrently, THEN a completed installation is preserved and both sessions use the shared CLI.
 
 ### US-004: Install a downloaded archive [P0]
 
@@ -171,5 +190,6 @@ _(None)_
 
 | Date | Change | Impact | Stories/REQs |
 |------|--------|--------|-------------|
+| 2026-12-22 | enable-windows-marketplace | ADDED REQ-PLUGIN-INSTALLATION-AND-UPGRADES-027; ADDED REQ-PLUGIN-INSTALLATION-AND-UPGRADES-028 | REQ-PLUGIN-INSTALLATION-AND-UPGRADES-027, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-028 |
 | 2026-12-20 | fix-delivery-and-upgrade-guards | MODIFIED REQ-PLUGIN-INSTALLATION-AND-UPGRADES-023 | REQ-PLUGIN-INSTALLATION-AND-UPGRADES-023 |
 | 2026-12-20 | plugin-installation-and-upgrades | Created from archive | REQ-PLUGIN-INSTALLATION-AND-UPGRADES-001, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-002, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-003, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-004, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-005, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-006, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-007, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-008, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-009, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-010, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-011, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-012, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-013, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-014, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-015, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-016, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-017, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-018, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-019, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-020, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-021, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-022, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-023, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-024, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-025, REQ-PLUGIN-INSTALLATION-AND-UPGRADES-026 |
