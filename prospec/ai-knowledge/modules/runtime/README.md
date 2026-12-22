@@ -29,7 +29,7 @@
 
 ## Modification Guide
 1. **Change provider launch.** Box both adapter payloads to keep the enum small across platforms. Check the `--acp` gate in `src/cli.rs`, adapter selection in `src/runtime.rs` and the runtime label in `src/main.rs`. Test native resume in `src/runtime/native.rs` and ACP exit in `tests/managed.rs`.
-2. **Change notifications.** Update `automatic`, `resolve` and `notify` together. Compare `examples/config.toml` and test configured overrides in `tests/providers.rs`.
+2. **Change notifications.** Share `wake::inbox_instructions` across hooks and active notices. Update `automatic`, `resolve` and `notify` together. Compare `examples/config.toml` and test configured overrides in `tests/providers.rs`.
 3. **Change a hook.** Pair event parsing with the packaged manifest. Preserve nested and wake exclusions. For Claude prompts and compaction, resolve the launch workspace before Skill discovery. Match the canonical project or both host PID and lifetime. Pass the same evidence to join.
 4. **Change ACP startup.** Negotiate version 1 and obtain a session ID from `session/new` before joining Mesh. Reuse that ID for subsequent prompts in the same checkout.
 
@@ -37,6 +37,7 @@
 Stored `config:` bindings must fail when removed so a built-in command cannot take over.
 
 ## Pitfalls
+- Codex 0.179.0 rejects `--no-subagents` on resume. Disable both `agents.enabled` and `multi_agent_v2` for persistent inspections.
 - A reply or broadcast alone cannot authorize an active adapter. Keep passive notices and inbox reads separate from the wake query.
 - Write mode applies only to a newly claimed local delegation. Recheck status and use a disposable native invocation. Never resume the inspection thread with edit tools.
 - Only send, delegate and discuss messages start peer turns. Answering replies can create loops.

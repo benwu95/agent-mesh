@@ -35,6 +35,7 @@
 2. For a remote operation, use `Node::start` in `tests/a2a.rs`. Check both task endpoints and include a rejected request.
 3. For Unix setup or process changes, build with `sh scripts/bundle.sh` before running `sh tests/setup.sh` and `sh tests/processes.sh`.
 4. For ACP changes, extend the subprocess fixture in `tests/managed.rs`. Assert the checkout and empty MCP server list on session creation, then check that repeated prompts use the same session ID.
+5. Check both Codex inspection argument lists in `src/runtime/native.rs`. Inspect tool lists with a loopback Responses fixture before relying on a new CLI version.
 
 ## Ripple Effects
 Changing CLI output can break shell assertions and the demo's task ID extraction. Run the affected scripts separately from Cargo tests.
