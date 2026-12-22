@@ -346,10 +346,49 @@ fn on_demand_start_waits_for_a_retiring_daemon_lock() {
         .stdout(Stdio::null())
         .spawn()
         .unwrap();
+    let startup = std::fs::File::create(dir.join("startup.lock")).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(1);
+    // A shared attempt succeeds unless the launching client holds the lock exclusively.
+    while startup.try_lock_shared().is_ok() {
+        startup.unlock().unwrap();
+        assert!(Instant::now() < deadline, "the launcher excludes no one");
+        sleep(Duration::from_millis(10));
+    }
     sleep(Duration::from_millis(150));
     drop(owner);
     assert!(child.wait_with_output().unwrap().status.success());
     home.ok(&["stop"]);
+}
+
+#[test]
+fn on_demand_client_waits_while_another_client_starts_the_daemon() {
+    let home = Home::new();
+    home.ok(&["setup", "--yes"]);
+    let dir = home.0.path().join("state");
+    let owner = std::fs::File::create(dir.join("startup.lock")).unwrap();
+    owner.lock().unwrap();
+    std::thread::scope(|scope| {
+        let list = scope.spawn(|| home.ok(&["list"]));
+        sleep(Duration::from_millis(500));
+        let started = dir.join("daemon.lock").exists();
+        drop(owner);
+        list.join().unwrap();
+        home.ok(&["stop"]);
+        assert!(!started, "a waiting client started its own daemon");
+    });
+}
+
+#[test]
+fn on_demand_client_names_a_startup_lock_it_cannot_open() {
+    let home = Home::new();
+    home.ok(&["setup", "--yes"]);
+    let lock = home.0.path().join("state").join("startup.lock");
+    std::fs::create_dir(&lock).unwrap();
+    let out = home.output(&["list"]);
+    assert_eq!(out.status.code(), Some(1));
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(error.contains("startup.lock"), "{error}");
+    assert!(error.contains("writable"), "{error}");
 }
 
 #[cfg(unix)]
