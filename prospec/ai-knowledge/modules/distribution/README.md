@@ -7,7 +7,7 @@
 | File | Purpose |
 |------|---------|
 | `install.sh` | Stage a verified release or explicit local build on Unix. |
-| `install.ps1` | Verify the online Windows ZIP or stage the pinned EXE for plugin use. |
+| `install.ps1` | Verify the online Windows ZIP. Plugin bootstrap installs only the EXE from the pinned ZIP. |
 | `bin/agent-mesh`, `bin/agent-mesh.ps1` | Reuse the shared CLI or bootstrap it only on session start. |
 | `bin/claude.ps1`, `bin/agent-mesh.cmd` | Bridge Claude and agy shell differences. Codex has a native Windows override. |
 | `scripts/doc-pages.txt` | List reader pages without extensions. Both packagers include the English and Traditional Chinese files. |

@@ -157,10 +157,10 @@ Select the run for the exact tag and commit. Check native verification and publi
 Confirm the release is public and stable. Download into a new temporary directory with
 `gh release download "$tag" --repo "$repo" --dir "$dir"`.
 
-1. Compare filenames with the workflow. Require five standalone CLIs, four Unix tarballs,
-   one Windows ZIP and `SHA256SUMS`. Require one checksum per payload and verify all ten
-   from the download directory with `shasum -a 256 -c SHA256SUMS` or the platform equivalent.
-2. Compare each bundled executable with its standalone counterpart. Check manifest versions,
+1. Compare filenames with the workflow. Require four Unix tarballs, one Windows ZIP
+   and `SHA256SUMS`. Releases through v0.7.0 also carry five standalone CLIs.
+   Require one checksum per payload and verify them all from the download directory with `shasum -a 256 -c SHA256SUMS` or the platform equivalent.
+2. Verify each bundled executable against the `SHA256SUMS` in its archive. Check manifest versions,
    the shared skill and packaged documentation against the tagged source.
 3. For a new stable release, test the Unix installer from `README.md` with two fresh
    temporary homes. Clear inherited bootstrap and version overrides. For noninteractive

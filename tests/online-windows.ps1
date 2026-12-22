@@ -25,11 +25,10 @@ function Invoke-RestMethod($Uri, $TimeoutSec) {
 }
 function Invoke-WebRequest([switch]$UseBasicParsing, $Uri, $OutFile, $TimeoutSec) {
     $fixtureLog.Add($Uri)
-    $file = if ($Bootstrap) { "$fixtureName.exe" } else { "$fixtureName.zip" }
+    $file = "$fixtureName.zip"
     if (!$TimeoutSec -or ($Bootstrap -and $TimeoutSec -gt 22)) { throw 'Invalid timeout' }
-    $src = if ($Bootstrap) { $fixtureExe } else { $fixtureZip }
     if ($Uri -eq "$fixtureBase/SHA256SUMS") {
-        $entry = "$((Get-FileHash -LiteralPath $src).Hash.ToLowerInvariant())  $file"
+        $entry = "$((Get-FileHash -LiteralPath $fixtureZip).Hash.ToLowerInvariant())  $file"
         switch ($failure) {
             'missing' { $entry = "$entry.other" }
             'duplicate' { $entry = "$entry`n$entry" }
@@ -38,7 +37,7 @@ function Invoke-WebRequest([switch]$UseBasicParsing, $Uri, $OutFile, $TimeoutSec
         }
         [IO.File]::WriteAllText($OutFile, "$entry`n")
     } elseif ($Uri -eq "$fixtureBase/$file") {
-        [IO.File]::Copy($src, $OutFile)
+        [IO.File]::Copy($fixtureZip, $OutFile)
         if ($failure -eq 'race') {
             [IO.File]::Copy($fixtureExe, $installed)
             [IO.File]::SetLastWriteTimeUtc($installed, [datetime]'2001-01-01')
@@ -150,11 +149,11 @@ if ($fixtureVersion -in "0.6.0","0.6.1" -and !$CliOnly -and $env:Path -eq "$env:
     } catch {
         if ($_.Exception.Message -notmatch 'Checksum mismatch') { throw }
     }
-    Assert-Requests @("$fixtureBase/SHA256SUMS", "$fixtureBase/$fixtureName.exe")
+    Assert-Requests @("$fixtureBase/SHA256SUMS", "$fixtureBase/$fixtureName.zip")
     if (Test-Path -LiteralPath $installed) { throw 'Published before verification' }
     $failure = ''
     & $online -Bootstrap
-    Assert-Requests @("$fixtureBase/SHA256SUMS", "$fixtureBase/$fixtureName.exe")
+    Assert-Requests @("$fixtureBase/SHA256SUMS", "$fixtureBase/$fixtureName.zip")
     if ((Get-FileHash -LiteralPath $installed).Hash -ne $before) { throw 'Retry failed' }
     Remove-Item -LiteralPath $installed
     $failure = 'race'

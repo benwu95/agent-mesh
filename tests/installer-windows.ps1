@@ -18,6 +18,7 @@ function Test-StartHook($command, $name, $marketplace = $null) {
         $info.Environment['CLAUDE_PLUGIN_ROOT'] = $marketplace
         $info.Environment['PLUGIN_ROOT'] = $marketplace
         $info.Environment['FIXTURE_EXE'] = Join-Path $stage 'agent-mesh.exe'
+        $info.Environment['FIXTURE_ZIP'] = $zip
         $info.Environment['AGENT_MESH_INSTALL_VERSION'] = 'v99.99.99'
         $command = $command.Replace('${CLAUDE_PLUGIN_ROOT}', '${env:CLAUDE_PLUGIN_ROOT}')
     }
@@ -191,13 +192,13 @@ if ($LASTEXITCODE -or $result.id -ne 'agent-mesh@agent-mesh') { throw 'Native ar
         $wrapper = @'
 param([switch]$Bootstrap)
 function Invoke-WebRequest([switch]$UseBasicParsing, $Uri, $OutFile, $TimeoutSec) {
-    $asset = 'agent-mesh-x86_64-pc-windows-msvc.exe'
+    $asset = 'agent-mesh-x86_64-pc-windows-msvc.zip'
     $tag = 'v' + ((& $env:FIXTURE_EXE --version) -split ' ')[1]
     $url = "https://github.com/benwu95/agent-mesh/releases/download/$tag"
     if ($Uri -eq "$url/SHA256SUMS") {
-        [IO.File]::WriteAllText($OutFile, "$( (Get-FileHash $env:FIXTURE_EXE).Hash )  $asset")
+        [IO.File]::WriteAllText($OutFile, "$( (Get-FileHash $env:FIXTURE_ZIP).Hash )  $asset")
     } elseif ($Uri -eq "$url/$asset") {
-        [IO.File]::Copy($env:FIXTURE_EXE, $OutFile)
+        [IO.File]::Copy($env:FIXTURE_ZIP, $OutFile)
     } else { throw "Unexpected hook request $Uri" }
 }
 & "$PSScriptRoot/online.ps1" -Bootstrap:$Bootstrap

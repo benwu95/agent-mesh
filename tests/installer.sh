@@ -49,7 +49,7 @@ esac
 printf 200
 case "$3" in
     "$base/SHA256SUMS") printf '%s  %s\n' "$DIGEST" "$ASSET" > "$2" ;;
-    "$base/$ASSET") cp "$HOME/release" "$2" ;;
+    "$base/$ASSET") cp "$ARCHIVE" "$2" ;;
     *) exit 1 ;;
 esac
 SH
@@ -62,7 +62,11 @@ case "$1" in
 esac
 SH
 chmod +x "$tmp/mock/"*
-digest=$(shasum -a 256 < "$HOME/release")
+mkdir "$tmp/release"
+cp "$HOME/release" "$tmp/release/agent-mesh"
+export ARCHIVE="$tmp/release.tar.gz"
+COPYFILE_DISABLE=1 tar -czf "$ARCHIVE" -C "$tmp/release" agent-mesh
+digest=$(shasum -a 256 < "$ARCHIVE")
 export DIGEST="${digest%% *}"
 installed="$HOME/.local/bin/agent-mesh"
 while read -r OS ARCH ASSET; do
@@ -70,13 +74,13 @@ while read -r OS ARCH ASSET; do
     sh install.sh --cli-only
     cmp "$HOME/release" "$installed"
 done <<'TARGETS'
-Linux x86_64 agent-mesh-x86_64-unknown-linux-gnu
-Linux aarch64 agent-mesh-aarch64-unknown-linux-gnu
-Darwin arm64 agent-mesh-aarch64-apple-darwin
-Darwin x86_64 agent-mesh-x86_64-apple-darwin
+Linux x86_64 agent-mesh-x86_64-unknown-linux-gnu.tar.gz
+Linux aarch64 agent-mesh-aarch64-unknown-linux-gnu.tar.gz
+Darwin arm64 agent-mesh-aarch64-apple-darwin.tar.gz
+Darwin x86_64 agent-mesh-x86_64-apple-darwin.tar.gz
 TARGETS
 
-export OS=Darwin ARCH=arm64 ASSET=agent-mesh-aarch64-apple-darwin
+export OS=Darwin ARCH=arm64 ASSET=agent-mesh-aarch64-apple-darwin.tar.gz
 : > "$HOME/requests"
 sh install.sh --cli-only
 test "$(head -n 1 "$HOME/requests")" = https://github.com/benwu95/agent-mesh/releases/latest
@@ -141,10 +145,13 @@ if sh install.sh </dev/null 2>"$tmp/error"; then exit 1; fi
 grep -F 'terminal' "$tmp/error" >/dev/null
 test ! -s "$HOME/requests"
 cmp "$HOME/release" "$installed"
-printf '\n# tampered\n' >> "$HOME/release"
-if sh install.sh --cli-only; then exit 1; fi
-test "$("$installed" --version)" = "agent-mesh 0.7.0"
-if cmp -s "$HOME/release" "$installed"; then exit 1; fi
+cp "$ARCHIVE" "$tmp/valid.tar.gz"
+printf '\n# tampered\n' >> "$tmp/release/agent-mesh"
+COPYFILE_DISABLE=1 tar -czf "$ARCHIVE" -C "$tmp/release" agent-mesh
+if sh install.sh --cli-only 2>"$tmp/error"; then exit 1; fi
+grep -F 'checksum mismatch' "$tmp/error" >/dev/null
+cmp "$HOME/release" "$installed"
+mv "$tmp/valid.tar.gz" "$ARCHIVE"
 test "$(sh bin/agent-mesh 'two words' --json)" = "$(printf 'two words\n--json')"
 mv "$installed" "$tmp/mock/agent-mesh"
 test "$(sh bin/agent-mesh --version)" = "agent-mesh 0.7.0"

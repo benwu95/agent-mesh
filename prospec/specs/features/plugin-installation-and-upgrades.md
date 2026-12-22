@@ -22,7 +22,7 @@ As a macOS or Linux developer, I want to select the install source separately fr
 
 #### REQ-PLUGIN-INSTALLATION-AND-UPGRADES-001: Release artifact selection
 
-- WHEN I run `install.sh` without `--local` THEN the installer selects an arm64 or x86_64 Darwin or Linux GNU release asset even in a checkout. It uses the binary for `--cli-only` and the tarball otherwise. Unsupported platforms, conflicting modes, relative home paths and linked CLI destinations fail early.
+- WHEN I run `install.sh` without `--local` THEN the installer selects an arm64 or x86_64 Darwin or Linux GNU release asset even in a checkout. It downloads the tarball and extracts only the CLI for `--cli-only`. Unsupported platforms, conflicting modes, relative home paths and linked CLI destinations fail early.
 
 #### REQ-PLUGIN-INSTALLATION-AND-UPGRADES-002: Download integrity checks
 
@@ -146,7 +146,7 @@ As a release maintainer, I want the shipped CLI, Skill and provider manifests ch
 
 #### REQ-PLUGIN-INSTALLATION-AND-UPGRADES-026: Tagged release checks
 
-- WHEN a version tag push passes both native jobs and tag-to-CLI version checks THEN the publish job requires ten files from the platform artifacts, generates `SHA256SUMS` and invokes GitHub Release creation with tag verification. Pull requests and main branch checks alone do not publish.
+- WHEN a version tag push passes both native jobs and tag-to-CLI version checks THEN the publish job requires five archives from the platform artifacts, generates `SHA256SUMS` and invokes GitHub Release creation with tag verification. Pull requests and main branch checks alone do not publish.
 
 ## Edge Cases
 

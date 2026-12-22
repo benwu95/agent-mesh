@@ -32,7 +32,7 @@ case $(uname -m) in
     x86_64|amd64) arch=x86_64 ;;
     *) fail "expected arm64 or x86_64" ;;
 esac
-asset="agent-mesh-$arch-$os"
+asset="agent-mesh-$arch-$os.tar.gz"
 case "$HOME" in /*) ;; *) fail "HOME must be absolute" ;; esac
 dir="$HOME/.local/bin"
 dest="$dir/agent-mesh"
@@ -90,7 +90,6 @@ if [ "$source_build" = yes ]; then
     cp target/release/agent-mesh "$tmp/agent-mesh"
     if [ "$mode" != --cli-only ]; then sh scripts/package.sh "$tmp/plugin"; fi
 else
-    if [ "$mode" != --cli-only ]; then asset="$asset.tar.gz"; fi
     if [ "${AGENT_MESH_BOOTSTRAP:-}" != 1 ]; then version=$(release_version); fi
     base="$releases/download/v$version"
     download SHA256SUMS
@@ -104,7 +103,7 @@ else
     fi
     [ "$expected" = "${digest%% *}" ] || fail "checksum mismatch for $asset"
     if [ "$mode" = --cli-only ]; then
-        mv "$tmp/$asset" "$tmp/agent-mesh"
+        tar -xzf "$tmp/$asset" -C "$tmp" agent-mesh
     else
         tar -xzf "$tmp/$asset" -C "$tmp" agent-mesh plugin
     fi
