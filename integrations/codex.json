@@ -55,7 +55,7 @@
             "type": "command",
             "command": "sh \"${PLUGIN_ROOT}/bin/agent-mesh\" hook codex end",
             "commandWindows": "& \"$env:PLUGIN_ROOT/bin/agent-mesh.ps1\" hook codex end",
-            "timeout": 5
+            "timeout": 3
           }
         ]
       }
