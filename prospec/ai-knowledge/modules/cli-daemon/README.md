@@ -31,6 +31,8 @@
 3. **Change settings.** Pair `manage::setup` with `Providers::parse` in `src/wake.rs`. Check preview and apply behavior in `tests/management.rs`.
 
 ## Ripple Effects
+Derive native access from `runtime-start` or `runtime-start-write` in dispatch. Ordinary joins cannot declare runtime access.
+
 Changing the reply envelope affects hooks and managed sessions. Keep the Windows client acknowledgement in sync with the server's wait before closing the pipe.
 
 ## Pitfalls

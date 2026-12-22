@@ -7,7 +7,8 @@
 | File | Purpose |
 |------|---------|
 | `src/runtime.rs` | Registers managed agents, polls the inbox and runs one turn at a time. |
-| `src/runtime/native.rs` | Resumes Claude and Codex sessions across child processes. |
+| `src/runtime/native.rs` | Resumes inspection sessions and parses one-shot edit results. |
+| `src/runtime/access.rs` | Checks launch bindings, provider versions, Claude OS confinement and Codex policy. |
 | `src/runtime/acp.rs` | Maintains a child process and exchanges ACP frames over stdio. |
 | `src/hooks.rs` | Maps host events to session activity and injects inbox notices. |
 | `src/skills.rs` | Discovers provider skills in workspace and user directories. |
@@ -15,7 +16,7 @@
 | `src/wake-presets.toml` | Defines built-in command and tmux adapters. |
 
 ## Public API
-- `runtime::start(home, provider, headless, json, auto_start)` runs a foreground session.
+- `runtime::start(home, provider, access, headless, json, auto_start)` runs a foreground session.
 - `hooks::run(home, provider, event, start)` consumes host JSON and prints host-specific context.
 - `skills::discover(provider, cwd)` returns up to 512 names.
 - `Providers::resolve(provider, requested, target)` validates the selected wake binding.
@@ -37,6 +38,7 @@ Stored `config:` bindings must fail when removed so a built-in command cannot ta
 
 ## Pitfalls
 - A reply or broadcast alone cannot authorize an active adapter. Keep passive notices and inbox reads separate from the wake query.
+- Write mode applies only to a newly claimed local delegation. Recheck status and use a disposable native invocation. Never resume the inspection thread with edit tools.
 - Only send, delegate and discuss messages start peer turns. Answering replies can create loops.
 - ACP cancels permission requests. Keep the 1 MiB frame cap separate from the 65,536-byte reply limit.
 <!-- prospec:auto-end -->

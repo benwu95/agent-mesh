@@ -157,12 +157,24 @@ async fn dispatch(db: &Store, providers: &wake::Providers, mut req: Value) -> Re
     req["remote_scope"] = json!(providers.scope_remote());
     req["local_scope"] = json!(providers.scope_local());
     req["ttl"] = json!(providers.session_ttl());
-    if req["op"] == "runtime-start" {
+    if req["op"] == "join" {
+        req["runtime"] = Value::Null;
+        req["access"] = Value::Null;
+    }
+    let write = req["op"] == "runtime-start-write";
+    if req["op"] == "runtime-start" || write {
+        let native = matches!(field(&req, "provider")?, "claude" | "codex");
+        ensure!(
+            native || !write,
+            "workspace-write requires managed Claude or Codex"
+        );
         req["op"] = json!("join");
-        req["runtime"] = json!(match field(&req, "provider")? {
-            "claude" | "codex" => "cli",
-            _ => "acp",
-        });
+        req["runtime"] = json!(if native { "cli" } else { "acp" });
+        req["access"] = match (native, write) {
+            (true, true) => json!("workspace-write"),
+            (true, false) => json!("read-only"),
+            _ => Value::Null,
+        };
         req["wake"] = json!("none");
         req["activity"] = json!("idle");
     }
