@@ -42,7 +42,7 @@ curl -fsSL https://raw.githubusercontent.com/benwu95/agent-mesh/main/install.sh 
 
 Select providers, choose `quick`, review the plan and type `yes`. The installer verifies the checksum and version. No Rust toolchain or clone is required. For just the CLI, replace `| sh` with `| sh -s -- --cli-only`.
 
-On **Windows 10/11 x64**, open PowerShell to install the latest release and plugins for all detected providers.
+On **Windows 10/11 x64**, check the [script policy](./docs/getting-started.md#windows-10--11-x64), then open PowerShell to install the latest release and plugins for all detected providers.
 
 ```powershell
 irm https://raw.githubusercontent.com/benwu95/agent-mesh/main/install.ps1 | iex

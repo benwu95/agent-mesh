@@ -14,7 +14,7 @@ agent-mesh --json doctor
 
 | Name | Purpose |
 | --- | --- |
-| `AGENT_HOME` | Defaults to `~/.agent-mesh` on Unix or `%USERPROFILE%\.agent-mesh` on Windows. `--home DIR` takes precedence. The home holds `config.toml`, `mesh.sqlite3` and the daemon lock. IPC uses `agent.sock` on Unix or a local named pipe on Windows. |
+| `AGENT_HOME` | Defaults to `~/.agent-mesh` on Unix or `%USERPROFILE%\.agent-mesh` on Windows. `--home DIR` takes precedence. The home holds `config.toml`, `mesh.sqlite3` and the daemon and startup locks. IPC uses `agent.sock` on Unix or a local named pipe on Windows. |
 | `AGENT_ID` | Local session identity. `--as ID` overrides it. Setting `AGENT_ID` in the host environment suppresses automatic registration by hooks. |
 | `PATH` | The CLI looks for installed providers here. The daemon needs its own access to wake executables and `agent-mesh`. Login services may have a different environment from your shell. |
 | `CLAUDE_CONFIG_DIR`, `CODEX_HOME` | Absolute paths override `~/.claude` and `~/.codex` for provider Skill discovery. |

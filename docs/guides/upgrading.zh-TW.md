@@ -21,11 +21,11 @@
 | Windows 線上安裝 | 下載並檢查新版 [install.ps1](https://raw.githubusercontent.com/benwu95/agent-mesh/main/install.ps1)，用 PowerShell 執行 | `.\install.ps1` |
 | Windows x64 ZIP | 在 PowerShell 切換到新版 ZIP 解壓目錄 | `.\install-local.ps1` |
 
-互動式安裝請選原有平台，選擇 `quick` 保留現有設定，輸入 `yes` 確認。使用 `install-local.sh` 時，可在指令後列出要更新的平台。只更新共用執行檔時，Unix 加上 `--cli-only`，Windows 加上 `-CliOnly`。
+互動式安裝請選原有平台，選擇 `quick` 保留現有設定，輸入 `yes` 確認。使用 `install-local.sh` 時，可在指令後列出要更新的平台。若 Windows 阻擋指令碼，請參閱[指令碼執行原則](../getting-started.zh-TW.md#windows-10--11-x64)。只更新共用執行檔時，Unix 加上 `--cli-only`，Windows 加上 `-CliOnly`。
 
 ### Windows 上的 GitHub marketplace
 
-先下載並檢查新版 [install.ps1](https://raw.githubusercontent.com/benwu95/agent-mesh/main/install.ps1)，用 `.\install.ps1 -CliOnly` 更新共用 CLI，保留原本的 GitHub 來源。接著只執行已安裝平台的更新指令，重新啟動後檢查 Hook 權限。
+先下載並檢查新版 [install.ps1](https://raw.githubusercontent.com/benwu95/agent-mesh/main/install.ps1)，確認[指令碼執行原則](../getting-started.zh-TW.md#windows-10--11-x64)後，用 `.\install.ps1 -CliOnly` 更新共用 CLI，保留原本的 GitHub 來源。接著只執行已安裝平台的更新指令，重新啟動後檢查 Hook 權限。
 
 ```powershell
 claude plugin marketplace update agent-mesh

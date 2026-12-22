@@ -21,11 +21,11 @@ Update all providers sharing a local source together. For archives, [verify the 
 | Windows online installer | Review the updated [install.ps1](https://raw.githubusercontent.com/benwu95/agent-mesh/main/install.ps1) and use PowerShell | `.\install.ps1` |
 | Windows x64 ZIP | Extracted ZIP in PowerShell | `.\install-local.ps1` |
 
-In the interactive installer, select the existing providers, choose `quick` to keep settings and confirm with `yes`. With `install-local.sh`, append provider names to limit installation. To update only the shared executable, append `--cli-only` on Unix or `-CliOnly` on Windows.
+In the interactive installer, select the existing providers, choose `quick` to keep settings and confirm with `yes`. With `install-local.sh`, append provider names to limit installation. If Windows blocks a script, check the [script policy](../getting-started.md#windows-10--11-x64). To update only the shared executable, append `--cli-only` on Unix or `-CliOnly` on Windows.
 
 ### GitHub marketplace on Windows
 
-Download and review [install.ps1](https://raw.githubusercontent.com/benwu95/agent-mesh/main/install.ps1). Run `.\install.ps1 -CliOnly` to upgrade the shared CLI while keeping the GitHub source. Run only the commands for your installed providers and review changed hooks after restarting.
+Download and review [install.ps1](https://raw.githubusercontent.com/benwu95/agent-mesh/main/install.ps1). Check the [script policy](../getting-started.md#windows-10--11-x64), then run `.\install.ps1 -CliOnly` to upgrade the shared CLI while keeping the GitHub source. Run only the commands for your installed providers and review changed hooks after restarting.
 
 ```powershell
 claude plugin marketplace update agent-mesh

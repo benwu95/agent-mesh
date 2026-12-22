@@ -19,7 +19,7 @@ Plugin 安裝與升級測試需要本機有 Claude Code、Codex 和 agy。它會
 
 ## Windows x64 建置與測試
 
-在 Windows 安裝 Rust MSVC toolchain 和 Visual Studio C++ Build Tools，從 repo 根目錄使用 PowerShell 7 執行。Windows 使用靜態 CRT，避免額外安裝 Visual C++ Redistributable。
+在 Windows 安裝 Rust MSVC toolchain 和 Visual Studio C++ Build Tools，確認[指令碼執行原則](./docs/getting-started.zh-TW.md#windows-10--11-x64)，再從 repo 根目錄使用 PowerShell 7 執行。Windows 使用靜態 CRT，避免額外安裝 Visual C++ Redistributable。
 
 ```powershell
 cargo fmt --check

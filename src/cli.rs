@@ -344,15 +344,37 @@ async fn connect(home: &Path, start: bool) -> Result<crate::ipc::Client> {
         "on-demand startup disabled. Start agent-mesh daemon"
     );
     let absolute_home = std::path::absolute(home)?;
-    let mut exited = crate::ipc::spawn_daemon(&absolute_home)?;
+    crate::private_home(home)?;
+    // Without a single launcher, a spare daemon can take the home over after a stop.
+    let lock = home.join("startup.lock");
+    let startup = std::fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&lock)
+        .with_context(|| {
+            format!(
+                "Cannot open {}. Check that the Mesh home is writable",
+                lock.display()
+            )
+        })?;
+    let mut launcher = false;
+    let mut daemon = None;
     for attempt in 0..150 {
-        sleep(Duration::from_millis(20)).await;
+        launcher = launcher || startup.try_lock().is_ok();
+        // The previous launcher may have succeeded just before releasing the lock.
         if let Ok(stream) = crate::ipc::connect(home).await {
             return Ok(stream);
         }
-        if attempt > 25 && exited()? {
+        if launcher && daemon.is_none() {
+            daemon = Some((attempt, crate::ipc::spawn_daemon(&absolute_home)?));
+        } else if let Some((spawned, exited)) = &mut daemon
+            && attempt > *spawned + 25
+            && exited()?
+        {
             break;
         }
+        sleep(Duration::from_millis(20)).await;
     }
     bail!(
         "Cannot start daemon for {}. Run agent-mesh daemon in the foreground to diagnose",

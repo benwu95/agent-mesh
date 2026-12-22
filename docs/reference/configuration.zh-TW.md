@@ -14,7 +14,7 @@ agent-mesh --json doctor
 
 | 名稱 | 用途 |
 | --- | --- |
-| `AGENT_HOME` | Unix 預設為 `~/.agent-mesh`，Windows 為 `%USERPROFILE%\.agent-mesh`。`--home DIR` 優先。目錄內有 `config.toml`、`mesh.sqlite3` 和 daemon 鎖定檔。IPC 在 Unix 使用 `agent.sock`，在 Windows 使用本機 Named Pipe。 |
+| `AGENT_HOME` | Unix 預設為 `~/.agent-mesh`，Windows 為 `%USERPROFILE%\.agent-mesh`。`--home DIR` 優先。目錄內有 `config.toml`、`mesh.sqlite3`，以及 daemon 和啟動程序的鎖定檔。IPC 在 Unix 使用 `agent.sock`，在 Windows 使用本機 Named Pipe。 |
 | `AGENT_ID` | 本機 session 身分。`--as ID` 可覆寫。若在宿主環境設定 `AGENT_ID`，Hook 會略過自動註冊。 |
 | `PATH` | CLI 從這裡尋找 provider。daemon 也必須能找到喚醒用的執行檔與 `agent-mesh`。登入服務的環境可能與 shell 不同。 |
 | `CLAUDE_CONFIG_DIR`, `CODEX_HOME` | 使用絕對路徑可覆寫探索 provider Skill 時使用的 `~/.claude` 和 `~/.codex`。 |

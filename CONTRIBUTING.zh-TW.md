@@ -41,7 +41,7 @@ agent-mesh doctor
 agent-mesh list --all --skill agent-communication
 ```
 
-在 Windows 上，先依[測試](#測試)中的 PowerShell 指令建置 ZIP。解壓縮至空目錄，在該目錄執行 `.\install-local.ps1`。加上 `-CliOnly` 可略過 Plugin。
+在 Windows 上，先依[測試](#測試)中的 PowerShell 指令建置 ZIP。解壓縮至空目錄，確認[指令碼執行原則](./docs/getting-started.zh-TW.md#windows-10--11-x64)後，在該目錄執行 `.\install-local.ps1`。加上 `-CliOnly` 可略過 Plugin。
 
 ## 從原始碼測試 Plugin
 
@@ -106,7 +106,7 @@ sh tests/plugins.sh
 sh tests/upgrade.sh
 ```
 
-**Windows x64。** 使用 PowerShell 7 建置並測試原生安裝包。安裝測試會使用暫存安裝目錄。
+**Windows x64。** 先確認[指令碼執行原則](./docs/getting-started.zh-TW.md#windows-10--11-x64)，再使用 PowerShell 7 建置並測試原生安裝包。安裝測試會使用暫存安裝目錄。
 
 ```powershell
 cargo build --release --locked

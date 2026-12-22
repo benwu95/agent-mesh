@@ -1,7 +1,7 @@
 ---
 feature: setup-and-daemon
 status: active
-last_updated: 2026-12-20
+last_updated: 2026-12-22
 story_count: 5
 req_count: 17
 ---
@@ -74,7 +74,8 @@ As an agent operator, I want concurrent clients to reach the same local service 
 
 #### REQ-SETUP-AND-DAEMON-011: On-demand startup
 
-- WHEN a normal IPC command cannot connect because the endpoint is missing or refused THEN the default client launches the current executable with an absolute home and `daemon --on-demand`, removes inherited `AGENT_ID` and retries connection. Other connection errors, `--no-start`, `stop`, and configured `manual` or `login` modes do not cause a launch.
+- WHEN a normal IPC command cannot connect because the endpoint is missing or refused THEN the default client checks that the home is private, takes its startup lock, launches the current executable with an absolute home and `daemon --on-demand`, removes inherited `AGENT_ID` and retries connection. Other connection errors, `--no-start`, `stop`, and configured `manual` or `login` modes do not cause a launch.
+- WHEN another client holds the startup lock THEN the client retries the connection without launching a daemon, so a completed `stop` is not undone by a spare one.
 
 #### REQ-SETUP-AND-DAEMON-012: Single daemon ownership
 
@@ -128,4 +129,5 @@ _(None)_
 
 | Date | Change | Impact | Stories/REQs |
 |------|--------|--------|-------------|
+| 2026-12-22 | enable-windows-marketplace | MODIFIED REQ-SETUP-AND-DAEMON-011 | REQ-SETUP-AND-DAEMON-011 |
 | 2026-12-20 | setup-and-daemon | Created from archive | REQ-SETUP-AND-DAEMON-001, REQ-SETUP-AND-DAEMON-002, REQ-SETUP-AND-DAEMON-003, REQ-SETUP-AND-DAEMON-004, REQ-SETUP-AND-DAEMON-005, REQ-SETUP-AND-DAEMON-006, REQ-SETUP-AND-DAEMON-007, REQ-SETUP-AND-DAEMON-008, REQ-SETUP-AND-DAEMON-009, REQ-SETUP-AND-DAEMON-010, REQ-SETUP-AND-DAEMON-011, REQ-SETUP-AND-DAEMON-012, REQ-SETUP-AND-DAEMON-013, REQ-SETUP-AND-DAEMON-014, REQ-SETUP-AND-DAEMON-015, REQ-SETUP-AND-DAEMON-016, REQ-SETUP-AND-DAEMON-017 |
