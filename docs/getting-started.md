@@ -9,6 +9,14 @@ For an existing installation, follow [Upgrading](./guides/upgrading.md). For a d
 
 ### Windows 10 / 11 x64
 
+**Script policy.** The installers and the Claude Code, Codex and agy hooks run PowerShell scripts, which the `Restricted` policy blocks. Windows clients use it when no policy is set. If your organization allows it, permit local scripts for your account before installing.
+
+```powershell
+Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+```
+
+Windows PowerShell and PowerShell 7 store this setting separately. Always run the command in Windows PowerShell, which the agy hooks and Claude Code hooks under Git Bash use. Run it in PowerShell 7 too if you use that. Group Policy takes precedence. After checking a script or ZIP downloaded with a browser, run `Unblock-File` on it before running or extracting it.
+
 **Online installation.** Run this in Windows PowerShell 5.1 or PowerShell 7. It immediately executes the script from GitHub.
 
 ```powershell
@@ -17,7 +25,7 @@ irm https://raw.githubusercontent.com/benwu95/agent-mesh/main/install.ps1 | iex
 
 To inspect the script first, download [install.ps1](https://raw.githubusercontent.com/benwu95/agent-mesh/main/install.ps1), review it and run `.\install.ps1`. It resolves the latest release or uses `$env:AGENT_MESH_INSTALL_VERSION = "v0.6.0"` if set. It verifies the ZIP checksum and CLI version against the same tag. If no provider is detected, installation continues without plugins.
 
-**Offline installation.** Use the native [`agent-mesh-x86_64-pc-windows-msvc.zip`](https://github.com/benwu95/agent-mesh/releases/latest/download/agent-mesh-x86_64-pc-windows-msvc.zip) package. It includes PowerShell hooks for Claude Code and Codex and `cmd.exe` hooks for agy. No WSL, Git Bash or Rust is required. Follow your organization's script execution policy. Run the installer in PowerShell from the extracted directory.
+**Offline installation.** Use the native [`agent-mesh-x86_64-pc-windows-msvc.zip`](https://github.com/benwu95/agent-mesh/releases/latest/download/agent-mesh-x86_64-pc-windows-msvc.zip) package. It includes PowerShell hooks for Claude Code and Codex and `cmd.exe` hooks for agy. No WSL, Git Bash or Rust is required. Run the installer in PowerShell from the extracted directory.
 
 ```powershell
 .\install-local.ps1
@@ -51,7 +59,7 @@ To select providers, run `sh install-local.sh claude codex` instead. The default
 
 ### Provider marketplace
 
-Use the same commands on Windows 10/11 x64, macOS and Linux. Use current providers with plugin hook support, including `commandWindows` for Codex. Agent Mesh uses PowerShell or `cmd.exe` on Windows and requires no Node.js, WSL or Git Bash. Follow your organization’s script policy. This route requires public access to both the GitHub repo and the release pinned by the plugin. Run only the commands for your provider.
+Use the same commands on Windows 10/11 x64, macOS and Linux. Use current providers with plugin hook support, including `commandWindows` for Codex. Agent Mesh uses PowerShell or `cmd.exe` on Windows and requires no Node.js, WSL or Git Bash. On Windows, check the [script policy](#windows-10--11-x64) first. This route requires public access to both the GitHub repo and the release pinned by the plugin. Run only the commands for your provider.
 
 Claude Code
 

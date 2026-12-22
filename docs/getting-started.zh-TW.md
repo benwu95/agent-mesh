@@ -9,6 +9,14 @@
 
 ### Windows 10 / 11 x64
 
+**指令碼執行原則。** 安裝程式和 Claude Code、Codex、agy 的 Hook 都會執行 PowerShell 指令碼，`Restricted` 原則會阻擋執行。Windows 用戶端未設定原則時就會套用 `Restricted`。若組織允許，請在安裝前為自己的帳號開放本機指令碼。
+
+```powershell
+Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+```
+
+Windows PowerShell 和 PowerShell 7 會分開儲存這項設定，請務必在 Windows PowerShell 執行，因為 agy Hook 和在 Git Bash 中執行的 Claude Code Hook 都會用到。若也使用 PowerShell 7，請在其中再執行一次。群組原則的設定優先。用瀏覽器下載的指令碼或 ZIP 經檢查後，請先執行 `Unblock-File` 解除封鎖，再執行或解壓縮。
+
 **線上安裝。** 在 Windows PowerShell 5.1 或 PowerShell 7 執行。這行指令會立即執行 GitHub 上的指令碼。
 
 ```powershell
@@ -17,7 +25,7 @@ irm https://raw.githubusercontent.com/benwu95/agent-mesh/main/install.ps1 | iex
 
 若要先檢查內容，可下載 [install.ps1](https://raw.githubusercontent.com/benwu95/agent-mesh/main/install.ps1)，檢查後執行 `.\install.ps1`。預設使用最新 Release，也可先設定 `$env:AGENT_MESH_INSTALL_VERSION = "v0.6.0"`。安裝程式會核對同一個 tag 的 ZIP、SHA-256 和 CLI 版本。未偵測到支援的 Provider 時，安裝程式會略過 Plugin，繼續安裝 CLI。
 
-**離線安裝。** 使用原生 [`agent-mesh-x86_64-pc-windows-msvc.zip`](https://github.com/benwu95/agent-mesh/releases/latest/download/agent-mesh-x86_64-pc-windows-msvc.zip) 安裝包。包內的 Claude Code 和 Codex Hook 使用 PowerShell，agy Hook 使用 `cmd.exe`。不需要 WSL、Git Bash 或 Rust。請遵循組織的指令碼執行原則，在 PowerShell 切換到解壓目錄後執行安裝程式。
+**離線安裝。** 使用原生 [`agent-mesh-x86_64-pc-windows-msvc.zip`](https://github.com/benwu95/agent-mesh/releases/latest/download/agent-mesh-x86_64-pc-windows-msvc.zip) 安裝包。包內的 Claude Code 和 Codex Hook 使用 PowerShell，agy Hook 使用 `cmd.exe`。不需要 WSL、Git Bash 或 Rust。在 PowerShell 切換到解壓目錄後執行安裝程式。
 
 ```powershell
 .\install-local.ps1
@@ -51,7 +59,7 @@ sh install-local.sh
 
 ### 從 marketplace 安裝
 
-Windows 10/11 x64、macOS 和 Linux 共用以下指令。請使用支援 Plugin Hook 的新版 Provider，Codex 需支援 `commandWindows`。Windows 使用內建 PowerShell 或 `cmd.exe`，Agent Mesh 無須 Node.js、WSL 或 Git Bash。請遵循組織的指令碼執行原則。這個方式需要 GitHub repo 和 Plugin 指定版本的 GitHub Release 都已公開。只執行所用平台的指令即可。
+Windows 10/11 x64、macOS 和 Linux 共用以下指令。請使用支援 Plugin Hook 的新版 Provider，Codex 需支援 `commandWindows`。Windows 使用內建 PowerShell 或 `cmd.exe`，Agent Mesh 無須 Node.js、WSL 或 Git Bash。在 Windows 上請先確認[指令碼執行原則](#windows-10--11-x64)。這個方式需要 GitHub repo 和 Plugin 指定版本的 GitHub Release 都已公開。只執行所用平台的指令即可。
 
 Claude Code
 

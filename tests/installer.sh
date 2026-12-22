@@ -49,7 +49,12 @@ esac
 printf 200
 case "$3" in
     "$base/SHA256SUMS") printf '%s  %s\n' "$DIGEST" "$ASSET" > "$2" ;;
-    "$base/$ASSET") cp "$ARCHIVE" "$2" ;;
+    "$base/$ASSET")
+        cp "$ARCHIVE" "$2"
+        if [ "${FAILURE:-}" = race ]; then
+            printf '#!/bin/sh\necho concurrent\n' > "$HOME/.local/bin/agent-mesh"
+            chmod +x "$HOME/.local/bin/agent-mesh"
+        fi ;;
     *) exit 1 ;;
 esac
 SH
@@ -191,6 +196,15 @@ wait "$pid"
 test "$(cat "$tmp/one")" = one
 test "$(cat "$tmp/two")" = two
 cmp "$HOME/release" "$installed"
+rm "$installed"
+test "$(FAILURE=race sh "$wrapper" hook codex start </dev/null)" = concurrent
+test "$("$installed")" = concurrent
+cp "$HOME/release" "$installed"
+printf '#!/bin/sh\nprintf "%%s\\n" "$@"\n' > "$tmp/mock/powershell.exe"
+printf '#!/bin/sh\nprintf "win:%%s\\n" "$2"\n' > "$tmp/mock/cygpath"
+chmod +x "$tmp/mock/powershell.exe" "$tmp/mock/cygpath"
+test "$(MSYSTEM=MINGW64 sh "$wrapper" hook claude start </dev/null)" = "$(printf '%s\n' \
+    -NoProfile -NonInteractive -File "win:$tmp/plugin/bin/agent-mesh.ps1" hook claude start)"
 export PLUGIN_ROOT="$tmp/plugin" CLAUDE_PLUGIN_ROOT="$tmp/plugin"
 : > "$HOME/requests"
 for provider in claude codex agy; do

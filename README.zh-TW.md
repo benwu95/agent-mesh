@@ -42,7 +42,7 @@ curl -fsSL https://raw.githubusercontent.com/benwu95/agent-mesh/main/install.sh 
 
 選擇平台與 `quick`，核對摘要後輸入 `yes`。安裝程式會驗證 SHA-256 和版本，無須安裝 Rust 或下載原始碼。只需要 CLI 時，將 `| sh` 改為 `| sh -s -- --cli-only`。
 
-在 **Windows 10/11 x64** 上，開啟 PowerShell，執行以下指令安裝最新版本和所有偵測到的 Plugin。
+在 **Windows 10/11 x64** 上，先確認[指令碼執行原則](./docs/getting-started.zh-TW.md#windows-10--11-x64)，再開啟 PowerShell，執行以下指令安裝最新版本和所有偵測到的 Plugin。
 
 ```powershell
 irm https://raw.githubusercontent.com/benwu95/agent-mesh/main/install.ps1 | iex

@@ -41,7 +41,7 @@ agent-mesh doctor
 agent-mesh list --all --skill agent-communication
 ```
 
-On Windows, build the ZIP using the PowerShell commands under [Testing](#testing). Extract it into an empty directory and run `.\install-local.ps1` there. Use `-CliOnly` to skip plugins.
+On Windows, build the ZIP using the PowerShell commands under [Testing](#testing). Extract it into an empty directory, check the [script policy](./docs/getting-started.md#windows-10--11-x64) and run `.\install-local.ps1` there. Use `-CliOnly` to skip plugins.
 
 ## Test a plugin from source
 
@@ -106,7 +106,7 @@ sh tests/plugins.sh
 sh tests/upgrade.sh
 ```
 
-**Windows x64.** Use PowerShell 7 to build and test the native package. The installer test uses a temporary installation directory.
+**Windows x64.** Check the [script policy](./docs/getting-started.md#windows-10--11-x64), then use PowerShell 7 to build and test the native package. The installer test uses a temporary installation directory.
 
 ```powershell
 cargo build --release --locked
