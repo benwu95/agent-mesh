@@ -8,7 +8,7 @@ features:
     modules: [cli-daemon, sessions, networking, runtime, distribution, tests]
     status: active
   - feature: managed-agents
-    req_prefixes: [MANAGED-AGENTS]
+    req_prefixes: [MANAGED-AGENTS, RUNTIME]
     modules: [cli-daemon, sessions, runtime, distribution, tests]
     status: active
   - feature: messaging-and-discussions

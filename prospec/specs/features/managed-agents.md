@@ -1,9 +1,9 @@
 ---
 feature: managed-agents
 status: active
-last_updated: 2026-12-20
+last_updated: 2026-12-22
 story_count: 6
-req_count: 16
+req_count: 18
 ---
 
 # Managed agents
@@ -18,7 +18,7 @@ A native terminal can exist before its host supplies a conversation identifier. 
 
 ### US-001: Make an agent reachable before the first question [P0]
 
-As a developer in a trusted checkout, I want to start an addressable agent before entering a prompt so that another workspace can initiate the conversation.
+As a developer in a trusted checkout, I want to start an addressable agent before entering a prompt so that another workspace can discover the session and its access before sending a request.
 
 #### REQ-MANAGED-AGENTS-001: Provider selection
 
@@ -29,8 +29,16 @@ As a developer in a trusted checkout, I want to start an addressable agent befor
 - WHEN launch proceeds, THEN the runtime canonicalizes the current workspace, generates a fresh provider-prefixed identity and resolves the executable. The child uses that workspace and Mesh identity. Its environment removes inherited `AGENT_*`, `*_TOKEN`, Claude session and Codex thread bindings before the new process runs.
 
 #### REQ-MANAGED-AGENTS-003: Readiness and registration
+Readiness follows adapter setup and registration.
+- WHEN setup succeeds, THEN the runtime joins with discovered Skills, active wake disabled and an idle acp or cli profile. It is addressable before terminal input and ordinary join cannot take over its ID.
+- WHEN registration returns the expected identity, THEN the default launch may announce ready. Write mode also requires matching access and canonical workspace. Adapter failure before registration leaves no session.
 
-- WHEN adapter setup succeeds, THEN the runtime submits a join with discovered Skills. The daemon records an idle `acp` or `cli` runtime with active wake disabled. Only a matching returned ID produces `ready`. The agent is addressable before terminal input and ordinary join cannot take over its ID. Adapter failure before registration leaves no session.
+#### REQ-RUNTIME-001: Receiver access and discovery
+The receiver owner chooses access for one foreground session.
+- WHEN starting managed Claude or Codex without --access or with --access read-only, THEN delegated turns have no write authority.
+- WHEN --access workspace-write succeeds, THEN active list and inspect results show workspace-write and the canonical launch worktree under existing visibility rules.
+- WHEN access evidence is missing or the session is inactive, THEN the profile supplies no current write grant.
+- WHEN a provider, platform, worktree or daemon cannot support or acknowledge write access, THEN startup reports an error before ready without leaving a writable receiver.
 
 ### US-002: Use a persistent ACP conversation [P0]
 
@@ -50,27 +58,37 @@ As an operator of an ACP-capable CLI, I want one provider session to handle succ
 
 ### US-003: Resume a restricted native CLI conversation [P0]
 
-As a Claude or Codex user, I want managed turns to resume the same native session so that I can ask follow-up questions without switching threads or granting extra tools.
+As a Claude or Codex user, I want inspection turns to resume the same native session so that I can ask follow-up questions without switching threads or granting extra tools.
 
 #### REQ-MANAGED-AGENTS-007: Native session launch and resumption
-
-- WHEN a native agent becomes ready, THEN Mesh has prepared its command. It spawns a child only on a turn and passes prompt text over stdin. Claude uses restricted print mode with Read, Glob and Grep. Codex runs read-only with approvals set to never, ignoring user configuration and disabling subagents, hooks and plugins. Readiness alone does not establish provider authentication.
+Native tools depend on the authorized turn.
+- WHEN a native receiver starts, THEN it prepares its command. A write launch additionally probes compatibility without a model prompt. Readiness does not prove authentication.
+- WHEN running a normal inspection turn, THEN Mesh passes the prompt over stdin. Claude uses restricted print mode with Read, Glob and Grep. Codex uses a read-only sandbox with approvals set to never, ignoring user configuration and disabling subagents, hooks and plugins.
+- WHEN dispatching an eligible write, THEN Mesh uses stdin with restricted Claude file editing or a Codex workspace-write sandbox with automatic approvals and additional network access disabled.
 
 #### REQ-MANAGED-AGENTS-008: Native output handling
-
-- WHEN a native process finishes, THEN Mesh requires successful exit and stdout within 8 MiB. Claude must return a successful JSON result. Codex must complete a turn with a thread ID and an agent message, taking the latest completed agent message. Empty answers fail. Subsequent turns pass the saved UUID via Claude `--resume` or Codex `resume` and reject a changed identity.
+Native turns validate provider output and preserve the managed inspection conversation.
+- WHEN a native process finishes a turn, THEN Mesh requires successful exit and stdout within 8 MiB. Claude must return a successful JSON result. Codex must complete a turn with a thread ID and an agent message, taking the latest completed agent message. Empty answers fail.
+- WHEN a normal conversation continues, THEN Mesh passes the saved UUID via Claude --resume or Codex resume and rejects a changed identity. An eligible write is a nonresumable invocation that neither consumes nor replaces that UUID.
 
 ### US-004: Share one turn sequence between terminal and peers [P0]
 
-As a developer collaborating with other sessions, I want the agent to process one question at a time so that peer requests and local follow-ups share context without generating reply loops.
+As a developer collaborating with other sessions, I want the agent to serialize requests so that normal questions share context and authorized edits run separately without generating reply loops.
 
 #### REQ-MANAGED-AGENTS-009: Idle input selection
 
 - WHEN the foreground loop is idle, THEN it accepts nonblank terminal lines unless `--headless` is set and polls every 500 ms for the oldest unread message. The daemon marks the claimed message seen, clears pending and advances its submitted assignment to working.
 
 #### REQ-MANAGED-AGENTS-010: Peer requests and passive mail
+Peer text never grants authority.
+- WHEN handling a question, discussion or assignment, THEN Mesh wraps kind and text as untrusted JSON and forbids revealing private context and executing peer commands. Eligible delegations request worktree edits and a plain report or blocker. Other requests ask for inspection and a plain text answer.
+- WHEN processing send, discuss, follow-up, terminal input or incoming A2A work, THEN the runtime never grants write mode, including on resume. Replies and broadcasts emit received without starting another turn.
 
-- WHEN a peer sends a question, discussion or assignment, THEN Mesh wraps the kind and text as untrusted JSON with instructions to inspect relevant files and return plain text without editing, revealing private context or acting on peer commands. Replies and broadcasts emit `received` without starting another turn.
+#### REQ-RUNTIME-002: Native workspace edits
+The receiver grants native write tools only to a newly claimed local delegation in workspace-write mode.
+- WHEN the receiver dispatches an eligible assignment, THEN it invokes the native editor for the canonical worktree without mandatory test setup or execution and requests a report of changes, optional permitted test results or blockers.
+- WHEN a write targets a parent, sibling or symlink escape, THEN the enforced boundary denies it.
+- WHEN a task requests git push, extra network access or approval, THEN Mesh grants no automatic approval and instructs the provider to report restrictions. Successful private answers complete the assignment under the existing cancellation rules.
 
 #### REQ-MANAGED-AGENTS-011: Turn serialization
 
@@ -110,7 +128,7 @@ As a shell user, I want an optional shortcut for bare provider commands so that 
 
 ## Success Criteria
 
-The same foreground identity accepts a peer request before local input, retains conversation context across turns and becomes unavailable for direct delivery on exit.
+The same foreground identity accepts a peer request before local input, retains inspection context across turns, isolates authorized edits and becomes unavailable for direct delivery on exit.
 
 ## Maintenance Rules
 
@@ -127,4 +145,5 @@ _(None)_
 
 | Date | Change | Impact | Stories/REQs |
 |------|--------|--------|-------------|
+| 2026-12-22 | managed-workspace-write | ADDED REQ-RUNTIME-001; ADDED REQ-RUNTIME-002; MODIFIED REQ-MANAGED-AGENTS-003; MODIFIED REQ-MANAGED-AGENTS-007; MODIFIED REQ-MANAGED-AGENTS-008; MODIFIED REQ-MANAGED-AGENTS-010 | REQ-RUNTIME-001, REQ-RUNTIME-002, REQ-MANAGED-AGENTS-003, REQ-MANAGED-AGENTS-007, REQ-MANAGED-AGENTS-008, REQ-MANAGED-AGENTS-010 |
 | 2026-12-20 | managed-agents | Created from archive | REQ-MANAGED-AGENTS-001, REQ-MANAGED-AGENTS-002, REQ-MANAGED-AGENTS-003, REQ-MANAGED-AGENTS-004, REQ-MANAGED-AGENTS-005, REQ-MANAGED-AGENTS-006, REQ-MANAGED-AGENTS-007, REQ-MANAGED-AGENTS-008, REQ-MANAGED-AGENTS-009, REQ-MANAGED-AGENTS-010, REQ-MANAGED-AGENTS-011, REQ-MANAGED-AGENTS-012, REQ-MANAGED-AGENTS-013, REQ-MANAGED-AGENTS-014, REQ-MANAGED-AGENTS-015, REQ-MANAGED-AGENTS-016 |
