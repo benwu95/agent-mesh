@@ -114,7 +114,7 @@ cat > "$tmp/mock/curl" <<'MOCK'
 set -eu
 while [ "$1" != --output ]; do shift; done
 case "${3##*/}" in
-    latest) printf '200 https://github.com/benwu95/agent-mesh/releases/tag/v0.6.2'; exit 0 ;;
+    latest) printf '200 https://github.com/benwu95/agent-mesh/releases/tag/v0.7.0'; exit 0 ;;
     SHA256SUMS)
         digest=$(shasum -a 256 < "$ARCHIVE")
         printf '%s  agent-mesh-aarch64-apple-darwin.tar.gz\n' "${digest%% *}" > "$2" ;;

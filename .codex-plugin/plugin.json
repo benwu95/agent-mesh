@@ -1,6 +1,6 @@
 {
   "name": "agent-mesh",
-  "version": "0.6.2",
+  "version": "0.7.0",
   "skills": "./skills/",
   "description": "Connect agent sessions, delegate work and reply through the agent-mesh CLI.",
   "hooks": "./integrations/codex.json"
