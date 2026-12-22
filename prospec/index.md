@@ -66,7 +66,7 @@ Open the relevant guide under [CLI and Daemon](ai-knowledge/modules/cli-daemon/R
 | **Reference** | Skill reference documents | At the phase that requests them | ≤ 4000 tokens per file |
 | **L3** | Source code files | When Agent needs implementation details | No limit (read on demand) |
 
-> `prospec check` reports `knowledge-size` for the token and line limits above. Project budgets use `.prospec.yaml` `knowledge.token_budget` defaults when unset. Prospec 2.14.0 supplies the skill and reference limits. Warnings start at 85%. With `knowledge.size_ratchet` enabled, growing over-budget L1 and L2 files fail. L0 is outside this check.
+> `prospec check` reports `knowledge-size` for the token and line limits above. Project budgets use `.prospec.yaml` `knowledge.token_budget` defaults when unset. Prospec 2.14.1 supplies the skill and reference limits. Warnings start at 85%. With `knowledge.size_ratchet` enabled, growing over-budget L1 and L2 files fail. L0 is outside this check.
 
 **Principles:**
 1. L0 answers "how to use skills" — L1 answers "where to look" and "what to do" — L2 answers "what it does" (Feature Spec) and "how to modify" (Module README) — L3 answers "how to write"
