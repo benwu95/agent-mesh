@@ -32,7 +32,9 @@ impl Native {
                 "--permission-mode",
                 "dontAsk",
                 "--tools",
-                "Read,Glob,Grep",
+                "Read,Glob,Grep,WebSearch",
+                "--allowedTools",
+                "WebSearch",
             ]),
             "codex" => command.args([
                 "-a",
@@ -41,11 +43,6 @@ impl Native {
                 "--sandbox",
                 "read-only",
                 "--ignore-user-config",
-                // --no-subagents rejects resume, and v2 overrides agents.enabled.
-                "-c",
-                "agents.enabled=false",
-                "--disable",
-                "multi_agent_v2",
                 "--disable",
                 "hooks",
                 "--disable",
@@ -179,7 +176,7 @@ esac
 case " $* " in
     *" --trust "*) exit 4 ;;
     *" --no-subagents "*" resume "*) exit 1 ;;
-    *" --restricted "*" --tools Read,Glob,Grep "*|*" --no-session-persistence "*)
+    *" --restricted "*" --tools Read,Glob,Grep,WebSearch --allowedTools WebSearch "*|*" --no-session-persistence "*)
         echo "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"$input\",\"session_id\":\"$id\"}" ;;
     *" --sandbox read-only "*" --json "*|*" --ephemeral "*)
         case " $* " in
@@ -222,10 +219,6 @@ esac
                     "--sandbox",
                     "read-only",
                     "--ignore-user-config",
-                    "-c",
-                    "agents.enabled=false",
-                    "--disable",
-                    "multi_agent_v2",
                     "--disable",
                     "hooks",
                     "--disable",

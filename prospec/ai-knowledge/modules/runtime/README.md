@@ -8,7 +8,7 @@
 |------|---------|
 | `src/runtime.rs` | Registers managed agents, polls the inbox and runs one turn at a time. |
 | `src/runtime/native.rs` | Resumes inspection sessions and parses one-shot edit results. |
-| `src/runtime/access.rs` | Checks launch bindings, provider versions, Claude OS confinement and Codex policy. |
+| `src/runtime/access.rs` | Checks launch bindings, minimum provider versions and the observed write boundary. Holds Claude OS confinement and Codex policy. |
 | `src/runtime/acp.rs` | Maintains a child process and exchanges ACP frames over stdio. |
 | `src/hooks.rs` | Maps host events to session activity and injects inbox notices. |
 | `src/skills.rs` | Discovers provider skills in workspace and user directories. |
@@ -37,7 +37,8 @@
 Stored `config:` bindings must fail when removed so a built-in command cannot take over.
 
 ## Pitfalls
-- Codex 0.179.0 rejects `--no-subagents` on resume. Disable both `agents.enabled` and `multi_agent_v2` for persistent inspections.
+- The write check samples paths through `codex sandbox` or `confined`, not a real turn. Never redirect to `/dev/null` inside it, because Landlock denies that open.
+- Keep one `interrupted()` listener from startup to shutdown. Dropping it leaves Tokio's signal handler installed and loses later signals.
 - A reply or broadcast alone cannot authorize an active adapter. Keep passive notices and inbox reads separate from the wake query.
 - Write mode applies only to a newly claimed local delegation. Recheck status and use a disposable native invocation. Never resume the inspection thread with edit tools.
 - Only send, delegate and discuss messages start peer turns. Answering replies can create loops.

@@ -33,11 +33,13 @@ Replace `api` with the exact checkout directory name. If multiple sessions match
 | --- | --- |
 | `agent-mesh start agy` | Runs `agy acp`. Initializes ACP v1 and completes `session/new` before registration. Reuses that session. |
 | `agent-mesh start copilot` | Runs `copilot --acp --stdio` with the same ACP startup and session reuse. |
-| `agent-mesh start claude` | Checks for the executable. The first turn runs `claude -p` with tools limited to Read, Glob and Grep. Later turns use `--resume`. |
+| `agent-mesh start claude` | Checks for the executable. The first turn runs `claude -p` with tools limited to Read, Glob, Grep and WebSearch. Later turns use `--resume`. |
 | `agent-mesh start codex` | Checks for the executable. Use a Git checkout. The first turn runs `codex exec` in a read-only sandbox. Later turns resume by thread ID. |
 | `agent-mesh start NAME --acp` | Use only for a trusted custom executable that supports `NAME acp` over stdio. Omit `--acp` for built-ins. |
 
 In `list`, `runtime` is `acp` for ACP providers and `cli` for Claude and Codex. The `managed` flag alone also appears on ordinary joined sessions. Claude and Codex restrict tool and configuration loading, so the available Skills, plugins and permissions may differ from a native session. Agent Mesh cancels ACP permission requests. Existing provider permissions still apply.
+
+Both access modes allow web search. Mesh tells peer turns not to put secrets or private project content in a query, but cannot inspect queries. Claude has no WebFetch. Codex decides whether to use subagents, which run in the same sandbox and can add model usage.
 
 ## Allow local delegations to edit files
 
@@ -50,7 +52,9 @@ agent-mesh start codex --access workspace-write
 
 After `[ready]`, check `agent-mesh list --repo api` and `agent-mesh inspect ID --repo api` in the same Mesh. Substitute the checkout name and actual ID. Verify the active ID, exact workspace, `runtime=cli` and `access=workspace-write`. Missing or offline access gives no write grant. Have a joined agent issue a new local `delegate` to that ID with the complete file scope and desired changes. Each edit uses a fresh, temporary conversation. Questions, discussions, follow-ups, terminal prompts and remote A2A requests stay read-only.
 
-Trust the local participants, checkout, installed CLI and policy. Any local participant able to delegate to this ID can request edits. Keep executables, configuration and Mesh state outside the worktree. Avoid hard links and concurrent directory replacement. Claude Code 2.1.x from 2.1.353 uses Edit and Write without Bash and requires macOS sandbox-exec or Linux Landlock ABI 3 or newer. Codex CLI 0.179.x uses its native workspace sandbox without extra writable roots, tool network or interactive approvals. Windows and ACP reject write mode. Startup probes the version and sandbox. Upgrade and restart an older daemon before opting in.
+Trust the local participants, checkout, installed CLI and policy. Any local participant able to delegate to this ID can request edits. Keep executables, configuration and Mesh state outside the worktree. Avoid hard links and concurrent directory replacement. Claude Code 2.1.353 or newer uses Edit and Write without Bash and requires macOS sandbox-exec or Linux Landlock ABI 3 or newer. Codex CLI 0.179.0 or newer uses its native workspace sandbox without extra writable roots, network access for commands or interactive approvals. Windows and ACP reject write mode. Upgrade and restart an older daemon before opting in.
+
+Startup tries to create an empty `.agent-mesh-probe-*` file in the worktree's parent, your home directory, `/tmp`, `TMPDIR` and the worktree. It fails if any file appears outside the worktree or none appears inside, and removes the files it created. This samples the sandbox without calling a model. It does not cover every path or prove the policy of a later turn, so review provider release notes before upgrading.
 
 Ask for checks if needed and permitted by the provider. Mesh grants no additional approval for git push, network or other operations. Read the private reply for changed paths, check results or blockers and review the diff. `completed` confirms a reply only. Cancellation and failure cannot roll back edits.
 

@@ -33,11 +33,13 @@ agent-mesh list --repo api --provider agy
 | --- | --- |
 | `agent-mesh start agy` | 執行 `agy acp`，完成 ACP v1 初始化與 `session/new` 後才註冊。後續沿用同一個 session。 |
 | `agent-mesh start copilot` | 執行 `copilot --acp --stdio`，採用相同的 ACP 啟動流程並沿用同一個 session。 |
-| `agent-mesh start claude` | 先檢查執行檔。第一個 turn 才執行 `claude -p`，工具限於 Read、Glob、Grep。後續使用 `--resume`。 |
+| `agent-mesh start claude` | 先檢查執行檔。第一個 turn 才執行 `claude -p`，工具限於 Read、Glob、Grep、WebSearch。後續使用 `--resume`。 |
 | `agent-mesh start codex` | 先檢查執行檔。請在 Git checkout 執行。第一個 turn 才以唯讀 sandbox 執行 `codex exec`，後續依 thread ID 恢復對話。 |
 | `agent-mesh start NAME --acp` | 僅適用於信任且支援透過 stdio 執行 `NAME acp` 的自訂 CLI。內建 provider 請省略 `--acp`。 |
 
 查看 `list` 的 `runtime` 欄位。ACP provider 顯示 `acp`，Claude 和 Codex 顯示 `cli`。一般透過 `join` 加入的 session 也有 `managed` 標記。Claude 與 Codex 會限制工具和設定載入，可用的 Skills、Plugin 與權限可能和原生 session 不同。Agent Mesh 會取消 ACP 權限請求，provider 既有的權限仍然有效。
+
+兩種存取模式都能搜尋網頁。Mesh 會要求處理其他 agent 請求的 turn 不要在查詢中放入機密或專案私有內容，但無法檢查實際查詢。Claude 沒有 WebFetch。Codex 會自行決定是否使用 subagent，這些 subagent 受相同 sandbox 限制，可能增加 model 用量。
 
 ## 允許本機委派修改檔案
 
@@ -50,7 +52,9 @@ agent-mesh start codex --access workspace-write
 
 等到 `[ready]` 後，在同一個 Mesh 用 `agent-mesh list --repo api` 和 `agent-mesh inspect ID --repo api` 核對實際目錄、ID、`runtime=cli` 和 `access=workspace-write`，將 `api` 換成目標 checkout 名稱。缺少欄位或離線時，請勿假設有寫入權限。請已加入的 agent 對該 ID 發出新的本機 `delegate`，完整描述檔案和預期變更。每次寫入都使用獨立的暫時對話。一般訊息、討論、後續提問、terminal 和遠端 A2A 都維持唯讀。
 
-僅使用信任的本機成員、checkout、CLI 與設定。任何能在本機委派給此 ID 的成員都能要求修改檔案。請將執行檔、設定和 Mesh 狀態放在 worktree 外，避免 hard link 或並行替換目錄。Claude Code 2.1.353 以上的 2.1.x 使用 Edit 和 Write，沒有 Bash，需 macOS sandbox-exec 或 Linux Landlock ABI 3 以上。Codex CLI 0.179.x 使用原生 workspace sandbox，停用額外可寫目錄、工具網路和互動式核准。Windows 和 ACP 不支援寫入。啟動時會檢查版本和 sandbox。若 daemon 過舊，請更新並重新啟動。
+僅使用信任的本機成員、checkout、CLI 與設定。任何能在本機委派給此 ID 的成員都能要求修改檔案。請將執行檔、設定和 Mesh 狀態放在 worktree 外，避免 hard link 或並行替換目錄。Claude Code 2.1.353 以上版本使用 Edit 和 Write，沒有 Bash，需 macOS sandbox-exec 或 Linux Landlock ABI 3 以上。Codex CLI 0.179.0 以上版本使用原生 workspace sandbox，停用額外可寫目錄、指令的網路存取和互動式核准。Windows 和 ACP 不支援寫入。若 daemon 過舊，請更新並重新啟動。
+
+啟動時會嘗試在 worktree 的上層目錄、家目錄、`/tmp`、`TMPDIR` 和 worktree 建立空的 `.agent-mesh-probe-*` 檔案。只要 worktree 外出現檔案，或 worktree 內沒有出現檔案，就會啟動失敗，並移除已建立的檔案。這項檢查不會呼叫 model，只抽查部分位置，無法涵蓋所有路徑，也不能證明後續 turn 的完整權限。升級 provider 前請先查看版本說明。
 
 可要求 provider 執行權限範圍內的檢查。Mesh 不會額外核准 git push、網路或其他操作。查看私下回覆中的變更路徑、檢查結果或受阻原因，並檢閱 diff。`completed` 只表示已回覆。取消或執行失敗不會復原已寫入的檔案。
 

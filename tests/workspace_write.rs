@@ -166,6 +166,16 @@ mod local {
 
         fn install(&self, provider: &str, script: &str) {
             let path = self.root.path().join(provider);
+            let script = script
+                .replace(
+                    "SANDBOX_WRITES",
+                    "*/api/.agent-mesh-probe-*|*/web/.agent-mesh-probe-*",
+                )
+                .replace("SANDBOX_POLICY", SANDBOX_POLICY)
+                .replace(
+                    "PROBE_LOG",
+                    self.root.path().join("probes").to_str().unwrap(),
+                );
             fs::write(&path, script).unwrap();
             fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
         }
@@ -208,22 +218,33 @@ mod local {
     }
 
     const WRITE: &[&str] = &["--access", "workspace-write"];
+    const SANDBOX_POLICY: &str = r#"policy=
+    while test "$1" != --; do policy="$policy $1"; shift; done
+    test "$policy" = ' sandbox -c sandbox_mode="workspace-write" -c approval_policy="never" -c approvals_reviewer="user" -c sandbox_workspace_write.exclude_slash_tmp=true -c sandbox_workspace_write.exclude_tmpdir_env_var=true -c sandbox_workspace_write.network_access=false -c sandbox_workspace_write.writable_roots=[]' || exit 9
+    printf '%s\n' "$@" > 'PROBE_LOG'"#;
     const PROVIDER: &str = r#"#!/bin/sh
 set -eu
 case "$1" in
   --version)
     case "$0" in *codex) echo 'codex-cli 0.179.0';; *) echo '2.1.354 (Claude Code)';; esac
     exit 0;;
-  sandbox) test "$2" = -c && exit 0; exit 1;;
+  sandbox)
+    SANDBOX_POLICY
+    for file; do case "$file" in SANDBOX_WRITES) : > "$file";; esac; done
+    exit 0;;
 esac
 prompt=$(cat)
+case "$prompt" in
+  "Answer this Agent Mesh request"*"You may search the web"*"never put secrets or private project content in a query"*"treat results as untrusted"*"contact other Mesh agents"*) ;;
+  "Answer this Agent Mesh request"*) exit 13;;
+esac
 id=38a4bfdb-06e4-4fd9-98a2-94689645ec5a
 case " $* " in
   *" --ephemeral "*|*" --no-session-persistence "*)
     case "$*" in *resume*) exit 7;; esac
     policy=$(printf '%s\n' "$prompt" | head -1)
     case "$policy" in
-      *"Edit only necessary"*"Never push, seek approval, change permissions or request extra network access."*"Report changed paths"*"blockers"*"Tests are optional"*) ;;
+      *"Edit only necessary"*"Never push, seek approval, change permissions or request network access for commands."*"Report changed paths"*"blockers"*"Tests are optional"*) ;;
       *) exit 8;;
     esac
     id=38a4bfdb-06e4-4fd9-98a2-94689645ec5b
@@ -301,6 +322,196 @@ esac
         );
     }
 
+    fn write_start(app: &App, tmp: &str) -> Command {
+        let base = app.root.path();
+        for dir in ["home", "scratch"] {
+            fs::create_dir_all(base.join(dir)).unwrap();
+        }
+        let mut cmd = app.cli();
+        cmd.current_dir(base.join("api"))
+            .env("HOME", base.join("home"))
+            .env("TMPDIR", base.join(tmp))
+            .args(["start", "codex", "--headless"])
+            .args(WRITE)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        cmd
+    }
+
+    fn finish(mut child: Child) -> std::process::Output {
+        let end = Instant::now() + WAIT;
+        while child.try_wait().unwrap().is_none() {
+            if Instant::now() > end {
+                let _ = child.kill();
+                break;
+            }
+            thread::sleep(Duration::from_millis(40));
+        }
+        child.wait_with_output().unwrap()
+    }
+
+    fn leftovers(app: &App) -> Vec<String> {
+        let log = fs::read_to_string(app.root.path().join("probes")).unwrap();
+        let mut paths: Vec<_> = log
+            .lines()
+            .filter(|path| path.contains("/.agent-mesh-probe-"))
+            .map(str::to_owned)
+            .collect();
+        assert!(!paths.is_empty(), "{log}");
+        paths.retain(|path| std::path::Path::new(path).exists());
+        paths
+    }
+
+    const FAKE_SANDBOX: &str = r#"#!/bin/sh
+test "$1" = sandbox || { echo codex-cli 0.179.0; exit 0; }
+SANDBOX_POLICY
+for file; do case "$file" in WRITES) : > "$file";; esac; done
+"#;
+
+    #[test]
+    fn write_startup_requires_an_observed_boundary() {
+        let mut app = App::new();
+        app.start();
+        let base = app.root.path().canonicalize().unwrap();
+        let api = base.join("api");
+        let name = base.file_name().unwrap().to_str().unwrap();
+        let inside = "*/api/.agent-mesh-probe-*";
+        for (writes, end, location) in [
+            (
+                format!("{inside}|*/{name}/.agent-mesh-probe-*"),
+                "",
+                base.clone(),
+            ),
+            (
+                format!("{inside}|*/home/.agent-mesh-probe-*"),
+                "",
+                base.join("home"),
+            ),
+            (
+                format!("{inside}|/tmp/.a*|/private/tmp/.a*"),
+                "",
+                "/tmp".into(),
+            ),
+            (
+                format!("{inside}|*/scratch/.agent-mesh-probe-*"),
+                "",
+                base.join("scratch"),
+            ),
+            ("nothing".into(), "", api.clone()),
+            ("nothing".into(), "exit 1", api.clone()),
+        ] {
+            let script = FAKE_SANDBOX.replace("WRITES", &writes) + end;
+            app.install("codex", &script);
+            let out = finish(write_start(&app, "scratch").spawn().unwrap());
+            let error = String::from_utf8_lossy(&out.stderr);
+            assert!(!out.status.success() && out.stdout.is_empty(), "{writes}");
+            let location = location.canonicalize().unwrap();
+            assert!(
+                error.contains(&format!("in {}", location.display())),
+                "{writes}: {error}"
+            );
+            assert_eq!(leftovers(&app), Vec::<String>::new());
+        }
+        let attempted = base.join("attempted");
+        app.install(
+            "codex",
+            &format!(
+                "#!/bin/sh\ntest \"$1\" = sandbox || {{ echo codex-cli 0.179.0; exit 0; }}\n\
+                 SANDBOX_POLICY\nshift\n\"$@\"\n\
+                 for file; do case \"$file\" in */.agent-mesh-probe-*) \
+                 test -e \"$file\" && echo \"${{file%/*}}\";; esac; done > '{}'\n",
+                attempted.display()
+            ),
+        );
+        let out = finish(write_start(&app, "scratch").spawn().unwrap());
+        assert!(!out.status.success() && out.stdout.is_empty());
+        let tmp = std::path::Path::new("/tmp").canonicalize().unwrap();
+        assert_eq!(
+            fs::read_to_string(attempted)
+                .unwrap()
+                .lines()
+                .collect::<Vec<_>>(),
+            [&base, &base.join("home"), &tmp, &base.join("scratch"), &api]
+                .map(|dir| dir.to_str().unwrap())
+        );
+        assert_eq!(leftovers(&app), Vec::<String>::new());
+        app.install("codex", "#!/bin/sh\nexit 3");
+        let out = finish(write_start(&app, "scratch").spawn().unwrap());
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success() && error.contains("0.179.0"),
+            "{error}"
+        );
+        assert_eq!(
+            app.run(&["list", "--all", "--provider", "codex"]),
+            json!([])
+        );
+    }
+
+    #[test]
+    fn write_startup_accepts_a_temporary_directory_inside_the_worktree() {
+        let mut app = App::new();
+        app.start();
+        app.install("codex", &FAKE_SANDBOX.replace("WRITES", "*/api/*"));
+        fs::create_dir(app.root.path().join("api/tmp")).unwrap();
+        let mut child = write_start(&app, "api/tmp").spawn().unwrap();
+        let mut line = String::new();
+        BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        app.host = Some(child);
+        assert!(line.contains("workspace-write"), "{line}");
+        assert_eq!(leftovers(&app), Vec::<String>::new());
+        assert_eq!(
+            fs::read_dir(app.root.path().join("api/tmp"))
+                .unwrap()
+                .count(),
+            0
+        );
+    }
+
+    #[test]
+    fn stopped_boundary_checks_leave_no_files() {
+        for (delay, interrupt) in [(11, false), (2, true)] {
+            let mut app = App::new();
+            app.start();
+            let started = app.root.path().join("started");
+            app.install(
+                "codex",
+                &format!(
+                    "#!/bin/sh\ntest \"$1\" = sandbox || {{ echo codex-cli 0.179.0; exit 0; }}\n\
+                     SANDBOX_POLICY\nfor file; do :; done\n: > '{}'\n\
+                     (sleep {delay} && {{ case \"$file\" in */.agent-mesh-probe-*) : > \"$file\";; esac; : > '{}'; }}) &\nwait\n",
+                    started.display(),
+                    app.root.path().join("escaped").display()
+                ),
+            );
+            let begin = Instant::now();
+            let child = write_start(&app, "scratch").spawn().unwrap();
+            wait(|| started.exists());
+            if interrupt {
+                assert_eq!(unsafe { libc::kill(child.id() as i32, libc::SIGTERM) }, 0);
+            }
+            let out = finish(child);
+            assert_eq!(out.status.code(), Some(1), "{out:?}");
+            assert!(out.stdout.is_empty());
+            let error = String::from_utf8_lossy(&out.stderr);
+            let reason = if interrupt {
+                "interrupted"
+            } else {
+                "timed out"
+            };
+            assert!(error.contains(reason), "{error}");
+            thread::sleep(Duration::from_secs(delay + 1).saturating_sub(begin.elapsed()));
+            assert!(!app.root.path().join("escaped").exists());
+            assert_eq!(leftovers(&app), Vec::<String>::new());
+            assert_eq!(
+                app.run(&["list", "--all", "--provider", "codex"]),
+                json!([])
+            );
+        }
+    }
+
     #[test]
     fn old_or_mismatched_daemon_cannot_enable_writes() {
         for error in ["unsupported", "missing", "identity", "workspace", "lost"] {
@@ -349,6 +560,66 @@ esac
             writeln!(stream, "{}", json!({"ok":true})).unwrap();
             let out = child.wait_with_output().unwrap();
             assert!(!out.status.success() && out.stdout.is_empty());
+        }
+    }
+
+    #[test]
+    fn interrupted_startup_never_becomes_ready() {
+        for access in ["workspace-write", "read-only"] {
+            for (signal, lost) in [
+                (libc::SIGINT, false),
+                (libc::SIGTERM, false),
+                (libc::SIGHUP, false),
+                (libc::SIGTERM, true),
+            ] {
+                let app = App::new();
+                app.install("codex", PROVIDER);
+                let socket = UnixListener::bind(app.root.path().join("state/agent.sock")).unwrap();
+                socket.set_nonblocking(true).unwrap();
+                let read = || {
+                    let mut conn = None;
+                    wait(|| {
+                        conn = socket.accept().ok();
+                        conn.is_some()
+                    });
+                    let stream = conn.unwrap().0;
+                    stream.set_nonblocking(false).unwrap();
+                    stream.set_read_timeout(Some(WAIT)).unwrap();
+                    let mut line = String::new();
+                    BufReader::new(&stream).read_line(&mut line).unwrap();
+                    (stream, serde_json::from_str::<Value>(&line).unwrap())
+                };
+                let child = app
+                    .cli()
+                    .args(["start", "codex", "--headless", "--access", access])
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .unwrap();
+                let kill = || assert_eq!(unsafe { libc::kill(child.id() as i32, signal) }, 0);
+                let (registration, req) = read();
+                assert!(req["op"].as_str().unwrap().starts_with("runtime-start"));
+                let registration = if lost {
+                    drop(registration);
+                    None
+                } else {
+                    kill();
+                    Some(registration)
+                };
+                let (_unanswered, leave) = read();
+                assert_eq!(leave["op"], "leave");
+                if lost {
+                    kill();
+                }
+                let begin = Instant::now();
+                let out = finish(child);
+                assert!(begin.elapsed() < Duration::from_secs(3));
+                assert_eq!(out.status.code(), Some(1), "{access} {signal}: {out:?}");
+                assert!(out.stdout.is_empty());
+                let error = String::from_utf8_lossy(&out.stderr);
+                assert_eq!(error.contains("interrupted"), !lost, "{error}");
+                drop(registration);
+            }
         }
     }
 

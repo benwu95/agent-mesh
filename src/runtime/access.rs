@@ -110,6 +110,10 @@ impl<'a> Writer<'a> {
     }
 
     fn command(&self) -> Result<Command> {
+        self.launch(&self.binding.program)
+    }
+
+    fn launch(&self, program: &Path) -> Result<Command> {
         ensure!(
             self.binding == Binding::new(self.workspace, &self.binding.program, self.home)?,
             "workspace-write launch binding changed"
@@ -129,33 +133,58 @@ impl<'a> Writer<'a> {
             outside(self.workspace, Path::new(&dir))?;
         }
         let mut cmd = if self.provider == "claude" {
-            confined(&self.binding.program, self.workspace)?
+            confined(program, self.workspace)?
         } else {
-            Command::new(&self.binding.program)
+            Command::new(program)
         };
         super::prepare(&mut cmd, self.home, self.workspace, self.id);
         Ok(cmd)
     }
 }
 
+fn minimum(provider: &str) -> semver::Version {
+    if provider == "claude" {
+        semver::Version::new(2, 1, 353)
+    } else {
+        semver::Version::new(0, 179, 0)
+    }
+}
+
 fn compatible(provider: &str, version: &str) -> bool {
-    let (number, requirement) = match provider {
-        "claude" => (version.strip_suffix(" (Claude Code)"), ">=2.1.353, <2.2.0"),
-        "codex" => (version.strip_prefix("codex-cli "), "~0.179.0"),
-        _ => return false,
+    let number = if provider == "claude" {
+        version.strip_suffix(" (Claude Code)")
+    } else {
+        version.strip_prefix("codex-cli ")
     };
     number
         .and_then(|v| semver::Version::parse(v).ok())
-        .is_some_and(|v| semver::VersionReq::parse(requirement).unwrap().matches(&v))
+        .is_some_and(|v| v >= minimum(provider))
+}
+
+// kill_on_drop reaches only the direct child, not commands started by a sandbox.
+#[cfg(unix)]
+struct Group(Option<libc::pid_t>);
+
+#[cfg(unix)]
+impl Drop for Group {
+    fn drop(&mut self) {
+        if let Some(id) = self.0 {
+            unsafe { libc::kill(-id, libc::SIGKILL) };
+        }
+    }
 }
 
 async fn probe(cmd: &mut Command) -> Result<String> {
+    #[cfg(unix)]
+    cmd.process_group(0);
     timeout(Duration::from_secs(10), async {
         let mut child = cmd
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()?;
+        #[cfg(unix)]
+        let mut group = Group(child.id().map(|id| id as libc::pid_t));
         let mut output = String::new();
         let size = child
             .stdout
@@ -164,10 +193,13 @@ async fn probe(cmd: &mut Command) -> Result<String> {
             .take(4097)
             .read_to_string(&mut output)
             .await?;
-        ensure!(
-            size <= 4096 && child.wait().await?.success(),
-            "provider or sandbox probe failed"
-        );
+        ensure!(size <= 4096, "provider or sandbox probe output too large");
+        let status = child.wait().await?;
+        #[cfg(unix)]
+        {
+            group.0 = None;
+        }
+        ensure!(status.success(), "provider or sandbox probe failed");
         Ok(output)
     })
     .await
@@ -182,29 +214,89 @@ fn codex_policy(cmd: &mut Command) {
         "sandbox_workspace_write.exclude_tmpdir_env_var=true",
         "sandbox_workspace_write.network_access=false",
         "sandbox_workspace_write.writable_roots=[]",
-        r#"web_search="disabled""#,
     ] {
         cmd.args(["-c", setting]);
     }
 }
 
+struct ProbeFiles(Vec<PathBuf>);
+
+impl Drop for ProbeFiles {
+    fn drop(&mut self) {
+        for file in &self.0 {
+            let _ = fs::remove_file(file);
+        }
+    }
+}
+
 impl Writer<'_> {
     pub(super) async fn preflight(&self) -> Result<()> {
-        let version = probe(self.command()?.arg("--version")).await?;
-        ensure!(
-            compatible(self.provider, version.trim()),
-            "unsupported {} version for workspace-write (requires Claude Code 2.1.353+ within 2.1.x or codex-cli 0.179.x)",
-            self.provider
-        );
-        if self.provider == "codex" {
+        let unsupported = || {
+            format!(
+                "unsupported {} version for workspace-write (requires {} or newer)",
+                self.provider,
+                minimum(self.provider)
+            )
+        };
+        let version = probe(self.command()?.arg("--version"))
+            .await
+            .with_context(unsupported)?;
+        ensure!(compatible(self.provider, version.trim()), unsupported());
+        self.boundary().await
+    }
+
+    async fn boundary(&self) -> Result<()> {
+        let home = env::home_dir().context("workspace-write requires a home directory")?;
+        let parent = self.workspace.parent().context("workspace has no parent")?;
+        let mut denied = Vec::new();
+        for dir in [parent, &home, Path::new("/tmp"), &env::temp_dir()] {
+            if let Ok(dir) = dir.canonicalize()
+                && !dir.starts_with(self.workspace)
+                && !denied.contains(&dir)
+            {
+                denied.push(dir);
+            }
+        }
+        let name = format!(".agent-mesh-probe-{}", crate::store::uuid());
+        let inside = self.workspace.join(&name);
+        let mut files: Vec<_> = denied.iter().map(|dir| dir.join(&name)).collect();
+        files.push(inside.clone());
+        let files = ProbeFiles(files);
+
+        let shell = Path::new("/bin/sh");
+        let mut cmd = if self.provider == "claude" {
+            self.launch(shell)?
+        } else {
             let mut cmd = self.command()?;
             cmd.args(["sandbox", "-c", r#"sandbox_mode="workspace-write""#]);
             codex_policy(&mut cmd);
-            probe(cmd.args(["--", "/usr/bin/true"]))
-                .await
-                .context("Codex workspace sandbox unavailable")?;
+            cmd.arg("--").arg(shell);
+            cmd
+        };
+        // The worktree comes last, so its file shows that every other write was tried.
+        cmd.args(["-c", r#"set -C; for file do true > "$file"; done"#, "sh"])
+            .args(&files.0);
+        let result = probe(&mut cmd).await;
+        for (dir, file) in denied.iter().zip(&files.0) {
+            ensure!(
+                !file.exists(),
+                "{} sandbox allowed a write outside the workspace in {}",
+                self.provider,
+                dir.display()
+            );
         }
-        Ok(())
+        result
+            .and_then(|_| {
+                ensure!(inside.exists(), "the sandbox check did not write its file");
+                Ok(())
+            })
+            .with_context(|| {
+                format!(
+                    "{} sandbox unavailable or not writable in {}",
+                    self.provider,
+                    self.workspace.display()
+                )
+            })
     }
 }
 
@@ -302,7 +394,9 @@ pub(super) fn configure_write(cmd: &mut Command, provider: &str) {
             "--permission-prompts",
             "none",
             "--tools",
-            "Read,Glob,Grep,Edit,Write",
+            "Read,Glob,Grep,Edit,Write,WebSearch",
+            "--allowedTools",
+            "WebSearch",
             "--settings",
             r#"{"permissions":{"blockWritesOutsideWorkingDirectories":true}}"#,
             "--no-session-persistence",
@@ -316,7 +410,6 @@ pub(super) fn configure_write(cmd: &mut Command, provider: &str) {
             "workspace-write",
             "--ignore-user-config",
             "--ignore-rules",
-            "--no-subagents",
             "--disable",
             "hooks",
             "--disable",
@@ -341,14 +434,19 @@ mod tests {
 
     #[test]
     fn reject_unknown_or_ambiguous_versions() {
-        assert!(compatible("claude", "2.1.354 (Claude Code)"));
-        assert!(compatible("codex", "codex-cli 0.179.0"));
+        for v in ["2.1.353", "2.2.0", "3.0.0"] {
+            assert!(compatible("claude", &format!("{v} (Claude Code)")), "{v}");
+        }
+        for v in ["0.179.0", "0.180.0-alpha.1", "0.180.0", "1.0.0"] {
+            assert!(compatible("codex", &format!("codex-cli {v}")), "{v}");
+        }
         for v in [
             "0.179.0",
             "codex-cli 0.178.0",
             "codex-cli 0.179.0-dev",
-            "codex-cli 1.0.0",
             "codex-cli 0.179.0\nextra",
+            "2.1.352 (Claude Code)",
+            "2.1.353-beta (Claude Code)",
         ] {
             assert!(!compatible("codex", v));
             assert!(!compatible("claude", v));
@@ -403,7 +501,9 @@ mod tests {
                         "--permission-prompts",
                         "none",
                         "--tools",
-                        "Read,Glob,Grep,Edit,Write",
+                        "Read,Glob,Grep,Edit,Write,WebSearch",
+                        "--allowedTools",
+                        "WebSearch",
                         "--settings",
                         r#"{"permissions":{"blockWritesOutsideWorkingDirectories":true}}"#,
                         "--no-session-persistence",
@@ -420,7 +520,6 @@ mod tests {
                         "workspace-write",
                         "--ignore-user-config",
                         "--ignore-rules",
-                        "--no-subagents",
                         "--disable",
                         "hooks",
                         "--disable",
@@ -439,8 +538,6 @@ mod tests {
                         "sandbox_workspace_write.network_access=false",
                         "-c",
                         "sandbox_workspace_write.writable_roots=[]",
-                        "-c",
-                        r#"web_search="disabled""#,
                     ]
                 );
             }
