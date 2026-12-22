@@ -9,7 +9,7 @@
 | `README.md`, `docs/README.md` | Start here for the quickstart and topic index. Keep the online installers and provider options aligned with `docs/getting-started.md`. Keep development instructions in `CONTRIBUTING.md`. Mirror reader pages in `.zh-TW.md`. |
 | `src/cli.rs` | Defines clap commands, serializes requests and renders replies. |
 | `src/main.rs` | Locks the home, accepts requests and schedules wake and polling jobs. |
-| `src/ipc.rs` | Implements Unix socket transport and private directory checks. |
+| `src/ipc.rs` | Implements Unix socket transport and private directory checks. Launches the daemon without descriptors leaked by the caller. |
 | `src/ipc_windows.rs` | Verifies named pipe ownership. Launches the daemon with no inherited handles and the selected absolute `AGENT_HOME`. |
 | `src/manage.rs` | Inspects configuration and applies setup choices. |
 | `src/shell.rs` | Prints shell functions for launching managed providers. |

@@ -28,7 +28,30 @@ pub fn running(home: &Path) -> bool {
     home.join("agent.sock").exists()
 }
 
+// Callers can leak pipes without CLOEXEC, which the daemon would hold open until it exits.
+fn close_inherited_on_exec() -> io::Result<()> {
+    for entry in fs::read_dir("/dev/fd")? {
+        let Some(fd) = entry?
+            .file_name()
+            .to_str()
+            .and_then(|name| name.parse::<i32>().ok())
+        else {
+            continue;
+        };
+        if fd > libc::STDERR_FILENO
+            && unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } < 0
+        {
+            let error = io::Error::last_os_error();
+            if error.raw_os_error() != Some(libc::EBADF) {
+                return Err(error);
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn spawn_daemon(home: &Path) -> io::Result<impl FnMut() -> io::Result<bool>> {
+    close_inherited_on_exec()?;
     let mut child = Command::new(std::env::current_exe()?)
         .current_dir("/")
         .process_group(0)

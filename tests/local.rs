@@ -352,6 +352,33 @@ fn on_demand_start_waits_for_a_retiring_daemon_lock() {
     home.ok(&["stop"]);
 }
 
+#[cfg(unix)]
+#[test]
+fn on_demand_daemon_releases_descriptors_leaked_by_the_caller() {
+    let home = Home::new();
+    home.ok(&["setup", "--yes"]);
+    std::fs::write(
+        home.0.path().join("state/config.toml"),
+        "[daemon]\nidle_timeout=10",
+    )
+    .unwrap();
+    let cli = home.command();
+    let mut shell = Command::new("sh");
+    shell
+        .args(["-c", "exec \"$0\" --json list 9>&1"])
+        .arg(cli.get_program())
+        .current_dir(home.0.path());
+    for (key, value) in cli.get_envs() {
+        match value {
+            Some(value) => shell.env(key, value),
+            None => shell.env_remove(key),
+        };
+    }
+    assert!(shell.output().unwrap().status.success());
+    home.ok(&["--no-start", "list"]);
+    home.ok(&["stop"]);
+}
+
 #[test]
 fn first_use_starts_one_local_daemon_and_respects_manual_mode() {
     let home = Home::new();
