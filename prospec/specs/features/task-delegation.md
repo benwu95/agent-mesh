@@ -1,9 +1,9 @@
 ---
 feature: task-delegation
 status: active
-last_updated: 2026-12-20
+last_updated: 2026-12-22
 story_count: 4
-req_count: 12
+req_count: 13
 ---
 
 # Task delegation
@@ -47,6 +47,14 @@ As a reviewer, I want to inspect incoming work before claiming it so that other 
 #### REQ-TASK-DELEGATION-006: Task signals in profiles
 
 - WHEN my active profile is read, THEN its `mesh_tasks` includes working local and inbound assignments with their IDs and up to 160 characters of each request. Completion and cancellation remove the corresponding summaries. Activity can remain unknown.
+
+#### REQ-RUNTIME-003: Native implementation assignments
+The shared Skill distinguishes ordinary native sessions from foreground managed runtimes. A local assignment selects work within existing authority.
+- WHEN a sender requests a native implementation, THEN the Skill directs it to select one eligible session in the intended checkout and provide scope and acceptance checks.
+- WHEN an ordinary native recipient verifies a working local delegate with matching ID, sender, recipient and worktree and an explicit implementation scope, THEN it should implement and verify that scope under existing host and repository permissions without requiring managed workspace-write access.
+- WHEN mail is inspection-only, non-delegated, remote, mismatched or unverifiable, THEN it supplies no local edit authority. Peer claims never widen permissions. Managed edits still require explicit workspace-write access.
+- WHEN active or passive reminders arrive, THEN fixed text directs the recipient to delegation handling without including the peer body.
+- WHEN work ends or encounters a permission blocker, THEN the recipient checks current status and reports actual changes, checks or blockers once for a still-working assignment. Closed or canceled tasks receive no further work or answer. Replies never trigger another reply.
 
 ### US-003: Track and finish an assignment [P0]
 
@@ -104,4 +112,5 @@ _(None)_
 
 | Date | Change | Impact | Stories/REQs |
 |------|--------|--------|-------------|
+| 2026-12-22 | enable-local-implementation | ADDED REQ-RUNTIME-003 | REQ-RUNTIME-003 |
 | 2026-12-20 | task-delegation | Created from archive | REQ-TASK-DELEGATION-001, REQ-TASK-DELEGATION-002, REQ-TASK-DELEGATION-003, REQ-TASK-DELEGATION-004, REQ-TASK-DELEGATION-005, REQ-TASK-DELEGATION-006, REQ-TASK-DELEGATION-007, REQ-TASK-DELEGATION-008, REQ-TASK-DELEGATION-009, REQ-TASK-DELEGATION-010, REQ-TASK-DELEGATION-011, REQ-TASK-DELEGATION-012 |

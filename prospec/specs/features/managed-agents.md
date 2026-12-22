@@ -65,6 +65,7 @@ Native tools depend on the authorized turn.
 - WHEN a native receiver starts, THEN it prepares its command. A write launch additionally probes compatibility without a model prompt. Readiness does not prove authentication.
 - WHEN running a normal inspection turn, THEN Mesh passes the prompt over stdin. Claude uses restricted print mode with Read, Glob and Grep. Codex uses a read-only sandbox with approvals set to never, ignoring user configuration and disabling subagents, hooks and plugins.
 - WHEN dispatching an eligible write, THEN Mesh uses stdin with restricted Claude file editing or a Codex workspace-write sandbox with automatic approvals and additional network access disabled.
+- WHEN managed Codex continues an inspection, THEN it uses the saved thread with the same inspection restrictions, excludes both legacy and v2 subagent tools and rejects a different returned identity. Temporary edit turns never resume or replace that inspection thread.
 
 #### REQ-MANAGED-AGENTS-008: Native output handling
 Native turns validate provider output and preserve the managed inspection conversation.
@@ -145,5 +146,6 @@ _(None)_
 
 | Date | Change | Impact | Stories/REQs |
 |------|--------|--------|-------------|
+| 2026-12-22 | enable-local-implementation | MODIFIED REQ-MANAGED-AGENTS-007 | REQ-MANAGED-AGENTS-007 |
 | 2026-12-22 | managed-workspace-write | ADDED REQ-RUNTIME-001; ADDED REQ-RUNTIME-002; MODIFIED REQ-MANAGED-AGENTS-003; MODIFIED REQ-MANAGED-AGENTS-007; MODIFIED REQ-MANAGED-AGENTS-008; MODIFIED REQ-MANAGED-AGENTS-010 | REQ-RUNTIME-001, REQ-RUNTIME-002, REQ-MANAGED-AGENTS-003, REQ-MANAGED-AGENTS-007, REQ-MANAGED-AGENTS-008, REQ-MANAGED-AGENTS-010 |
 | 2026-12-20 | managed-agents | Created from archive | REQ-MANAGED-AGENTS-001, REQ-MANAGED-AGENTS-002, REQ-MANAGED-AGENTS-003, REQ-MANAGED-AGENTS-004, REQ-MANAGED-AGENTS-005, REQ-MANAGED-AGENTS-006, REQ-MANAGED-AGENTS-007, REQ-MANAGED-AGENTS-008, REQ-MANAGED-AGENTS-009, REQ-MANAGED-AGENTS-010, REQ-MANAGED-AGENTS-011, REQ-MANAGED-AGENTS-012, REQ-MANAGED-AGENTS-013, REQ-MANAGED-AGENTS-014, REQ-MANAGED-AGENTS-015, REQ-MANAGED-AGENTS-016 |
