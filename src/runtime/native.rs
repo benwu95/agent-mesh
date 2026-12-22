@@ -13,6 +13,7 @@ pub(super) struct Native {
     command: Command,
     claude: bool,
     session: Option<Uuid>,
+    persistent: bool,
 }
 
 impl Native {
@@ -49,15 +50,25 @@ impl Native {
             ]),
             _ => bail!("unsupported native provider"),
         };
+        Ok(Self::with_pipes(provider, command, true))
+    }
+
+    pub(super) fn one_shot(provider: &str, mut command: Command) -> Self {
+        super::access::configure_write(&mut command, provider);
+        Self::with_pipes(provider, command, false)
+    }
+
+    fn with_pipes(provider: &str, mut command: Command, persistent: bool) -> Self {
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        Ok(Self {
+        Self {
             command,
             claude: provider == "claude",
             session: None,
-        })
+            persistent,
+        }
     }
 
     pub(super) async fn prompt(&mut self, text: &str) -> Result<String> {
@@ -83,7 +94,7 @@ impl Native {
         };
         if let Some(previous) = self.session {
             ensure!(previous == session, "agent resumed a different session");
-        } else {
+        } else if self.persistent {
             self.session = Some(session);
             self.command
                 .arg(if self.claude { "--resume" } else { "resume" })
@@ -163,9 +174,9 @@ case "$input" in
 esac
 case " $* " in
     *" --trust "*) exit 4 ;;
-    *" --restricted "*" --tools Read,Glob,Grep "*)
+    *" --restricted "*" --tools Read,Glob,Grep "*|*" --no-session-persistence "*)
         echo "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"$input\",\"session_id\":\"$id\"}" ;;
-    *" --sandbox read-only "*" --json "*)
+    *" --sandbox read-only "*" --json "*|*" --ephemeral "*)
         echo "{\"type\":\"thread.started\",\"thread_id\":\"$id\"}"
         echo '{"type":"item.completed","item":{"type":"agent_message","text":"draft"}}'
         echo "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"$input\"}}"
@@ -176,6 +187,16 @@ esac
         ).unwrap();
         fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
         for provider in ["claude", "codex"] {
+            let mut ephemeral = Native::one_shot(provider, Command::new(&script));
+            assert_eq!(ephemeral.prompt("first").await.unwrap(), "first");
+            assert!(ephemeral.session.is_none());
+            assert!(
+                !ephemeral
+                    .command
+                    .as_std()
+                    .get_args()
+                    .any(|a| a.to_string_lossy().contains("resume"))
+            );
             let mut cmd = Command::new(&script);
             cmd.kill_on_drop(true)
                 .current_dir(tmp.path())
@@ -185,6 +206,15 @@ esac
             for text in ["first", "second --trust"] {
                 assert_eq!(native.prompt(text).await.unwrap(), text);
             }
+            native.session = Some(Uuid::nil());
+            assert!(
+                native
+                    .prompt("second --trust")
+                    .await
+                    .unwrap_err()
+                    .to_string()
+                    .contains("different session")
+            );
             let error = native.prompt("oversized").await.unwrap_err();
             assert!(error.to_string().contains("output limit"));
         }

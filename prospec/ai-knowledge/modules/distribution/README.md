@@ -40,7 +40,7 @@
 4. For Codex reinstall decisions, check both `migration::same_package` and `codex_current` in `src/integrations.rs`. Exercise an unchanged package and a missing cache separately.
 
 ## Ripple Effects
-The CLI embeds `skills/agent-communication/SKILL.md`. Both packaging paths compare it with the shipped file.
+The CLI embeds `skills/agent-communication/SKILL.md`. Both packaging paths compare it with the shipped file. Keep managed write examples aligned with `start --access` and the managed agent guides.
 
 ## Pitfalls
 - ConfigReferences checks raw settings and every decoded JSON or TOML key and string before deleting any legacy tree. A malformed file defers cleanup after publication.

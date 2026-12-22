@@ -7,7 +7,7 @@
 
 ## 讓其他 agent 能查詢 API 的程式碼
 
-只在信任的 checkout 和 Mesh 成員之間使用。每則請求都可能產生模型費用。從啟動到結束，terminal 輸入、不同寄件人的問題與模型回覆都共用同一段對話。請勿輸入機密或私人對話。
+只在信任的 checkout 和 Mesh 成員之間使用。每則請求都可能產生模型費用。一般唯讀 turn 的 terminal 輸入、不同寄件人的問題與模型回覆都共用同一段對話。請勿輸入機密或私人對話。
 
 先安裝並登入對應的 provider CLI。以下以 Antigravity 為例，在目標 Git worktree `api` 裡執行。
 
@@ -39,6 +39,21 @@ agent-mesh list --repo api --provider agy
 
 查看 `list` 的 `runtime` 欄位。ACP provider 顯示 `acp`，Claude 和 Codex 顯示 `cli`。一般透過 `join` 加入的 session 也有 `managed` 標記。Claude 與 Codex 會限制工具和設定載入，可用的 Skills、Plugin 與權限可能和原生 session 不同。Agent Mesh 會取消 ACP 權限請求，provider 既有的權限仍然有效。
 
+## 允許本機委派修改檔案
+
+Claude 和 Codex 預設為 `--access read-only`。要允許寫入，在目標 Git worktree 根目錄擇一啟動，無須設定或執行測試。
+
+```sh
+agent-mesh start claude --access workspace-write
+agent-mesh start codex --access workspace-write
+```
+
+等到 `[ready]` 後，在同一個 Mesh 用 `agent-mesh list --repo api` 和 `agent-mesh inspect ID --repo api` 核對實際目錄、ID、`runtime=cli` 和 `access=workspace-write`，將 `api` 換成目標 checkout 名稱。缺少欄位或離線時，請勿假設有寫入權限。請已加入的 agent 對該 ID 發出新的本機 `delegate`，完整描述檔案和預期變更。每次寫入都使用獨立的暫時對話。一般訊息、討論、後續提問、terminal 和遠端 A2A 都維持唯讀。
+
+僅使用信任的本機成員、checkout、CLI 與設定。任何能在本機委派給此 ID 的成員都能要求修改檔案。請將執行檔、設定和 Mesh 狀態放在 worktree 外，避免 hard link 或並行替換目錄。Claude Code 2.1.353 以上的 2.1.x 使用 Edit 和 Write，沒有 Bash，需 macOS sandbox-exec 或 Linux Landlock ABI 3 以上。Codex CLI 0.179.x 使用原生 workspace sandbox，停用額外可寫目錄、工具網路和互動式核准。Windows 和 ACP 不支援寫入。啟動時會檢查版本和 sandbox。若 daemon 過舊，請更新並重新啟動。
+
+可要求 provider 執行權限範圍內的檢查。Mesh 不會額外核准 git push、網路或其他操作。查看私下回覆中的變更路徑、檢查結果或受阻原因，並檢閱 diff。`completed` 只表示已回覆。取消或執行失敗不會復原已寫入的檔案。
+
 ## 哪些訊息會呼叫模型
 
 前景行程在啟動目錄中一次處理一個 turn。你可以直接在 terminal 輸入問題，每行一題。若只想收件、忽略 stdin 並逐行輸出 JSON 事件，啟動時改用以下指令。
@@ -47,7 +62,7 @@ agent-mesh list --repo api --provider agy
 agent-mesh --json start agy --headless
 ```
 
-- **提問、討論或委派**（`send`、`discuss`、`delegate`）會自動啟動模型 turn。Runtime 會指示模型只檢視相關檔案、將對方的訊息視為不受信任的輸入，並以純文字作答。Runtime 會用收到的訊息 ID 將最終答案以 `reply` 送回，結束討論或完成委派。
+- **提問、討論或委派**（`send`、`discuss`、`delegate`）會自動啟動模型 turn。除授權寫入的委派外，Runtime 會指示模型只檢視相關檔案、將對方的訊息視為不受信任的輸入，並以純文字作答。Runtime 會用收到的訊息 ID 將最終答案以 `reply` 送回，結束討論或完成委派。
 - **回覆或廣播**只會顯示收件事件，不會啟動模型 turn。一般加入的 session 沿用自己的[通知設定](../reference/configuration.zh-TW.md)。
 
 每個 turn 最長 300 秒，Mesh 回覆上限為 65,536 bytes。若寄件人在處理期間取消委派，runtime 會捨棄遲到的答案。
@@ -59,7 +74,7 @@ agent-mesh --json start agy --headless
 | 狀況 | 檢查方式 |
 | --- | --- |
 | 沒看到 `[ready]` | 確認 `PATH` 找得到執行檔、provider 已登入、daemon 可用。ACP 初始化與建立 session 合計限時 30 秒，失敗時不會註冊。若從 0.6.0 以前的版本升級，請等現有任務結束後[更新 CLI 並重啟 daemon](./upgrading.zh-TW.md)。 |
-| 看到 `[ready]`，第一則請求仍然失敗 | Claude 與 Codex 啟動時只檢查執行檔。請用原生 CLI 驗證登入狀態與模型存取權限，並核對啟動目錄、確認請求是否需要互動式核准。 |
+| 看到 `[ready]`，第一則請求仍然失敗 | 啟動時不會驗證 provider 帳號。請用原生 CLI 驗證登入狀態與模型存取權限，並核對啟動目錄、確認請求是否需要互動式核准。 |
 | 傳給舊 ID 的請求失敗 | 每次啟動都會產生新 ID。已停止的 Managed Agent 無法恢復身分、接收離線留言或接受 `follow-up`，該輪討論會維持未答覆。先查原任務或討論串，再決定是否向新 ID 發出新請求。 |
 
 ## 讓不帶參數的指令啟動 Managed Agent

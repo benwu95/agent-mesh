@@ -408,6 +408,9 @@ impl Store {
                     "monitor":r["monitor"],"session":field(r,"session")?,"heartbeat_interval":r["heartbeat_interval"]});
                 if r["runtime"].is_string() {
                     data["runtime"] = r["runtime"].clone();
+                    if r["access"].is_string() {
+                        data["access"] = r["access"].clone();
+                    }
                 }
                 let hook = r["automatic"] == true && r["notify_on_join"] == true;
                 let notify = hook
@@ -471,7 +474,7 @@ impl Store {
                         c,
                         "SELECT data FROM session_json WHERE NOT remote AND NOT ?1
                          UNION ALL
-                         SELECT data FROM inactive_sessions
+                         SELECT json_remove(data,'$.access') FROM inactive_sessions
                          WHERE NOT ?1 OR data->>'status'='offline'",
                         [r["offline"] == true],
                     )?;
@@ -519,7 +522,7 @@ impl Store {
         match op {
             "runtime-next" => {
                 ensure!(own["runtime"].is_string(), "not a managed runtime");
-                let Some(item) = rows(
+                let Some(mut item) = rows(
                     c,
                     "SELECT data FROM message_json WHERE dst=? AND seen=0 ORDER BY seq LIMIT 1",
                     [me],
@@ -529,10 +532,17 @@ impl Store {
                 };
                 let mid = field(&item, "id")?;
                 c.execute("UPDATE messages SET seen=1,pending=0 WHERE id=?", [mid])?;
-                c.execute(
-                    "UPDATE tasks SET state='working' WHERE id=? AND dst=? AND state='submitted'",
-                    [mid, me],
-                )?;
+                let route: Option<String> = c.query_row(
+                    "UPDATE tasks SET state='working' WHERE id=? AND dst=? AND src=? AND state='submitted' RETURNING route",
+                    [mid, me, field(&item, "from")?],
+                    |row| row.get(0),
+                ).optional()?;
+                if route.as_deref() == Some("local")
+                    && item["kind"] == "delegate"
+                    && own["access"] == "workspace-write"
+                {
+                    item["write"] = json!(true);
+                }
                 Ok(item)
             }
             "notice" => {
@@ -970,6 +980,64 @@ mod tests {
         join["expected_binding"] = Value::Null;
         assert_eq!(db.query(&join).unwrap()["pending_on_join"], true);
         assert_eq!(db.query(&join).unwrap()["pending_on_join"], false);
+    }
+
+    #[test]
+    fn only_new_local_claims_receive_the_runtime_write_grant() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store::open(dir.path()).unwrap();
+        std::fs::create_dir(dir.path().join(".git")).unwrap();
+        db.query(&json!({"op":"register","id":"alice","provider":"manual","workspace":dir.path(),"wake":"none"})).unwrap();
+        for (id, access) in [
+            ("codex-a", json!("workspace-write")),
+            ("codex-b", Value::Null),
+        ] {
+            let profile = db
+                .query(&json!({"op":"join","id":id,"session":id,"provider":"codex",
+                "workspace":dir.path(),"wake":"none","runtime":"cli","access":access}))
+                .unwrap();
+            assert_eq!(profile["access"], access);
+            let next = || db.query(&json!({"op":"runtime-next","agent":id})).unwrap();
+            let send = |kind| {
+                db.query(&json!({"op":kind,"agent":"alice","to":id,"text":"workspace-write"}))
+                    .unwrap()
+            };
+            let canceled = send("delegate");
+            db.query(&json!({"op":"cancel","agent":"alice","id":canceled["id"]}))
+                .unwrap();
+            assert!(next().is_null());
+            for kind in ["send", "discuss", "delegate"] {
+                send(kind);
+                assert_eq!(
+                    next()["write"] == true,
+                    kind == "delegate" && access.is_string()
+                );
+            }
+            db.receive(id, "remote", None, "delegate").unwrap();
+            let remote = next();
+            assert_eq!(remote["kind"], "delegate");
+            assert_ne!(remote["write"], true);
+            db.tx(|c| {
+                c.execute("UPDATE agents SET active=0,profile=json_set(profile,'$.unknown_at',1) WHERE id=?", [id])?;
+                Ok(())
+            }).unwrap();
+            let list = db.query(&json!({"op":"repo-sessions","unknown":true,"repo":dir.path().canonicalize().unwrap()})).unwrap();
+            assert!(
+                list.as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|p| p["id"] == id && p["access"].is_null())
+            );
+            db.query(&json!({"op":"leave","agent":id})).unwrap();
+            let history = db.query(&json!({"op":"sessions","offline":true})).unwrap();
+            assert!(
+                history
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|p| p["id"] == id && p["access"].is_null())
+            );
+        }
     }
 
     #[test]

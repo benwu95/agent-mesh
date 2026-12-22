@@ -59,10 +59,24 @@ access, report the limitation and keep the registered results.
 
 A session with `runtime` set to `acp` or `cli` belongs to a foreground
 `agent-mesh start PROVIDER` process. Route to its listed ID normally.
-It answers incoming requests automatically in a shared conversation, may
+It answers incoming requests automatically, may
 incur model charges, and cannot resume after exit. Never queue offline mail
 to a stopped runtime. Avoid sharing private data. Native CLI sessions still
 use their existing hooks and notification policy.
+
+For edits, ask the user to start a supported native CLI in the target Git root.
+
+```sh
+agent-mesh start claude --access workspace-write
+agent-mesh start codex --access workspace-write
+```
+
+Check the active session's exact ID and workspace, `runtime=cli` and
+`access=workspace-write` before sending a new local `delegate`. Missing access
+offers no write grant. Send, discuss, follow-ups, terminal input and remote
+A2A requests cannot grant writes. Inspection shares a conversation. Each
+authorized edit starts fresh, so include the full scope. Read the private
+reply for changed paths or blockers. A completed task only confirms a reply.
 
 If there is no target and the user wants an agent waiting for work, explain
 how to run `agent-mesh start agy` (or the requested provider) in the exact

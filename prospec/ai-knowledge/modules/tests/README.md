@@ -10,6 +10,7 @@
 | `tests/a2a.rs` | Exchange remote tasks and probe JSON-RPC over loopback. |
 | `tests/providers.rs` | Exercise hooks, wake, activity, Skills and Claude recovery after expiry or daemon shutdown. |
 | `tests/processes.sh` | Check terminal discovery and Claude launch Skills across directory changes and compaction. |
+| `tests/workspace_write.rs` | Exercise access, ephemeral edits, inspection resume and Claude file confinement. Verify Codex confinement separately with its real sandbox. |
 | `tests/managed.rs` | Drive a simulated ACP child, including cancellation and exit. |
 | `tests/management.rs` | Check empty provider selection for bundled and explicit installs. Stub provider CLIs for installation and configuration. |
 | `tests/shell.rs` | Verify shell wrappers and argument forwarding. |

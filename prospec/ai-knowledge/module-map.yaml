@@ -24,8 +24,8 @@ modules:
     relationships:
       depends_on: [ sessions, networking, runtime, distribution ]
       used_by: [ tests ]
-    last_verified: 2026-12-21T17:33:57.520Z
-    source_digest: source-v1:86b4fd543a29d613d42e1ba699495e30166fd170b7ad75248d6eb81a66d0158d
+    last_verified: 2026-12-21T23:45:02.198Z
+    source_digest: source-v1:7bde3ccf10fdaf3dd24d0647fbea4c3c6be8744b20909e7c83b6503753d60a17
   - name: sessions
     category: [ Application ]
     description: Stores profiles, messages, tasks and host presence in SQLite.
@@ -43,8 +43,8 @@ modules:
     relationships:
       depends_on: []
       used_by: [ cli-daemon, networking, runtime, tests ]
-    last_verified: 2026-12-21T17:33:57.520Z
-    source_digest: source-v1:3b7981e213a14c7d60471bda25183b14e7328e30906d45ba182643fa3e667b9e
+    last_verified: 2026-12-21T23:45:02.198Z
+    source_digest: source-v1:d7c67b2eb5731b5cf6d5e2ae6de7e8b817c6db6f8cdf55d5e85e2553a0e1f973
   - name: networking
     category: [ Application ]
     description: Serves A2A cards and RPCs and contacts remote peers.
@@ -78,8 +78,8 @@ modules:
     relationships:
       depends_on: [ sessions, networking, distribution ]
       used_by: [ cli-daemon, tests ]
-    last_verified: 2026-12-21T17:33:57.520Z
-    source_digest: source-v1:c0f8e9adedd59281761628ae3929764514ae2c1ae7940f0a7039e7de79a35e45
+    last_verified: 2026-12-21T23:50:52.228Z
+    source_digest: source-v1:54d6e9524b6ba68abdd3158707e6521117c618abce1cac8368908249bca69429
   - name: distribution
     category: [ Delivery ]
     description: Builds releases and installs the CLI and provider plugins.
@@ -120,8 +120,8 @@ modules:
     relationships:
       depends_on: []
       used_by: [ cli-daemon, runtime, tests ]
-    last_verified: 2026-12-21T17:33:57.520Z
-    source_digest: source-v1:854d37a1b8b1993ba9b0cf9bd5e6861d46c2a18859019f3f09d059b979c55441
+    last_verified: 2026-12-21T23:45:02.198Z
+    source_digest: source-v1:362fd374503d4c97de08c1baa541250dc6cbb1f8d2ea845326f643d230ef6fe2
   - name: tests
     category: [ Delivery ]
     description: Exercises the binary, provider adapters and installers.
@@ -134,5 +134,5 @@ modules:
     relationships:
       depends_on: [ cli-daemon, sessions, networking, runtime, distribution ]
       used_by: []
-    last_verified: 2026-12-21T17:42:01.178Z
-    source_digest: source-v1:e10e0e83a4a53117a31de3315ebd151b6d645529c167d31d420d15230d09d4b3
+    last_verified: 2026-12-21T23:50:52.228Z
+    source_digest: source-v1:d5115dab9d791d28b62d06ae260d9a7e68caafd783ebcc5dae704dfe9f9421cb
