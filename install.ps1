@@ -17,8 +17,7 @@ param([switch]$CliOnly, [switch]$SessionPathOnly, [switch]$Bootstrap)
     if ($tag -cnotmatch '\Av?([0-9]+\.[0-9]+\.[0-9]+)\z') { throw 'Invalid Agent Mesh release version' }
     $version = $Matches[1]
     $base = "https://github.com/benwu95/agent-mesh/releases/download/v$version"
-    $name = 'agent-mesh-x86_64-pc-windows-msvc'
-    $asset = if ($Bootstrap) { "$name.exe" } else { "$name.zip" }
+    $asset = 'agent-mesh-x86_64-pc-windows-msvc.zip'
     $timeout = if ($Bootstrap) { 22 } else { 120 }
     $dir = Join-Path $env:LOCALAPPDATA 'Programs\agent-mesh'
     $parent = if ($Bootstrap) { $dir } else { [IO.Path]::GetTempPath() }
@@ -37,14 +36,10 @@ param([switch]$CliOnly, [switch]$SessionPathOnly, [switch]$Bootstrap)
         if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -ne $expected) {
             throw "Checksum mismatch for $asset"
         }
-        if ($Bootstrap) {
-            $exe = $download
-        } else {
-            Add-Type -AssemblyName System.IO.Compression.FileSystem
-            $package = Join-Path $stage 'package'
-            [IO.Compression.ZipFile]::ExtractToDirectory($download, $package)
-            $exe = Join-Path $package 'agent-mesh.exe'
-        }
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $package = Join-Path $stage 'package'
+        [IO.Compression.ZipFile]::ExtractToDirectory($download, $package)
+        $exe = Join-Path $package 'agent-mesh.exe'
         $actual = & $exe --version
         if ($LASTEXITCODE -or $actual -cne "agent-mesh $version") { throw 'Unexpected Agent Mesh binary version' }
         if ($Bootstrap) {

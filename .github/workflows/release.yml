@@ -19,13 +19,13 @@ jobs:
         with:
           pattern: agent-mesh-*
           merge-multiple: true
-      - name: Publish binaries and checksums
+      - name: Publish archives and checksums
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -- agent-mesh-{aarch64,x86_64}-{apple-darwin,unknown-linux-gnu}{,.tar.gz} agent-mesh-x86_64-pc-windows-msvc.{exe,zip}
-          test "$#" -eq 10
+          set -- agent-mesh-{aarch64,x86_64}-{apple-darwin,unknown-linux-gnu}.tar.gz agent-mesh-x86_64-pc-windows-msvc.zip
+          test "$#" -eq 5
           for asset do test -s "$asset"; done
           sha256sum "$@" > SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --verify-tag --repo "$GITHUB_REPOSITORY" \
