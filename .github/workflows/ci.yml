@@ -25,7 +25,7 @@ jobs:
             target: x86_64-apple-darwin
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - run: rustup toolchain install 1.98.0 --profile minimal --component rustfmt,clippy
@@ -52,7 +52,7 @@ jobs:
           sh examples/demo.sh
           cp "target/release/agent-mesh-$TARGET.tar.gz" .
       - if: github.ref_type == 'tag'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: agent-mesh-${{ matrix.target }}
           path: agent-mesh-${{ matrix.target }}.tar.gz
@@ -63,7 +63,7 @@ jobs:
       # aws-lc-sys watches an 8.3 short path that changes after a cache restore and forces a rebuild.
       - if: github.ref_type != 'tag'
         run: fsutil 8dot3name set 1
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - run: rustup toolchain install 1.98.0 --profile minimal --component rustfmt,clippy
@@ -92,7 +92,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'Windows installer checks failed' }
           Copy-Item ".\target\release\$name.zip" .
       - if: github.ref_type == 'tag'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: agent-mesh-x86_64-pc-windows-msvc
           path: agent-mesh-x86_64-pc-windows-msvc.zip
