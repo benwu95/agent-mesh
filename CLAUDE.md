@@ -80,8 +80,9 @@ Then read that station's references at the phases it names; loading a station ne
 Cargo never removes superseded test binaries and incremental data, so `target/debug` grows with every change. The session that finishes a change removes them as its last step, after the final checks pass and the change is archived, abandoned or submitted. This also applies to work done without a Prospec change. Skip it while more edits or test runs are expected.
 
 1. Run `pgrep -lx 'cargo|rustc'` (on Windows, `Get-Process cargo, rustc`). `cargo clean` does not wait for a running build. If another session is building or testing in this checkout, leave the artifacts and report that.
-2. Run `prospec exclusive -- cargo clean --profile dev` in each checkout or worktree the change was built in. It takes the test queue turn, so it cannot overlap a full suite.
-3. Report the freed size that Cargo prints.
+2. Run `prospec exclusive -- cargo clean --profile dev -p agent-mesh` in each checkout or worktree the change was built in. It removes this package's binaries, test binaries and incremental data and keeps the compiled dependencies, so the next build skips them. It takes the test queue turn, so it cannot overlap a full suite.
+3. If the change updated `Cargo.lock` or the Rust toolchain, run `prospec exclusive -- cargo clean --profile dev` instead. The kept dependency artifacts are superseded too.
+4. Report the freed size that Cargo prints.
 
 Never run a bare `cargo clean` or delete `target/` or `target/release` without the user's approval. `target/release` also holds packaged archives that Cargo did not create.
 <!-- prospec:user-end -->
