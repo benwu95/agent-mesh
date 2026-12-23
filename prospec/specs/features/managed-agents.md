@@ -1,7 +1,7 @@
 ---
 feature: managed-agents
 status: active
-last_updated: 2026-12-22
+last_updated: 2026-12-23
 story_count: 6
 req_count: 18
 ---
@@ -66,8 +66,8 @@ As a Claude or Codex user, I want inspection turns to resume the same native ses
 #### REQ-MANAGED-AGENTS-007: Native session launch and resumption
 Native tools depend on the authorized turn.
 - WHEN a native receiver starts, THEN it prepares its command. A write launch additionally runs the checks in REQ-RUNTIME-001 without a model prompt. Readiness does not prove authentication.
-- WHEN running a normal inspection turn, THEN Mesh passes the prompt over stdin. Claude uses restricted print mode with Read, Glob, Grep and WebSearch. Codex uses a read-only sandbox with approvals set to never, ignoring user configuration and disabling hooks and plugins.
-- WHEN dispatching an eligible write, THEN Mesh uses stdin with restricted Claude file editing and WebSearch or a Codex workspace-write sandbox with approvals set to never and command network access disabled.
+- WHEN running a normal inspection turn, THEN Mesh passes the prompt over stdin. Claude uses restricted print mode with Read, Glob, Grep and WebSearch. Codex uses a read-only sandbox with approvals set to never, ignoring user configuration and saved user and project command rules and disabling hooks and plugins.
+- WHEN dispatching an eligible write, THEN Mesh uses stdin with restricted Claude file editing and WebSearch or a Codex workspace-write sandbox with approvals set to never, saved user and project command rules ignored and command network access disabled.
 - WHEN starting any native turn, THEN Mesh permits Claude's WebSearch without a prompt, does not offer WebFetch and passes Codex no option that selects subagents or web search.
 - WHEN managed Codex continues an inspection, THEN it uses the saved thread with the same inspection restrictions and rejects a different returned identity. Temporary edit turns never resume or replace that inspection thread.
 
@@ -151,6 +151,7 @@ _(None)_
 
 | Date | Change | Impact | Stories/REQs |
 |------|--------|--------|-------------|
+| 2026-12-23 | ignore-saved-codex-rules | MODIFIED REQ-MANAGED-AGENTS-007 | REQ-MANAGED-AGENTS-007 |
 | 2026-12-22 | relax-managed-provider-limits | MODIFIED REQ-RUNTIME-001; MODIFIED REQ-MANAGED-AGENTS-007; MODIFIED REQ-MANAGED-AGENTS-010 | REQ-RUNTIME-001, REQ-MANAGED-AGENTS-007, REQ-MANAGED-AGENTS-010 |
 | 2026-12-22 | enable-local-implementation | MODIFIED REQ-MANAGED-AGENTS-007 | REQ-MANAGED-AGENTS-007 |
 | 2026-12-22 | managed-workspace-write | ADDED REQ-RUNTIME-001; ADDED REQ-RUNTIME-002; MODIFIED REQ-MANAGED-AGENTS-003; MODIFIED REQ-MANAGED-AGENTS-007; MODIFIED REQ-MANAGED-AGENTS-008; MODIFIED REQ-MANAGED-AGENTS-010 | REQ-RUNTIME-001, REQ-RUNTIME-002, REQ-MANAGED-AGENTS-003, REQ-MANAGED-AGENTS-007, REQ-MANAGED-AGENTS-008, REQ-MANAGED-AGENTS-010 |

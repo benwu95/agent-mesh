@@ -40,7 +40,8 @@ Stored `config:` bindings must fail when removed so a built-in command cannot ta
 - The write check samples paths through `codex sandbox` or `confined`, not a real turn. Never redirect to `/dev/null` inside it, because Landlock denies that open.
 - Keep one `interrupted()` listener from startup to shutdown. Dropping it leaves Tokio's signal handler installed and loses later signals.
 - A reply or broadcast alone cannot authorize an active adapter. Keep passive notices and inbox reads separate from the wake query.
-- Write mode applies only to a newly claimed local delegation. Recheck status and use a disposable native invocation. Never resume the inspection thread with edit tools.
+- Keep `--ignore-rules` on every Codex turn. A saved allow rule runs its command outside the sandbox.
+- Write mode applies only to a newly claimed local delegation. Recheck status and use a disposable invocation. Never resume the inspection thread with edit tools.
 - Only send, delegate and discuss messages start peer turns. Answering replies can create loops.
 - ACP cancels permission requests. Keep the 1 MiB frame cap separate from the 65,536-byte reply limit.
 <!-- prospec:auto-end -->

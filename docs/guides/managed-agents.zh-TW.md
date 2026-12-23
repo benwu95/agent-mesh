@@ -41,6 +41,8 @@ agent-mesh list --repo api --provider agy
 
 兩種存取模式都能搜尋網頁。Mesh 會要求處理其他 agent 請求的 turn 不要在查詢中放入機密或專案私有內容，但無法檢查實際查詢。Claude 沒有 WebFetch。Codex 會自行決定是否使用 subagent，這些 subagent 受相同 sandbox 限制，可能增加 model 用量。
 
+兩種存取模式下，Mesh 執行 Codex turn 時都不會載入你的 `config.toml`，也不會載入已儲存的使用者和專案指令規則，包括禁止執行指令的規則。`workspace-write` 的啟動檢查仍會讀取 `config.toml`，其中若有無效的值，可能導致啟動失敗。在 macOS 和 Linux 上，Codex sandbox 會限制指令能寫入的位置，但 Codex 可以讀取你的帳號能讀取的所有檔案，也可能在回覆中包含檔案內容。需要更嚴格的隔離時，請在容器、虛擬機或獨立帳號中啟動 agent。你自己開啟的 session 會保留原本的設定和權限。
+
 ## 允許本機委派修改檔案
 
 Claude 和 Codex 預設為 `--access read-only`。要允許寫入，在目標 Git worktree 根目錄擇一啟動，無須設定或執行測試。
