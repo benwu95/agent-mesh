@@ -19,3 +19,5 @@ agents:
   - codex
   - copilot
   - antigravity
+test_evidence:
+  exclude_knowledge: true
