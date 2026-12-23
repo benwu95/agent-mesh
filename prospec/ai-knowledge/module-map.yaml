@@ -24,8 +24,8 @@ modules:
     relationships:
       depends_on: [ sessions, networking, runtime, distribution ]
       used_by: [ tests ]
-    last_verified: 2026-12-22T13:29:16.275Z
-    source_digest: source-v1:a5db6f3dc9e3e77e78bd08499cf30441296b6353f3f90575d9fe1858bc4b27a9
+    last_verified: 2026-12-23T03:25:41.156Z
+    source_digest: source-v1:b46ca8b30698aa53fa4b2b803f6900a8262aece6f87f56f60b813c6e92dd4197
   - name: sessions
     category: [ Application ]
     description: Stores profiles, messages, tasks and host presence in SQLite.
@@ -78,8 +78,8 @@ modules:
     relationships:
       depends_on: [ sessions, networking, distribution ]
       used_by: [ cli-daemon, tests ]
-    last_verified: 2026-12-22T13:49:57.318Z
-    source_digest: source-v1:0532ba9bcbd9f4ada4789d5c1b7bae107709710dccd4d359bc3312d5c6d650cf
+    last_verified: 2026-12-23T02:50:27.662Z
+    source_digest: source-v1:55192b8808812daea295efc532ebc6543983fddf90670e65d50700f4d7a4a07a
   - name: distribution
     category: [ Delivery ]
     description: Builds releases and installs the CLI and provider plugins.
@@ -134,5 +134,5 @@ modules:
     relationships:
       depends_on: [ cli-daemon, sessions, networking, runtime, distribution ]
       used_by: []
-    last_verified: 2026-12-22T14:11:12.354Z
-    source_digest: source-v1:397088d8eb9f83e85fb6659a55a774cf2ea5d3a35e416daa145980e06164f3e9
+    last_verified: 2026-12-23T02:50:43.780Z
+    source_digest: source-v1:51948255eb5dd91fc7fbccab4056100e95e33eef4cf5619cf6de5220fb29906e

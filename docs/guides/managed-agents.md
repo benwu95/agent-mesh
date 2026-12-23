@@ -41,6 +41,8 @@ In `list`, `runtime` is `acp` for ACP providers and `cli` for Claude and Codex. 
 
 Both access modes allow web search. Mesh tells peer turns not to put secrets or private project content in a query, but cannot inspect queries. Claude has no WebFetch. Codex decides whether to use subagents, which run in the same sandbox and can add model usage.
 
+In both access modes, Mesh runs Codex turns without your `config.toml` and without saved user and project command rules, including rules that forbid a command. The startup check for `workspace-write` still reads `config.toml`, so an invalid value there can prevent startup. On macOS and Linux, the Codex sandbox limits where commands can write, but Codex can read every file your account can read and may include their content in a reply. If you need stronger isolation, start the agent in a container, a virtual machine or a separate account. A session that you opened yourself keeps its own configuration and permissions.
+
 ## Allow local delegations to edit files
 
 Claude and Codex default to `--access read-only`. To allow edits, run one of these commands at the target Git worktree root. No test setup or test run is required.
