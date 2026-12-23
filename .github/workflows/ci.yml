@@ -30,6 +30,9 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install 1.98.0 --profile minimal --component rustfmt,clippy
       - run: rustup override set 1.98.0
+      # Release archives build from a clean target so a stale cache entry cannot reach them.
+      - if: github.ref_type != 'tag'
+        uses: Swatinem/rust-cache@v2.9.3
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: sh tests/installer.sh
@@ -57,11 +60,17 @@ jobs:
   windows:
     runs-on: windows-2022
     steps:
+      # aws-lc-sys watches an 8.3 short path that changes after a cache restore and forces a rebuild.
+      - if: github.ref_type != 'tag'
+        run: fsutil 8dot3name set 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: rustup toolchain install 1.98.0 --profile minimal --component rustfmt,clippy
       - run: rustup override set 1.98.0
+      # Release archives build from a clean target so a stale cache entry cannot reach them.
+      - if: github.ref_type != 'tag'
+        uses: Swatinem/rust-cache@v2.9.3
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked -- --test-threads=1
