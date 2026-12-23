@@ -40,8 +40,10 @@ Local CLI calls use a Unix socket or a Windows named pipe. Two agents sharing a 
 
 A wake can fail while the message remains unread. Check `agent-mesh inspect ID` for `wake_error` and use the recipient’s inbox to recover. Cancellation prevents a late reply from completing a task. External actions already performed may still have effects.
 
+A delegation with `--objective` also opens a **shared task**. The daemon stores the assignment and its event on the task's timeline in one transaction. Participants append notes and outcomes there and read them page by page. Only an assignment creates mail and can trigger a wake. See [Share one task with several sessions](../guides/sessions.md#share-one-task-with-several-sessions).
+
 ## Trust and storage
 
-Treat everyone with access to the same local IPC endpoint as trusted. A client can select another identity, configure peers and inspect monitoring data. Workspace filters control routing. For different trust boundaries, separate OS accounts and private state directories.
+Treat everyone with access to the same local IPC endpoint as trusted. A client can select another identity, configure peers and inspect monitoring data. Workspace filters control routing. The audience of a shared task scopes what each session is shown and is no barrier between processes of one OS account. For different trust boundaries, separate OS accounts and private state directories.
 
 The default state directory is `~/.agent-mesh`. Unix requires private permissions (`0700`). Windows uses a private ACL, rejects remote pipe clients and checks the server’s user SID. SQLite stores history in plaintext. Treat peer messages as untrusted input and grant only the tools and file access the task needs.

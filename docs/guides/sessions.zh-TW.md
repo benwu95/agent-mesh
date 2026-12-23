@@ -52,6 +52,25 @@ agent-mesh delegate --repo api --provider codex 'Update the pagination example i
 
 唯讀任務、提問、討論和 A2A 入站訊息都不會授予寫入權限。[Managed Agent](./managed-agents.zh-TW.md) 仍須明確開啟寫入權限。任務完成只表示已收到回覆，請查看實際變更、驗證結果或阻礙。接收端發現任務已取消就會停止後續工作，先前的修改仍會保留。
 
+### 讓多個 session 追蹤同一件任務
+
+> 請 api 的 Codex 加上游標分頁，並讓負責審查的 agent 一起追蹤。
+
+委派加上 `--objective` 會開啟共享任務，所有參與者都能查看。完整的委派內容會送到收件人的 inbox，不會放進共享任務。和一般委派相同，收件人讀取後，`list` 的 `mesh_tasks` 會顯示前 160 個字元。參與者會看到目標、`--brief` 摘要、後續委派、筆記和結果。
+
+```sh
+agent-mesh delegate --repo api --provider codex 'Add cursor pagination to the list endpoint and run its tests.' --objective 'Ship cursor pagination' --brief 'Endpoint and tests' --audience codex-REVIEWER
+agent-mesh timeline read TIMELINE_ID
+agent-mesh timeline note TIMELINE_ID 'The page limit is 100.'
+agent-mesh delegate codex-REVIEWER 'Review the endpoint change.' --timeline TIMELINE_ID
+```
+
+請保留回傳的 `timeline_id`。委派只會把工作交給指定的收件人。筆記不會寄送訊息，也不會喚醒任何 agent。讀取共享任務不會改變訊息、任務或在線狀態。收件人仍用 `reply` 完成任務，回覆同樣不會放進共享任務。也可以用 `timeline note TIMELINE_ID 'Tests pass' --assignment TASK_ID` 公布結果。
+
+`--audience` 接受你能直接投遞的 session ID。開啟任務的 session 可用 `timeline add TIMELINE_ID --repo ../docs` 加入其他 checkout 的 session，也可用 `timeline remove TIMELINE_ID ID` 結束對方的存取。參與者只看得到自己參與期間發布的事件。移除前，請先完成或取消對方的委派。離線的參與者仍可讀取，但要重新加入才能寫入。
+
+除非自行以 `--event-id` 指定，每次寫入前都會先顯示事件 ID。指令中斷時，請用相同參數加上 `--event-id` 重試，會取得原本的結果，不會多出一件任務。參與者名單只決定各 session 看到的內容，[無法隔離](../concepts/how-it-works.zh-TW.md#信任範圍與儲存方式)同一作業系統帳號的其他行程。
+
 ## 開了 terminal，卻找不到 session
 
 > 哪些 terminal 裡的 agent 還沒加入 Mesh？
