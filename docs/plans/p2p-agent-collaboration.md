@@ -531,7 +531,7 @@ Other transports are [future options](#alternative-transports), not part of this
 
 ## Issue handoff
 
-Start with **L1 (first timeline and cross-repository delegation)**. **L2 (review)**, **Q1 (questions)** and **F1 (local files)** follow. **M1 (managed access)** is independent and already merged as [#9](https://github.com/benwu95/agent-mesh/pull/9), so it needs no new issue. For each issue, record the developer objective, worktrees or device labels, intended assignee, visible data, expected evidence, dependencies, excluded work and observable failure cases.
+Start with **L1 (first timeline and cross-repository delegation)** in [#10](https://github.com/benwu95/agent-mesh/issues/10). **L2 (review)** in [#11](https://github.com/benwu95/agent-mesh/issues/11), **Q1 (questions)** in [#12](https://github.com/benwu95/agent-mesh/issues/12) and **F1 (local files)** in [#13](https://github.com/benwu95/agent-mesh/issues/13) follow. **M1 (managed access)** is independent and already merged as [#9](https://github.com/benwu95/agent-mesh/pull/9), so it needs no new issue. For each issue, record the developer objective, worktrees or device labels, intended assignee, visible data, expected evidence, dependencies, excluded work and observable failure cases.
 
 Map R1–R3 to A1–A8, the integrated A10 handoff and A11–A14 before closing the core plan. Close Phase 1 on A1, the local parts of A5 and A8, A11 and A14. Close Phase 2a on A2, A3, A6, A10, A12 and A13. Close Phase 2b on A4, A5, A7 and A8. Track the optional Phase 3 integrations (R4 and A9) separately for outbound notices, Telegram and Discord. A bot outage must never block assignment, file delivery, review or recovery.
 
