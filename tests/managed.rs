@@ -215,6 +215,37 @@ fn managed_acp_is_addressable_before_input_and_preserves_context() {
 }
 
 #[test]
+fn a_shared_assignment_prompts_a_managed_agent_once() {
+    let mut app = Runtime::new();
+    app.run(&["join", "claude", "sender"]);
+    app.launch("agy", ACP);
+    let ask = |args: &[&str]| app.run(&[&["--as", "claude-sender"], args].concat());
+    let repo = ["--repo", "api", "--provider", "agy"];
+    wait_for(|| ask(&[&["list"], &repo[..]].concat()) != json!([]));
+    let answer = |id: &Value| {
+        let replies = || ask(&["replies", id.as_str().unwrap()]);
+        wait_for(|| replies() != json!([]));
+        replies()[0]["text"].clone()
+    };
+    let task = ask(&[
+        &["delegate"],
+        &repo[..],
+        &["first-question", "--objective", "goal"],
+    ]
+    .concat());
+    assert_eq!(answer(&task["id"]), "answer1");
+    let id = task["timeline_id"].as_str().unwrap();
+    ask(&["timeline", "note", id, "progress"]);
+    for _ in 0..10 {
+        ask(&["timeline", "read", id]);
+    }
+    std::thread::sleep(Duration::from_millis(1500));
+    // The provider numbers its turns, so an extra prompt would shift this answer.
+    let next = ask(&[&["send"], &repo[..], &["second-question"]].concat());
+    assert_eq!(answer(&next["id"]), "answer2");
+}
+
+#[test]
 fn failed_acp_start_does_not_register_a_session() {
     let mut app = Runtime::new();
     app.launch("agy", "#!/bin/sh\nexit 12\n");

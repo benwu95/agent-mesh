@@ -116,3 +116,23 @@ For an `offline` or `unknown` resumable local session, pass its exact ID, option
 | `cancel TASK_ID` | Only the sender can cancel an open task. For remote work, request cancellation from the peer after it assigns an ID. |
 
 A local delegation begins as `submitted`. Reading the inbox without `--peek` moves submitted tasks to `working`. A reply completes the task as `completed`. A stopped managed runtime leaves unfinished incoming tasks `failed`. A late reply cannot overwrite `canceled`. Cancellation cannot undo external actions.
+
+### Shared tasks
+
+A delegation with `--objective` or `--timeline` belongs to a shared task. All participants are local sessions. Both the CLI and the daemon must support shared tasks. An older daemon answers `unknown operation` and delivers nothing.
+
+| Command | Effect |
+| --- | --- |
+| `delegate TO TEXT --objective GOAL [--evidence TEXT] [--audience ID]...` | Open a shared task with its first assignment. The participants are you, the recipient and each `--audience` ID. Returns `timeline_id` and `event_id` with the task. |
+| `delegate TO TEXT --timeline TIMELINE_ID` | Add an assignment. You and the recipient must already participate. |
+| `timeline list` | List the 100 newest shared tasks you currently participate in. |
+| `timeline read TIMELINE_ID [--limit N] [--page TOKEN]` | Show participants and events, oldest first. `--limit` accepts 1–100 and defaults to 50. Pass `next` as `--page` with the same limit to continue. Changes no mail, task or presence. |
+| `timeline note TIMELINE_ID TEXT [--reply-to EVENT_ID] [--assignment TASK_ID]` | Share text without mail or a wake. `--assignment` publishes the outcome of a task assigned to you. |
+| `timeline add TIMELINE_ID ID` | Add a participant. Also accepts `--repo REPO [--provider NAME] [ID]`, using the worktree routing above. |
+| `timeline remove TIMELINE_ID ID` | End a participant's access. Its earlier events keep their author. Finish or cancel its open assignments first. |
+
+Both `delegate` forms accept `--brief TEXT`, a summary for the participants. `TEXT` goes to the recipient's inbox and is left out of the shared task. After pickup, `list` and `inspect` show its first 160 characters under `mesh_tasks`, as for any delegation. The goal, evidence and brief each fit in 4,096 bytes. `--audience` accepts up to 64 IDs. Only the session that opened the task can add or remove participants, and it cannot remove itself.
+
+Every write accepts `--event-id UUID`. Without it, the CLI generates one and prints it to stderr before sending. Repeating a request with the same ID and the same arguments returns the original result with `duplicate`. The same ID with different arguments fails, including a different way to select the same recipient. A retry with a `--repo` path needs that checkout to exist. If it is gone, find the task with `tasks` or `timeline list`.
+
+A participant sees events published while it participated. An offline participant can still read. It must rejoin to write. Unregistering ends access, and registering the same manual ID again restores it.

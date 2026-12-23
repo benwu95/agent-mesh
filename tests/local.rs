@@ -1009,3 +1009,441 @@ fn windows_discovery_binds_only_the_active_host() {
     home.ok(&["--as", "agy-test", "leave"]);
     assert!(unmatched());
 }
+
+fn select(home: &Home, sql: &str) -> Vec<String> {
+    let db = rusqlite::Connection::open(home.0.path().join("state/mesh.sqlite3")).unwrap();
+    let mut query = db.prepare(sql).unwrap();
+    query
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+fn shared_rows(home: &Home) -> Vec<String> {
+    select(
+        home,
+        "SELECT 'timelines '||count(*) FROM timelines
+         UNION ALL SELECT 'revisions '||coalesce(sum(membership_revision),0) FROM timelines
+         UNION ALL SELECT 'events '||count(*) FROM timeline_events
+         UNION ALL SELECT 'tasks '||count(*) FROM tasks
+         UNION ALL SELECT 'messages '||count(*) FROM messages",
+    )
+}
+
+fn stderr(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+fn text<'a>(value: &'a Value, key: &str) -> &'a str {
+    value[key]
+        .as_str()
+        .unwrap_or_else(|| panic!("{key} in {value}"))
+}
+
+// claude-one and agy-three share the client checkout. codex-two works in service.
+fn shared_home() -> Home {
+    let home = Home::new();
+    let daemon = home.start();
+    let dir = home.0.path();
+    for (repo, provider, session) in [
+        ("client", "claude", "one"),
+        ("service", "codex", "two"),
+        ("client", "agy", "three"),
+    ] {
+        if !dir.join(repo).exists() {
+            git(dir, &["init", "-q", repo]);
+        }
+        join_in(&home, &dir.join(repo), provider, session);
+    }
+    drop(daemon);
+    home
+}
+
+#[test]
+fn a_shared_task_is_followed_once_across_a_restart() {
+    let home = shared_home();
+    let daemon = home.start();
+    let as_ = |id: &'static str, args: &[&str]| home.ok(&[&["--as", id], args].concat());
+    let opened = home.output(&[
+        "--as",
+        "claude-one",
+        "delegate",
+        "--repo",
+        "service",
+        "private-instructions",
+        "--objective",
+        "ship paging",
+        "--brief",
+        "page limit",
+        "--audience",
+        "agy-three",
+    ]);
+    let task: Value = serde_json::from_slice(&opened.stdout).unwrap();
+    assert_eq!(task["to"], "codex-two");
+    assert!(stderr(&opened).contains(&format!("--event-id {}", text(&task, "event_id"))));
+    let id = text(&task, "timeline_id");
+    let other = as_(
+        "claude-one",
+        &["delegate", "agy-three", "other-work", "--objective", "docs"],
+    );
+    as_("claude-one", &["discuss", "agy-three", "private-talk"]);
+
+    let mut last = String::new();
+    for n in 0..101 {
+        let body = format!("note {n}");
+        let author = ["claude-one", "codex-two", "agy-three"][n % 3];
+        let mut args = vec!["timeline", "note", id, &body];
+        if n > 0 {
+            args.extend(["--reply-to", &last]);
+        }
+        last = text(&as_(author, &args), "event_id").to_owned();
+    }
+    drop(daemon);
+    let _daemon = home.start();
+
+    let mut events = vec![];
+    let mut page = as_("codex-two", &["timeline", "read", id, "--limit", "40"]);
+    assert_eq!(page["timeline"]["objective"], "ship paging");
+    assert_eq!(
+        page["timeline"]["participants"],
+        json!(["agy-three", "claude-one", "codex-two"])
+    );
+    loop {
+        for private in ["private-instructions", "other-work", "docs", "private-talk"] {
+            assert!(!page.to_string().contains(private), "{private}");
+        }
+        events.extend(page["events"].as_array().unwrap().clone());
+        let Some(token) = page["next"].as_str() else {
+            break;
+        };
+        page = as_(
+            "codex-two",
+            &["timeline", "read", id, "--limit", "40", "--page", token],
+        );
+    }
+    assert_eq!(events.len(), 103);
+    assert_eq!(events[1]["text"], "page limit");
+    for (n, note) in events[2..].iter().enumerate() {
+        assert_eq!(note["text"], format!("note {n}"));
+        assert_eq!(
+            note["author"],
+            ["claude-one", "codex-two", "agy-three"][n % 3]
+        );
+        if n > 0 {
+            assert_eq!(note["reply_to"], events[n + 1]["event_id"]);
+        }
+    }
+
+    let mut printed = String::new();
+    let mut token = None::<String>;
+    loop {
+        let mut args = vec!["--as", "codex-two", "timeline", "read", id];
+        if let Some(token) = &token {
+            args.extend(["--page", token]);
+        }
+        let out = home.command().args(args).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let out = String::from_utf8(out.stdout).unwrap();
+        printed += &out;
+        token = out
+            .lines()
+            .find_map(|line| line.strip_prefix("Next page  --page "))
+            .map(String::from);
+        if token.is_none() {
+            break;
+        }
+    }
+    let shown = |name: &str| {
+        printed
+            .lines()
+            .filter_map(|line| line.trim_start().strip_prefix(name)?.strip_prefix("  "))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        shown("event_id"),
+        events
+            .iter()
+            .map(|e| text(e, "event_id"))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(shown("reply_to").len(), 100);
+
+    let denied = |id: &str| {
+        let out = home.output(&["--as", "codex-two", "timeline", "read", id]);
+        assert_eq!(out.status.code(), Some(1));
+        stderr(&out)
+    };
+    assert_eq!(denied(text(&other, "timeline_id")), denied("missing"));
+    let list = as_("codex-two", &["timeline", "list"]);
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    assert_eq!(list[0]["id"], id);
+}
+
+#[test]
+fn shared_assignments_deliver_once_and_only_to_the_assignee() {
+    let home = shared_home();
+    let mut daemon = home.start();
+    let as_ = |id: &'static str, args: &[&str]| home.ok(&[&["--as", id], args].concat());
+    let event = "6f0c1a52-55d8-4a0e-9d0e-0f3f0f0a7f11";
+    let open = |brief: &'static str| {
+        home.output(&[
+            "--as",
+            "claude-one",
+            "delegate",
+            "--repo",
+            "service",
+            "work",
+            "--objective",
+            "goal",
+            "--audience",
+            "agy-three",
+            "--brief",
+            brief,
+            "--event-id",
+            event,
+        ])
+    };
+    let mut results = vec![];
+    for _ in 0..3 {
+        let out = open("first");
+        assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+        results.push(serde_json::from_slice::<Value>(&out.stdout).unwrap());
+        drop(daemon);
+        daemon = home.start();
+    }
+    let first = &results[0];
+    assert!(first["duplicate"].is_null());
+    for repeat in &results[1..] {
+        assert_eq!(repeat["duplicate"], true);
+        for key in ["id", "timeline_id", "event_id"] {
+            assert_eq!(repeat[key], first[key]);
+        }
+    }
+    let one = [
+        "timelines 1",
+        "revisions 1",
+        "events 2",
+        "tasks 1",
+        "messages 1",
+    ];
+    assert_eq!(shared_rows(&home), one);
+    let conflict = open("second");
+    assert_eq!(conflict.status.code(), Some(1));
+    assert!(stderr(&conflict).contains("already used for a different request"));
+
+    let id = text(first, "timeline_id");
+    let dir = home.0.path();
+    git(dir, &["init", "-q", "copy/service"]);
+    join_in(&home, &dir.join("copy/service"), "codex", "four");
+    for args in [
+        &[
+            "delegate",
+            "--repo",
+            "service",
+            "work",
+            "--objective",
+            "ambiguous",
+        ][..],
+        &[
+            "delegate",
+            "--repo",
+            "./copy/service",
+            "work",
+            "--timeline",
+            id,
+        ],
+    ] {
+        home.fails(&[&["--as", "claude-one"], args].concat());
+    }
+    assert_eq!(shared_rows(&home), one);
+
+    let second = as_(
+        "claude-one",
+        &["delegate", "agy-three", "review", "--timeline", id],
+    );
+    let mail = |id| as_(id, &["inbox", "--peek"]).as_array().unwrap().len();
+    assert_eq!(
+        (mail("claude-one"), mail("codex-two"), mail("agy-three")),
+        (0, 1, 1)
+    );
+    let task = text(&second, "id");
+    as_("agy-three", &["inbox"]);
+    let outcome = as_(
+        "agy-three",
+        &[
+            "timeline",
+            "note",
+            id,
+            "review passed",
+            "--assignment",
+            task,
+        ],
+    );
+    as_("agy-three", &["reply", task, "private-result"]);
+    let page = as_("codex-two", &["timeline", "read", id]);
+    let last = page["events"].as_array().unwrap().last().unwrap();
+    assert_eq!(last["event_id"], outcome["event_id"]);
+    assert_eq!(last["kind"], "outcome");
+    assert_eq!(last["author"], "agy-three");
+    assert_eq!(last["reply_to"], second["event_id"]);
+    assert_eq!(last["state"], "completed");
+    assert!(!page.to_string().contains("private-result"));
+}
+
+#[test]
+fn a_session_in_another_checkout_joins_and_leaves_a_shared_task() {
+    let home = shared_home();
+    let _daemon = home.start();
+    let dir = home.0.path();
+    for path in ["docs", "first/api", "second/api"] {
+        git(dir, &["init", "-q", path]);
+        join_in(&home, &dir.join(path), "codex", &path.replace('/', "-"));
+    }
+    let as_ = |id: &'static str, args: &[&str]| home.ok(&[&["--as", id], args].concat());
+    let opener = |args: &[&str]| as_("claude-one", args);
+    let task = opener(&["delegate", "agy-three", "work", "--objective", "goal"]);
+    let id = text(&task, "timeline_id");
+    let before = shared_rows(&home);
+    for args in [
+        &["timeline", "add", id, "--repo", "api"][..],
+        &["timeline", "add", id, "codex-docs"],
+        &["timeline", "add", id, "--repo", "missing"],
+    ] {
+        home.fails(&[&["--as", "claude-one"], args].concat());
+    }
+    home.fails(&["--as", "agy-three", "timeline", "add", id, "--repo", "docs"]);
+    assert_eq!(shared_rows(&home), before);
+
+    opener(&["timeline", "add", id, "--repo", "docs"]);
+    assert_eq!(as_("codex-docs", &["inbox", "--peek"]), json!([]));
+    let work = opener(&["delegate", "--repo", "docs", "write", "--timeline", id]);
+    assert_eq!(work["to"], "codex-docs");
+    as_("codex-docs", &["timeline", "note", id, "drafted"]);
+    let remove = ["timeline", "remove", id, "codex-docs"];
+    home.fails(&[&["--as", "claude-one"], &remove[..]].concat());
+    as_("codex-docs", &["inbox"]);
+    as_("codex-docs", &["reply", text(&work, "id"), "done"]);
+    opener(&remove);
+    home.fails(&["--as", "codex-docs", "timeline", "read", id]);
+    home.fails(&["--as", "codex-docs", "timeline", "note", id, "late"]);
+    let page = opener(&["timeline", "read", id]);
+    assert_eq!(
+        page["timeline"]["participants"],
+        json!(["agy-three", "claude-one"])
+    );
+    let events = page["events"].as_array().unwrap();
+    let kinds: Vec<_> = events.iter().map(|e| text(e, "kind")).collect();
+    assert_eq!(
+        kinds,
+        [
+            "opened",
+            "assignment",
+            "participant-added",
+            "assignment",
+            "note",
+            "participant-removed"
+        ]
+    );
+    assert_eq!(events[4]["author"], "codex-docs");
+}
+
+#[test]
+fn reading_a_shared_task_leaves_mail_tasks_and_presence_unchanged() {
+    let home = shared_home();
+    let _daemon = home.start();
+    let task = home.ok(&[
+        "--as",
+        "claude-one",
+        "delegate",
+        "--repo",
+        "service",
+        "work",
+        "--objective",
+        "goal",
+    ]);
+    let id = text(&task, "timeline_id");
+    let state = || {
+        select(
+            &home,
+            "SELECT id||seen||pending FROM messages
+             UNION ALL SELECT id||state FROM tasks
+             UNION ALL SELECT id||active||(profile->>'last_seen') FROM agents
+             UNION ALL SELECT id||expires FROM presence",
+        )
+    };
+    let read = |command: &[&str]| {
+        let before = state();
+        assert_eq!(before.len(), 8);
+        (0..10)
+            .filter(|_| {
+                sleep(Duration::from_millis(110));
+                home.ok(&[&["--no-start", "--as", "codex-two"], command].concat());
+                state() != before
+            })
+            .count()
+    };
+    assert_eq!(read(&["timeline", "read", id]), 0);
+    assert_eq!(read(&["timeline", "list"]), 0);
+    assert_eq!(read(&["inbox", "--peek"]), 10);
+}
+
+#[cfg(unix)]
+#[test]
+fn passive_shared_updates_run_no_wake_command() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = Home::new();
+    let dir = home.0.path();
+    let command = dir.join("claude");
+    std::fs::write(&command, "#!/bin/sh\necho \"$AGENT_ID\" >> wakes\n").unwrap();
+    std::fs::set_permissions(command, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let _daemon = Daemon(
+        home.command()
+            .env("PATH", format!("{}:/usr/bin:/bin", dir.display()))
+            .arg("daemon")
+            .spawn()
+            .unwrap(),
+    );
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !home.output(&["--no-start", "list"]).status.success() {
+        assert!(Instant::now() < deadline);
+        sleep(Duration::from_millis(25));
+    }
+    for id in ["opener", "worker", "watcher"] {
+        home.ok(&["register", id, "--wake", "claude"]);
+    }
+    let wakes = |expected: &[&str]| {
+        loop {
+            let log = std::fs::read_to_string(dir.join("wakes")).unwrap_or_default();
+            let seen: Vec<_> = log.lines().collect();
+            if seen == expected {
+                return;
+            }
+            assert!(
+                seen.len() < expected.len() && Instant::now() < deadline,
+                "{seen:?}"
+            );
+            sleep(Duration::from_millis(25));
+        }
+    };
+    let task = home.ok(&[
+        "--as",
+        "opener",
+        "delegate",
+        "worker",
+        "work",
+        "--objective",
+        "goal",
+    ]);
+    let id = text(&task, "timeline_id");
+    wakes(&["worker"]);
+    home.ok(&["--as", "opener", "timeline", "add", id, "watcher"]);
+    home.ok(&["--as", "worker", "timeline", "note", id, "progress"]);
+    for _ in 0..10 {
+        home.ok(&["--as", "watcher", "timeline", "read", id]);
+    }
+    sleep(Duration::from_millis(1500));
+    wakes(&["worker"]);
+    home.ok(&["--as", "worker", "send", "watcher", "question"]);
+    wakes(&["worker", "watcher"]);
+}

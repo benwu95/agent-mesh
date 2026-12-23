@@ -46,3 +46,35 @@ SELECT id, remote, 1 AS active, data FROM session_json
 UNION ALL
 SELECT id, 0, 0, data FROM inactive_sessions
 WHERE data->>'managed'=1 AND data->>'unregistered' IS NULL;
+CREATE TABLE IF NOT EXISTS timeline_origin(id TEXT NOT NULL);
+INSERT INTO timeline_origin SELECT lower(hex(randomblob(16)))
+WHERE NOT EXISTS(SELECT 1 FROM timeline_origin);
+CREATE TABLE IF NOT EXISTS timelines(
+    id TEXT PRIMARY KEY, opener TEXT NOT NULL, objective TEXT NOT NULL, evidence TEXT,
+    membership_revision INTEGER NOT NULL DEFAULT 1, created INTEGER DEFAULT(unixepoch())
+);
+CREATE TABLE IF NOT EXISTS timeline_members(
+    timeline_id TEXT NOT NULL, member_id TEXT NOT NULL,
+    added_revision INTEGER NOT NULL, removed_revision INTEGER,
+    PRIMARY KEY(timeline_id,member_id,added_revision)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS timeline_participant ON timeline_members(member_id)
+WHERE removed_revision IS NULL;
+CREATE TABLE IF NOT EXISTS timeline_origin_sequences(
+    timeline_id TEXT NOT NULL, origin_id TEXT NOT NULL, last_seq INTEGER NOT NULL,
+    PRIMARY KEY(timeline_id,origin_id)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS timeline_events(
+    timeline_id TEXT NOT NULL, origin_id TEXT NOT NULL,
+    origin_seq INTEGER NOT NULL CHECK(origin_seq>0), event_id TEXT NOT NULL,
+    author_id TEXT NOT NULL, membership_revision INTEGER NOT NULL, kind TEXT NOT NULL,
+    payload TEXT NOT NULL, task_id TEXT, assignee_id TEXT, parent_event_id TEXT,
+    fingerprint TEXT, created INTEGER DEFAULT(unixepoch()),
+    PRIMARY KEY(timeline_id,origin_id,origin_seq)
+) WITHOUT ROWID;
+CREATE UNIQUE INDEX IF NOT EXISTS timeline_event_author ON timeline_events(author_id,event_id);
+CREATE UNIQUE INDEX IF NOT EXISTS timeline_event_id ON timeline_events(timeline_id,event_id);
+CREATE INDEX IF NOT EXISTS timeline_revision
+ON timeline_events(timeline_id,origin_id,membership_revision);
+CREATE UNIQUE INDEX IF NOT EXISTS timeline_assignment ON timeline_events(task_id)
+WHERE kind='assignment';

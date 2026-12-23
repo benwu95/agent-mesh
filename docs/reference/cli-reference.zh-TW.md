@@ -116,3 +116,23 @@ agent-mesh --as writer --json replies MESSAGE_ID
 | `cancel TASK_ID` | 只有寄件人可取消尚未結束的任務。遠端任務須等 peer 分配 ID 後才能向對方要求取消。 |
 
 本機委派的初始狀態為 `submitted`。讀取 inbox 時若未指定 `--peek`，待處理的委派會轉為 `working`。回覆後狀態為 `completed`。Managed Agent 結束時，尚未完成的收件任務會標為 `failed`。遲到的回覆無法覆寫 `canceled`，取消也無法撤銷已執行的外部操作。
+
+### 共享任務
+
+加上 `--objective` 或 `--timeline` 的委派屬於共享任務，參與者都是本機 session。CLI 和 daemon 都必須支援共享任務。舊版 daemon 會回報 `unknown operation`，不會投遞任何內容。
+
+| 指令 | 說明 |
+| --- | --- |
+| `delegate TO TEXT --objective GOAL [--evidence TEXT] [--audience ID]...` | 開啟共享任務並送出第一件委派。參與者包含你、收件人和每個 `--audience` ID。除了任務，也會回傳 `timeline_id` 與 `event_id`。 |
+| `delegate TO TEXT --timeline TIMELINE_ID` | 新增委派。你和收件人都必須已是參與者。 |
+| `timeline list` | 列出自己目前參與的共享任務，最多 100 件，最新的在前。 |
+| `timeline read TIMELINE_ID [--limit N] [--page TOKEN]` | 從舊到新顯示參與者與事件。`--limit` 可設為 1–100，預設 50。要讀下一頁，請用相同的 limit，並把 `next` 傳給 `--page`。不會改變訊息、任務或在線狀態。 |
+| `timeline note TIMELINE_ID TEXT [--reply-to EVENT_ID] [--assignment TASK_ID]` | 分享文字，不寄送訊息也不喚醒 agent。`--assignment` 用來公布自己所接委派的結果。 |
+| `timeline add TIMELINE_ID ID` | 新增參與者。也接受 `--repo REPO [--provider NAME] [ID]`，規則同上述 worktree 選擇方式。 |
+| `timeline remove TIMELINE_ID ID` | 結束參與者的存取。先前的事件仍保留作者。請先完成或取消對方尚未結束的委派。 |
+
+兩種 `delegate` 都接受 `--brief TEXT`，作為給參與者看的摘要。`TEXT` 會送到收件人的 inbox，不會放進共享任務。和一般委派相同，收件人讀取後，`list` 與 `inspect` 的 `mesh_tasks` 會顯示前 160 個字元。目標、佐證和摘要各自最多 4,096 個位元組，`--audience` 最多 64 個 ID。只有開啟任務的 session 可以新增或移除參與者，且不能移除自己。
+
+所有寫入指令都接受 `--event-id UUID`。未指定時，CLI 會自動產生，並在送出前顯示於 stderr。用相同 ID 和相同參數重試，會取得原本的結果並附上 `duplicate`。相同 ID 搭配不同參數則會失敗，改用另一種方式選擇同一位收件人也算不同參數。以 `--repo` 路徑重試時，該 checkout 必須還在。若已刪除，請用 `tasks` 或 `timeline list` 找回任務。
+
+參與者看得到自己參與期間發布的事件。離線的參與者仍可讀取，但要重新加入才能寫入。取消註冊會結束存取，重新註冊同一個手動 ID 則會恢復。

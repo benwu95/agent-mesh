@@ -222,9 +222,12 @@ enum Command {
     },
     /// Show recent messages
     History,
-    /// Assign work and return the task ID
+    /// Assign work and return the task ID. --objective opens a shared task
     #[command(allow_missing_positional = true)]
-    Delegate(Delivery),
+    Delegate(Delegation),
+    /// Follow and update shared tasks
+    #[command(subcommand)]
+    Timeline(Timeline),
     /// Show recent tasks
     Tasks,
     /// Inspect a task
@@ -267,6 +270,116 @@ struct Delivery {
     repository: Repository,
 }
 
+#[derive(clap::Args, Serialize)]
+struct Delegation {
+    #[command(flatten)]
+    #[serde(flatten)]
+    delivery: Delivery,
+    /// Open a shared task with this goal, visible to its participants
+    #[arg(long, group = "shared")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    objective: Option<String>,
+    /// Initial evidence for the shared task
+    #[arg(long, requires = "objective", conflicts_with = "timeline")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    evidence: Option<String>,
+    /// Another local session that can follow the task. Repeat for more
+    #[arg(
+        long,
+        value_name = "ID",
+        requires = "objective",
+        conflicts_with = "timeline"
+    )]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    audience: Vec<String>,
+    /// Attach the assignment to an existing shared task
+    #[arg(long, value_name = "TIMELINE_ID", group = "shared")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    timeline: Option<String>,
+    /// Summary of the assignment for the participants. TEXT is left out of the shared task
+    #[arg(long, requires = "shared")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    brief: Option<String>,
+    /// UUID that makes a retry safe. Generated when omitted
+    #[arg(long, value_name = "UUID", requires = "shared")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    event_id: Option<String>,
+}
+
+#[derive(clap::Args, Serialize)]
+struct EventId {
+    /// UUID that makes a retry safe. Generated when omitted
+    #[arg(long, value_name = "UUID")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    event_id: Option<String>,
+}
+
+#[derive(Subcommand, Serialize)]
+#[serde(tag = "op")]
+enum Timeline {
+    /// List the 100 newest shared tasks you participate in
+    #[serde(rename = "timeline-list")]
+    List,
+    /// Read a shared task without changing mail, tasks or presence
+    #[serde(rename = "timeline-read")]
+    Read {
+        #[arg(value_name = "TIMELINE_ID")]
+        timeline: String,
+        /// Events per page, up to 100. Defaults to 50
+        #[arg(long)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        limit: Option<u32>,
+        /// Token from the previous page
+        #[arg(long, value_name = "TOKEN")]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        page: Option<String>,
+    },
+    /// Share a note without sending mail or waking anyone
+    #[serde(rename = "timeline-note")]
+    Note {
+        #[arg(value_name = "TIMELINE_ID")]
+        timeline: String,
+        text: String,
+        /// Event this note answers
+        #[arg(long, value_name = "EVENT_ID")]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reply_to: Option<String>,
+        /// Publish the outcome of your assignment
+        #[arg(long, value_name = "TASK_ID")]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        assignment: Option<String>,
+        #[command(flatten)]
+        #[serde(flatten)]
+        event: EventId,
+    },
+    /// Add a participant. Only the session that opened the task can do this
+    #[serde(rename = "timeline-add")]
+    Add {
+        #[arg(value_name = "TIMELINE_ID")]
+        timeline: String,
+        /// Session ID. With --repo, defaults to a unique active match
+        #[arg(required_unless_present = "repo")]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        to: Option<String>,
+        #[command(flatten)]
+        #[serde(flatten)]
+        repository: Repository,
+        #[command(flatten)]
+        #[serde(flatten)]
+        event: EventId,
+    },
+    /// Remove a participant. Earlier events keep their author
+    #[serde(rename = "timeline-remove")]
+    Remove {
+        #[arg(value_name = "TIMELINE_ID")]
+        timeline: String,
+        to: String,
+        #[command(flatten)]
+        #[serde(flatten)]
+        event: EventId,
+    },
+}
+
 #[derive(Subcommand, Serialize)]
 #[serde(tag = "op")]
 enum Peer {
@@ -287,6 +400,7 @@ enum Peer {
 fn request(command: &Command, agent: Option<String>) -> Result<Value> {
     let mut data = match command {
         Command::Peer(peer) => serde_json::to_value(peer)?,
+        Command::Timeline(timeline) => serde_json::to_value(timeline)?,
         _ => serde_json::to_value(command)?,
     };
     if let Command::List {
@@ -298,6 +412,12 @@ fn request(command: &Command, agent: Option<String>) -> Result<Value> {
         && (*all || *offline || *unknown)
     {
         data["op"] = Value::String("sessions".into());
+    }
+    if let Command::Delegate(delegation) = command
+        && (delegation.objective.is_some() || delegation.timeline.is_some())
+    {
+        // Older daemons must reject a shared assignment rather than delivering it privately.
+        data["op"] = Value::String("timeline-delegate".into());
     }
     if let Some(raw) = data["repo"].as_str() {
         let selector = crate::repo::selector(raw)?;
@@ -321,6 +441,21 @@ fn request(command: &Command, agent: Option<String>) -> Result<Value> {
         data["agent"] = Value::String(agent);
     }
     Ok(data)
+}
+
+fn fill_event_id(req: &mut Value) -> Option<String> {
+    let op = req["op"].as_str()?;
+    if !req["event_id"].is_null()
+        || !matches!(
+            op.strip_prefix("repo-").unwrap_or(op),
+            "timeline-delegate" | "timeline-note" | "timeline-add" | "timeline-remove"
+        )
+    {
+        return None;
+    }
+    let id = crate::store::uuid();
+    req["event_id"] = Value::String(id.clone());
+    Some(id)
 }
 
 async fn connect(home: &Path, start: bool) -> Result<crate::ipc::Client> {
@@ -607,7 +742,10 @@ pub async fn run() -> Result<()> {
 
     let watch = matches!(cli.command, Command::Watch { .. });
     let repeat = matches!(cli.command, Command::Watch { once: false });
-    let req = request(&cli.command, cli.agent)?;
+    let mut req = request(&cli.command, cli.agent)?;
+    if let Some(id) = fill_event_id(&mut req) {
+        eprintln!("To retry this request, repeat it with --event-id {id}");
+    }
     let mut payload = serde_json::to_vec(&req)?;
     payload.push(b'\n');
     loop {
@@ -653,6 +791,13 @@ pub async fn run() -> Result<()> {
             println!("{data}");
         } else if watch {
             dashboard(&data, repeat && io::stdout().is_terminal());
+        } else if matches!(cli.command, Command::Timeline(Timeline::Read { .. })) {
+            display(&data["timeline"]);
+            println!();
+            display(&data["events"]);
+            if let Some(token) = data["next"].as_str() {
+                println!("Next page  --page {}", clean(token));
+            }
         } else {
             display(&data);
         }
@@ -685,6 +830,170 @@ mod tests {
             request(&cli.command, None).unwrap(),
             json!({"op":"peer-remove","id":"bob"})
         );
+    }
+
+    fn parse(args: &[&str]) -> Option<Value> {
+        let cli = Cli::try_parse_from([&["agent-mesh", "--as", "alice"], args].concat()).ok()?;
+        Some(request(&cli.command, cli.agent).unwrap())
+    }
+
+    #[test]
+    fn shared_delegations_use_their_own_operation() {
+        assert_eq!(
+            parse(&["delegate", "bob", "work"]).unwrap().to_string(),
+            r#"{"agent":"alice","op":"delegate","text":"work","to":"bob"}"#
+        );
+        assert_eq!(
+            parse(&["delegate", "--repo", "api", "work"]).unwrap(),
+            json!({"op":"repo-delegate","repo":"api","text":"work","agent":"alice"})
+        );
+        assert_eq!(
+            parse(&[
+                "delegate",
+                "bob",
+                "work",
+                "--objective",
+                "goal",
+                "--evidence",
+                "log",
+                "--audience",
+                "carol",
+                "--audience",
+                "dave",
+                "--brief",
+                "short",
+                "--event-id",
+                "e"
+            ])
+            .unwrap(),
+            json!({"op":"timeline-delegate","to":"bob","text":"work","objective":"goal",
+                "evidence":"log","audience":["carol","dave"],"brief":"short","event_id":"e",
+                "agent":"alice"})
+        );
+        assert_eq!(
+            parse(&["delegate", "--repo", "api", "work", "--timeline", "t"]).unwrap(),
+            json!({"op":"repo-timeline-delegate","repo":"api","text":"work","timeline":"t",
+                "agent":"alice"})
+        );
+        for rejected in [
+            &["--evidence", "e"][..],
+            &["--audience", "carol"],
+            &["--brief", "b"],
+            &["--event-id", "e"],
+            &["--timeline", "t", "--objective", "o"],
+            &["--timeline", "t", "--evidence", "e"],
+            &["--timeline", "t", "--audience", "carol"],
+        ] {
+            assert!(
+                parse(&[&["delegate", "bob", "work"], rejected].concat()).is_none(),
+                "{rejected:?}"
+            );
+        }
+        for op in ["send", "discuss"] {
+            assert!(parse(&[op, "bob", "work", "--objective", "o"]).is_none());
+        }
+    }
+
+    #[test]
+    fn timeline_commands_name_the_task_and_session_separately() {
+        for (args, expected) in [
+            (&["list"][..], json!({"op":"timeline-list"})),
+            (&["read", "t"], json!({"op":"timeline-read","timeline":"t"})),
+            (
+                &["read", "t", "--limit", "5", "--page", "v1"],
+                json!({"op":"timeline-read","timeline":"t","limit":5,"page":"v1"}),
+            ),
+            (
+                &["note", "t", "hi", "--reply-to", "e", "--assignment", "a"],
+                json!({"op":"timeline-note","timeline":"t","text":"hi","reply_to":"e",
+                    "assignment":"a"}),
+            ),
+            (
+                &["add", "t", "bob", "--event-id", "e"],
+                json!({"op":"timeline-add","timeline":"t","to":"bob","event_id":"e"}),
+            ),
+            (
+                &["add", "t", "--repo", "api", "--provider", "codex"],
+                json!({"op":"repo-timeline-add","timeline":"t","repo":"api","provider":"codex"}),
+            ),
+            (
+                &["remove", "t", "bob"],
+                json!({"op":"timeline-remove","timeline":"t","to":"bob"}),
+            ),
+        ] {
+            let mut expected = expected;
+            expected["agent"] = json!("alice");
+            assert_eq!(parse(&[&["timeline"], args].concat()).unwrap(), expected);
+        }
+        assert!(parse(&["timeline", "add", "t"]).is_none());
+    }
+
+    #[test]
+    fn shared_writes_get_one_event_id() {
+        let id = |args: &[&str]| {
+            let mut req = parse(args).unwrap();
+            let generated = fill_event_id(&mut req);
+            (generated, req["event_id"].clone())
+        };
+        for args in [
+            &["delegate", "bob", "work", "--objective", "goal"][..],
+            &["delegate", "--repo", "api", "work", "--timeline", "t"],
+            &["timeline", "note", "t", "hi"],
+            &["timeline", "add", "t", "bob"],
+            &["timeline", "add", "t", "--repo", "api"],
+            &["timeline", "remove", "t", "bob"],
+        ] {
+            let (generated, sent) = id(args);
+            assert_eq!(json!(generated.unwrap()), sent);
+            assert_eq!(
+                id(&[args, &["--event-id", "mine"]].concat()),
+                (None, json!("mine"))
+            );
+        }
+        for args in [
+            &["delegate", "bob", "work"][..],
+            &["timeline", "list"],
+            &["timeline", "read", "t"],
+        ] {
+            assert_eq!(id(args), (None, Value::Null));
+        }
+    }
+
+    #[test]
+    fn the_skill_names_every_shared_task_command() {
+        let skill = include_str!("../skills/agent-communication/SKILL.md").replace("\r\n", "\n");
+        let section = skill
+            .split_once("## Share a task\n")
+            .unwrap()
+            .1
+            .split_once("\n## ")
+            .unwrap()
+            .0;
+        let used: std::collections::BTreeSet<_> = section
+            .split("agent-mesh --json ")
+            .skip(1)
+            .map(|command| {
+                let mut words = command.split([' ', '`']);
+                match words.next().unwrap() {
+                    "timeline" => words.next().unwrap(),
+                    word => word,
+                }
+            })
+            .collect();
+        assert_eq!(
+            Vec::from_iter(used),
+            ["add", "delegate", "list", "note", "read", "remove"]
+        );
+        for flag in [
+            "--objective",
+            "--audience",
+            "--timeline",
+            "--event-id",
+            "--assignment",
+            "--page",
+        ] {
+            assert!(section.contains(flag), "{flag}");
+        }
     }
 
     #[test]

@@ -19,6 +19,7 @@ mod runtime;
 mod shell;
 mod skills;
 mod store;
+mod timeline;
 mod wake;
 #[cfg(windows)]
 mod windows_identity;

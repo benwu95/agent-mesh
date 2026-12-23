@@ -38,7 +38,8 @@ Changing the reply envelope affects hooks and managed sessions. Keep the Windows
 ## Pitfalls
 - Pass RemoteOutcome through exchange to Store::update_remote. Keep invalid poll acknowledgements in the existing failure accounting path.
 - Setup reports `restart_required` after applying settings while a daemon is running. Keep the restart under operator control.
-- Keep the `repo-` operation prefix so older daemons reject scoped deliveries they cannot interpret.
+- Keep the `repo-` and `timeline-` operation prefixes so older daemons reject requests they cannot interpret.
+- Print a generated event ID to stderr before sending a shared write. An interrupted caller needs it to retry.
 - Idle shutdown requires an on-demand daemon without a TCP listener, outstanding provider references or queued jobs.
 <!-- prospec:auto-end -->
 <!-- prospec:user-start -->

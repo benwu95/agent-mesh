@@ -52,6 +52,25 @@ A joined native session can show `managed=true` with no `runtime`. After pickup,
 
 Inspection tasks, questions, discussions and inbound A2A messages grant no write access. [Managed Agents](./managed-agents.md) still need explicit write access. Check the reply for changed files, verification or blockers. A completed task confirms a reply. Cancellation stops further work once observed and leaves prior edits in place.
 
+### Share one task with several sessions
+
+> Have Codex in api add cursor pagination and let the reviewer follow along.
+
+Add `--objective` to a delegation to open a shared task that every participant can read. The full text goes to the recipient's inbox and is left out of the shared task. As with any delegation, `list` shows its first 160 characters under `mesh_tasks` after pickup. Participants see the objective, `--brief`, later assignments, notes and outcomes.
+
+```sh
+agent-mesh delegate --repo api --provider codex 'Add cursor pagination to the list endpoint and run its tests.' --objective 'Ship cursor pagination' --brief 'Endpoint and tests' --audience codex-REVIEWER
+agent-mesh timeline read TIMELINE_ID
+agent-mesh timeline note TIMELINE_ID 'The page limit is 100.'
+agent-mesh delegate codex-REVIEWER 'Review the endpoint change.' --timeline TIMELINE_ID
+```
+
+Keep the returned `timeline_id`. An assignment delivers work to its recipient only. A note sends no mail and wakes nobody. Reading leaves mail, tasks and presence unchanged. The recipient closes its task with a `reply`, which is also left out, and can publish the outcome with `timeline note TIMELINE_ID 'Tests pass' --assignment TASK_ID`.
+
+`--audience` takes IDs you can address directly. The session that opened the task can add one from another checkout with `timeline add TIMELINE_ID --repo ../docs` and end access with `timeline remove TIMELINE_ID ID`. A participant sees only events published while it takes part. Finish or cancel its assignment before removing it. An offline participant can read. It must rejoin to write.
+
+Each write prints an event ID before it is sent, unless you pass your own with `--event-id`. If a command is interrupted, repeat it with the same arguments and `--event-id`. You get the original result instead of a second task. The audience selects what each session is shown. It does [not isolate](../concepts/how-it-works.md#trust-and-storage) processes of the same OS account.
+
 ## The terminal is open but the session is missing
 
 > Which terminal agents haven’t joined yet?
