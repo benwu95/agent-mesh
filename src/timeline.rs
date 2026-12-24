@@ -44,7 +44,8 @@ const PARTICIPATING: &str =
 // A summary is the first non-blank line of a text cut at 160 characters, computed here so the
 // reply never carries a full text. Marks and counts come from the events up to ?3 only; the state
 // is read from the task as it is now. CROSS JOIN fixes the join order: left to the planner, each
-// review loops over every event of the task instead of looking up the events it names.
+// review loops over every event of the task instead of looking up the events it names. SQLite 3.54
+// and later return the JSON of a scalar subquery as text, so json() wraps each nested one.
 const WORK: &str = "WITH ev AS MATERIALIZED (
         SELECT seq,event_id,author_id,kind,task_id,assignee_id,created,brief,decision,reviewed,
             substr(rtrim(substr(line,1,instr(line||char(10),char(10))-1),char(13)),1,160)
@@ -78,21 +79,21 @@ const WORK: &str = "WITH ev AS MATERIALIZED (
     )
     SELECT json_object('counts',json_object('assignments',(SELECT count(*) FROM work),
             'unresolved',(SELECT count(*) FROM work WHERE unresolved)),
-        'assignments',(SELECT json_group_array(json(item)) FROM (SELECT json_object(
+        'assignments',json((SELECT json_group_array(json(item)) FROM (SELECT json_object(
             'task_id',w.task_id,'event_id',a.event_id,'requester',a.author_id,
             'assignee',a.assignee_id,'brief',ifnull(a.brief,a.summary),
             'state',(SELECT state FROM tasks WHERE id=w.task_id),'created',a.created,
             'outcome_count',w.outcomes,
-            'outcomes',(SELECT json_group_array(json(item)) FROM (SELECT json_object(
+            'outcomes',json((SELECT json_group_array(json(item)) FROM (SELECT json_object(
                     'event_id',event_id,'author',author_id,'summary',summary,'created',created)
                     AS item
-                FROM ev WHERE kind='outcome' AND task_id=w.task_id ORDER BY seq DESC LIMIT 5)),
-            'review',(SELECT json_object('event_id',event_id,'author',author_id,
+                FROM ev WHERE kind='outcome' AND task_id=w.task_id ORDER BY seq DESC LIMIT 5))),
+            'review',json((SELECT json_object('event_id',event_id,'author',author_id,
                 'decision',decision,'summary',summary,'created',created)
-                FROM ev WHERE seq=w.review),
+                FROM ev WHERE seq=w.review)),
             'unresolved',json(iif(w.unresolved,'true','false'))) AS item
             FROM (SELECT * FROM work ORDER BY unresolved DESC,seq DESC LIMIT ?4 OFFSET ?5) w
-            CROSS JOIN ev a ON a.seq=w.seq ORDER BY w.unresolved DESC,w.seq DESC)))";
+            CROSS JOIN ev a ON a.seq=w.seq ORDER BY w.unresolved DESC,w.seq DESC))))";
 
 struct Request {
     event_id: String,
@@ -730,8 +731,8 @@ fn head(c: &Connection, timeline: &str) -> Result<Value> {
         c,
         "SELECT json_object('id',id,'objective',objective,'evidence',evidence,'opener',opener,
             'membership_revision',CAST(membership_revision AS TEXT),'created',created,
-            'participants',(SELECT json_group_array(member_id) FROM timeline_members
-                WHERE timeline_id=timelines.id AND removed_revision IS NULL))
+            'participants',json((SELECT json_group_array(member_id) FROM timeline_members
+                WHERE timeline_id=timelines.id AND removed_revision IS NULL)))
          FROM timelines WHERE id=?",
         [timeline],
     )
@@ -2412,9 +2413,14 @@ mod tests {
         let list = plan(PARTICIPATING);
         assert!(!list.contains("SCAN"), "{list}");
         let work = plan(WORK);
-        for table in ["e", "m", "t", "tasks"] {
+        for (table, lookup) in [
+            ("e", "USING"),
+            ("m", "EXISTS USING"),
+            ("t", "USING"),
+            ("tasks", "USING"),
+        ] {
             assert!(!work.contains(&format!("SCAN {table}\n")), "{work}");
-            assert!(work.contains(&format!("SEARCH {table} USING")), "{work}");
+            assert!(work.contains(&format!("SEARCH {table} {lookup}")), "{work}");
         }
         assert!(!work.contains("LEFT-JOIN"), "{work}");
         for search in [

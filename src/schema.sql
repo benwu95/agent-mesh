@@ -35,12 +35,15 @@ CREATE TEMP TABLE IF NOT EXISTS waiters(
 );
 CREATE TABLE IF NOT EXISTS presence(id TEXT PRIMARY KEY, expires INTEGER);
 CREATE INDEX IF NOT EXISTS working_tasks ON tasks(dst) WHERE state='working';
+-- Dropped first because IF NOT EXISTS keeps the definition an earlier release stored. json() is
+-- needed because SQLite 3.54 and later return the JSON of a scalar subquery as text.
+DROP VIEW IF EXISTS session_json;
 CREATE VIEW IF NOT EXISTS session_json AS
-SELECT a.id, a.remote, iif(a.remote,a.data,json_set(a.data,'$.mesh_tasks',(
+SELECT a.id, a.remote, iif(a.remote,a.data,json_set(a.data,'$.mesh_tasks',json((
     SELECT json_group_array(json_object('id',t.id,'summary',substr(m.body,1,160)))
     FROM tasks t JOIN messages m ON m.id=t.id
     WHERE t.dst=a.id AND t.state='working' AND t.route!='out'
-))) AS data FROM agent_json a;
+)))) AS data FROM agent_json a;
 CREATE VIEW IF NOT EXISTS inactive_sessions AS
 SELECT id, json_remove(json_set(profile,'$.status',
     iif(profile->>'unknown_at' IS NULL,'offline','unknown')),
