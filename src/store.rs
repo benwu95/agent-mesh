@@ -1905,6 +1905,28 @@ mod tests {
     }
 
     #[test]
+    fn reopening_a_home_replaces_the_session_view_of_an_earlier_release() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = pair(dir.path(), None);
+        db.tx(|c| {
+            Ok(c.execute_batch(
+                "DROP VIEW session_json;
+                 CREATE VIEW session_json AS
+                 SELECT a.id, a.remote, iif(a.remote,a.data,json_set(a.data,'$.mesh_tasks',(
+                     SELECT json_group_array(json_object('id',t.id,'summary',substr(m.body,1,160)))
+                     FROM tasks t JOIN messages m ON m.id=t.id
+                     WHERE t.dst=a.id AND t.state='working' AND t.route!='out'
+                 ))) AS data FROM agent_json a;",
+            )?)
+        })
+        .unwrap();
+        drop(db);
+        let db = Store::open(dir.path()).unwrap();
+        let bob = db.query(&json!({"op":"whoami","agent":"bob"})).unwrap();
+        assert_eq!(bob["mesh_tasks"], json!([]));
+    }
+
+    #[test]
     fn reopening_a_home_admits_the_supervisor_to_every_stored_task() {
         let dir = tempfile::tempdir().unwrap();
         let db = pair(dir.path(), None);
