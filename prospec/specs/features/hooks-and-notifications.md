@@ -3,7 +3,7 @@ feature: hooks-and-notifications
 status: active
 last_updated: 2026-12-24
 story_count: 5
-req_count: 15
+req_count: 17
 ---
 
 # Native hooks and notifications
@@ -39,7 +39,10 @@ Native conversations retain their launch workspace when continuity is establishe
 
 #### REQ-HOOKS-AND-NOTIFICATIONS-004: Post-join checks
 
-- WHEN a join succeeds, THEN the hook checks the returned provider-session ID. Start, every Codex prompt and any pending reminder supply the assigned `--as` identity. Claude and Codex receive additional context, agy receives injected system text, and an otherwise quiet prompt emits an empty object.
+Post-join output can include a background wait request.
+
+- WHEN a join succeeds, THEN the hook checks the returned provider-session ID. Start, every Codex prompt and any pending reminder supply the assigned `--as` identity. Claude and Codex receive additional context and agy receives injected system text. A quiet prompt without a launch request emits an empty object.
+- WHEN opted-in native agy start or prompt joins with a verified host and the daemon reports no current waiter, THEN the hook includes the launch request from REQ-HOOKS-AND-NOTIFICATIONS-017. A current waiter suppresses that request.
 
 ### US-002: Signal turn activity without forwarding private input [P0]
 
@@ -51,7 +54,10 @@ As a native agent user, I want hooks to report turn transitions so that my peers
 
 #### REQ-HOOKS-AND-NOTIFICATIONS-006: Stop events
 
-- WHEN stop fires, THEN the session reports idle and clears the turn summary and tool. End requests leave. Tool, stop and end limit the RPC attempt to one second and return an empty object even on an RPC failure. Only end can request daemon startup among these three.
+Stop retains activity reporting and allows one opt-in continuation.
+
+- WHEN stop fires, THEN the session reports idle and clears the turn summary and tool. End requests leave. Tool, stop and end limit the RPC attempt to one second. Only end can request daemon startup among these three.
+- WHEN opted-in native agy reports a fully idle NO_TOOL_CALL Stop with continuationActive false and a successful matching host heartbeat reports no waiter, THEN the hook requests one continuation with the background wait instruction. Otherwise tool, stop and end emit an empty object, including on failure, cancellation or a continuation.
 
 ### US-003: Receive a reminder on the intended conversation [P0]
 
@@ -68,6 +74,15 @@ As a developer with multiple sessions open, I want to choose how each session re
 #### REQ-HOOKS-AND-NOTIFICATIONS-009: Claude monitor behavior
 
 - WHEN the Claude monitor runs, THEN it requires a nonempty CLAUDE_CODE_SESSION_ID and skips Mesh child processes. It polls only the bound identity without starting the daemon, prints a notice for a positive count and exits if disabled. It retries initial failures briefly and exits on failure after attachment. A prompt can still claim an outstanding passive reminder.
+
+#### REQ-HOOKS-AND-NOTIFICATIONS-016: Wait for actionable mail
+
+A native session can run `agent-mesh wait --as ID` as a background command. The host controls resumption and tool approvals.
+
+- WHEN a matching native host waits without a pending unread request of a kind listed in REQ-HOOKS-AND-NOTIFICATIONS-014, THEN wait blocks, including on replies or broadcasts alone.
+- WHEN wait claims eligible reminders, THEN it clears only those pending flags, leaves messages unread, prints one fixed inbox notice without bodies and exits successfully. JSON mode returns one object with a notice string. A following prompt or wait cannot claim the same reminders again. Unclaimed passive reminders remain available.
+- WHEN the daemon becomes unavailable, THEN wait silently retries without launching a daemon and resumes after restart. An unsupported operation reports the need to upgrade both CLI and daemon.
+- WHEN the host disappears, its PID or lifetime fails to match the caller's ancestor or the native binding is lost, THEN wait ends without claiming mail for a different host. Wait polls do not refresh presence.
 
 ### US-004: Configure and constrain wake destinations [P0]
 
@@ -88,6 +103,14 @@ As an operator integrating a CLI or service, I want to bind a trusted wake adapt
 #### REQ-HOOKS-AND-NOTIFICATIONS-013: Webhook delivery
 
 - WHEN a webhook fires, THEN it posts the agent ID, optional session ID and fixed notice. The daemon restricts HTTP to loopback, rejects embedded credentials, queries and fragments, disables redirects and resolves optional bearer credentials from an `AGENT_WAKE_*_TOKEN` variable. Non-success HTTP status fails the wake.
+
+#### REQ-HOOKS-AND-NOTIFICATIONS-017: Configure background waiting
+
+Native agy supports an explicit provider override for background waiting.
+
+- WHEN `[providers.agy]` selects `wake = "wait"`, THEN automatic joins use no daemon-launched wake or Monitor. The adapter accepts no target. Other providers cannot configure this adapter. Existing configuration, Claude Monitor and passive notice behavior stay unchanged.
+- WHEN a hook requests a wait, THEN it asks for one background command `agent-mesh wait --as ID` without shell expansion. It leaves tool approval to the host.
+- WHEN operators consult CLI help, the communication Skill and bilingual sessions, configuration and CLI reference guides, THEN guidance covers setup on PATH, repeated approvals when required without prior permission, /permissions in agy and possible extra turn costs. Mesh never generates or recommends permission rules.
 
 ### US-005: Recover unread mail after a wake failure [P0]
 
@@ -126,6 +149,7 @@ _(None)_
 
 | Date | Change | Impact | Stories/REQs |
 |------|--------|--------|-------------|
+| 2026-12-24 | add-native-wait | ADDED REQ-HOOKS-AND-NOTIFICATIONS-016; ADDED REQ-HOOKS-AND-NOTIFICATIONS-017; MODIFIED REQ-HOOKS-AND-NOTIFICATIONS-004; MODIFIED REQ-HOOKS-AND-NOTIFICATIONS-006 | REQ-HOOKS-AND-NOTIFICATIONS-016, REQ-HOOKS-AND-NOTIFICATIONS-017, REQ-HOOKS-AND-NOTIFICATIONS-004, REQ-HOOKS-AND-NOTIFICATIONS-006 |
 | 2026-12-24 | add-assignment-questions | MODIFIED REQ-HOOKS-AND-NOTIFICATIONS-014 | REQ-HOOKS-AND-NOTIFICATIONS-014 |
 | 2026-12-21 | preserve-claude-workspace | MODIFIED REQ-HOOKS-AND-NOTIFICATIONS-003 | REQ-HOOKS-AND-NOTIFICATIONS-003 |
 | 2026-12-20 | fix-delivery-and-upgrade-guards | MODIFIED REQ-HOOKS-AND-NOTIFICATIONS-014 | REQ-HOOKS-AND-NOTIFICATIONS-014 |

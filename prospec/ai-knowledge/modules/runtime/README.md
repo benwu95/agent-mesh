@@ -8,19 +8,19 @@
 |------|---------|
 | `src/runtime.rs` | Registers managed agents, polls the inbox and runs one turn at a time. |
 | `src/runtime/native.rs` | Resumes inspection sessions and parses one-shot edit results. |
-| `src/runtime/access.rs` | Checks launch bindings, minimum provider versions and the observed write boundary. Holds Claude OS confinement and Codex policy. |
+| `src/runtime/access.rs` | Checks bindings, versions, confinement and Codex policy. |
 | `src/runtime/acp.rs` | Maintains a child process and exchanges ACP frames over stdio. |
-| `src/hooks.rs` | Maps host events to session activity and injects inbox notices. |
+| `src/hooks.rs` | Handles activity, inbox notices and agy wait instructions. |
 | `src/skills.rs` | Discovers provider skills in workspace and user directories. |
 | `src/wake.rs` | Validates configuration, chooses adapters and delivers notifications. |
 | `src/wake-presets.toml` | Defines built-in command and tmux adapters. |
 
 ## Public API
-- `runtime::start(home, provider, access, headless, json, auto_start)` runs a foreground session.
-- `hooks::run(home, provider, event, start)` consumes host JSON and prints host-specific context.
+- `runtime::start` runs a foreground session.
+- `hooks::run` converts host events to context.
 - `skills::discover(provider, cwd)` returns up to 512 names.
-- `Providers::resolve(provider, requested, target)` validates the selected wake binding.
-- `Providers::notify(home, id, workspace, key, target)` delivers a claimed notice.
+- `Providers::resolve` validates wake bindings.
+- `Providers::notify` delivers a claimed notice.
 
 ## Dependencies
 **Depends on:** [Sessions](../sessions/README.md) for host identity and message fields, [Networking](../networking/README.md) for webhook HTTP and [Distribution](../distribution/README.md) for executable lookup.
@@ -40,10 +40,10 @@ Stored `config:` bindings must fail when removed so a built-in command cannot ta
 - The write check samples paths through `codex sandbox` or `confined`, not a real turn. Never redirect to `/dev/null` inside it, because Landlock denies that open.
 - Stop a write check only by dropping its `Group`. One signal can miss a process that macOS is forking, so `Group` repeats the signal until the process group is gone.
 - Keep one `interrupted()` listener from startup to shutdown. Dropping it leaves Tokio's signal handler installed and loses later signals.
-- A reply or broadcast alone cannot authorize an active adapter. Keep passive notices and inbox reads separate from the wake query.
+- With `wake = "wait"`, agy start and prompt request a missing waiter. Only a fully idle first `NO_TOOL_CALL` Stop can continue. Check `can_rearm` and host lifetime.
 - Keep `--ignore-rules` on every Codex turn. A saved allow rule runs its command outside the sandbox.
 - Write mode applies only to a newly claimed local delegation. Recheck status and use a disposable invocation. Never resume the inspection thread with edit tools.
-- Only send, delegate and discuss messages start peer turns. Answering replies can create loops.
+- `wait` and active wake share actionable kinds. A reply or broadcast alone qualifies for passive notices only.
 - ACP cancels permission requests. Keep the 1 MiB frame cap separate from the 65,536-byte reply limit.
 <!-- prospec:auto-end -->
 <!-- prospec:user-start -->

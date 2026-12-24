@@ -79,6 +79,9 @@ async fn serve(
     let providers = Arc::new(wake::Providers::load(&home)?);
     let listen = listen.or_else(|| providers.listener());
     let db = Store::open(&home)?;
+    if let Some(key) = providers.wait_binding() {
+        db.set_wait_binding(key)?;
+    }
     db.check_hosts().await?;
     let mut listener = ipc::Listener::bind(&home)?;
     let http = async {
@@ -212,7 +215,16 @@ async fn dispatch(db: &Store, providers: &wake::Providers, mut req: Value) -> Re
         let card = remote::discover(field(&req, "url")?, token).await?;
         return db.peer(field(&req, "id")?, card, token);
     }
-    let t = db.query(&req)?;
+    let mut t = db.query(&req)?;
+    if matches!(op, "join" | "heartbeat")
+        && t["provider"] == "agy"
+        && t["waiting"] == false
+        && providers
+            .wait_binding()
+            .is_some_and(|key| t["wake"] == "none" || t["wake"] == key)
+    {
+        t["request_wait"] = json!(true);
+    }
     if t["route"] != "out" {
         return Ok(t);
     }

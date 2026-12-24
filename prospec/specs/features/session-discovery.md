@@ -1,9 +1,9 @@
 ---
 feature: session-discovery
 status: active
-last_updated: 2026-12-20
+last_updated: 2026-12-24
 story_count: 6
-req_count: 16
+req_count: 17
 ---
 
 # Session discovery
@@ -47,6 +47,13 @@ As a developer, I want to search previous sessions across workspaces so that an 
 #### REQ-SESSION-DISCOVERY-006: Provider and activity filters
 
 - WHEN filtering by provider, THEN the match is exact. An activity filter excludes inactive and remote rows. Activity `unknown` is distinct from presence `unknown`.
+
+#### REQ-SESSION-DISCOVERY-017: Observe recent native waits
+
+The waiting boolean reports a recent poll for the current binding independently of monitor.
+
+- WHEN list or inspect returns a session, including repository selections, THEN waiting is true only for an active native binding with a recent outstanding wait. Historical inactive entries report false.
+- WHEN a wait claims mail, THEN its own signal clears. A killed wait expires within six seconds of its last poll. Another current waiter keeps the signal true. Restart resets the signal until the next valid poll.
 
 ### US-003: Distinguish quiet, uncertain and ended sessions [P0]
 
@@ -127,4 +134,5 @@ _(None)_
 
 | Date | Change | Impact | Stories/REQs |
 |------|--------|--------|-------------|
+| 2026-12-24 | add-native-wait | ADDED REQ-SESSION-DISCOVERY-017 | REQ-SESSION-DISCOVERY-017 |
 | 2026-12-20 | session-discovery | Created from archive | REQ-SESSION-DISCOVERY-001, REQ-SESSION-DISCOVERY-002, REQ-SESSION-DISCOVERY-003, REQ-SESSION-DISCOVERY-004, REQ-SESSION-DISCOVERY-005, REQ-SESSION-DISCOVERY-006, REQ-SESSION-DISCOVERY-007, REQ-SESSION-DISCOVERY-008, REQ-SESSION-DISCOVERY-009, REQ-SESSION-DISCOVERY-010, REQ-SESSION-DISCOVERY-011, REQ-SESSION-DISCOVERY-012, REQ-SESSION-DISCOVERY-013, REQ-SESSION-DISCOVERY-014, REQ-SESSION-DISCOVERY-015, REQ-SESSION-DISCOVERY-016 |

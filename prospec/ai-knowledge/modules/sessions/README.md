@@ -43,7 +43,7 @@ Changes to task states affect remote polling, A2A replies and cancellation. Nati
 - Set write eligibility only on the local submitted-to-working transition in `runtime-next`. Hide access on inactive profiles in both session list paths.
 - A stopped runtime can still have a mailbox. Apply eligibility::check_runtime to direct and follow-up recipients before changing messages. Use eligibility::wake_candidates at both scheduling and claim.
 - The `watch` snapshot spans the daemon even with a caller ID. Use participant-scoped queries for inbox and thread views.
-- Clearing `pending` can leave mail unread. Only `seen` records consumption.
+- `wait` shares the wake predicate and clears only `pending` before renewal. Scope TEMP polls to host lifetime and waiter token. Exclude saved wait bindings from scheduling and claims.
 - An inaccessible host can recover. Keep `unknown` distinct from a confirmed exit.
 ## Sub-Modules
 - [Shared Tasks](./shared-tasks.md) — timeline events, recorded mail, the supervisor, reviews and paged reads

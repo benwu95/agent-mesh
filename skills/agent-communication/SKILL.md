@@ -234,6 +234,19 @@ a pending discussion as pending until a response arrives.
    `replies` or `inbox --peek` when waiting for a result. Keep secrets and
    credentials out of messages.
 
+## Wait in a native session
+
+When the native hook asks, start one background command and let the turn end.
+Use the assigned identity in `agent-mesh wait --as ID`. Keep the CLI on PATH.
+Do not poll its output, launch duplicates or retry a denied tool request.
+On completion, follow the inbox instructions below and rearm when prompted.
+A wait handles pending unread sends, discussions, delegations and questions.
+Replies and broadcasts alone leave it blocked. Check `waiting` in list or inspect.
+
+Native agy opts in with `wake = "wait"` under `[providers.agy]`. Wake and one
+extra Stop turn to rearm can incur charges. When approvals are required,
+each launch prompts unless allowed. Manage them in agy with `/permissions`.
+
 ## Receive
 
 For a repository request, apply your own AGENTS.md, CLAUDE.md and local skills as appropriate for your host. Verify the working directory before investigating. Never copy these files to the sender. For kind discuss, follow the discussion rules above.

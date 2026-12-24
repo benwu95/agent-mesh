@@ -180,6 +180,19 @@ Only a pending, unread `send`, `discuss`, `delegate` or `question` can trigger a
 
 Keep `notify` or choose `passive` to stay in the original native conversation. `autonomous` and custom commands can start separate, billable turns. Provider settings take precedence. See [configuration](../reference/configuration.md).
 
+### Wait in native agy
+
+To wake the same conversation while idle, make sure `agent-mesh` is on the host's PATH. Add this override to `config.toml` and restart the daemon. Use a native terminal where the hooks and background command share a verifiable agy ancestor. If a shared server prevents this, launch `agy --no-server`.
+
+```toml
+[providers.agy]
+wake = "wait"
+```
+
+Start and PreInvocation ask the agent to run `agent-mesh wait --as ID` once in the background when no waiter is present. Let the turn finish. Only actionable mail ends the wait with an inbox notice. Reading the inbox remains a separate step. The host can resume the same conversation, including its context and tool permissions. A normal idle Stop without a waiter can request one extra turn to rearm. Both waking and rearming may incur charges. When approval is required and the command is not allowed, expect a prompt on every launch. Manage approvals inside agy with `/permissions`.
+
+Check `waiting` with `list` or `inspect ID`. It reports recent polling, independently of `monitor` and `wake`. A killed waiter can remain visible for six seconds. During daemon downtime the command retries silently. After restart the signal returns on the next poll. Upgrade both CLI and daemon together. If the host exits or changes, waiting ends.
+
 ## Use a shell-capable agent without a plugin
 
 Run `agent-mesh skill` to print the shared Skill. To link it into an existing shared directory, run this from the Agent Mesh source root on macOS or Linux.

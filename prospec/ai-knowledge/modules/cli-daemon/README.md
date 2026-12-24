@@ -16,7 +16,7 @@
 
 ## Public API
 - `cli::run()` routes local commands before opening a daemon connection.
-- `cli::call(home, payload, start)` sends one newline-terminated request and unwraps the reply for CLI and hook callers.
+- `cli::call` exchanges newline-delimited JSON.
 - `manage::inspect(home, doctor)` returns effective settings and optional daemon diagnostics.
 - `Shell::script()` wraps zero-argument provider calls and forwards other invocations.
 
@@ -38,9 +38,10 @@ Changing the reply envelope affects hooks and managed sessions. Keep the Windows
 ## Pitfalls
 - Pass RemoteOutcome through exchange to Store::update_remote. Keep invalid poll acknowledgements in the existing failure accounting path.
 - Setup reports `restart_required` after applying settings while a daemon is running. Keep the restart under operator control.
+- `wait` retries transport failures without daemon startup. Preserve explicit upgrade errors for old daemons.
 - Keep the `repo-`, `timeline-` and `question-` operation prefixes so older daemons reject what they cannot interpret.
-- `Cli::read` rejects `--supervisor` with a typed `--as` through `ArgMatches`. A clap conflict would also fire on `AGENT_ID`, which every agent shell sets. `handle` in `main.rs` calls `timeline::guard` before it answers `stop`.
-- `run` parses arguments on a thread with an 8 MiB stack. A debug build of the derived parser needs about 1 MiB, the whole main thread on Windows, and each subcommand or argument adds to it.
+- Use `ArgMatches` for `--supervisor` conflicts with typed `--as` to allow inherited `AGENT_ID`. Guard `stop` with `timeline::guard`.
+- Keep the 8 MiB parser thread. The debug clap parser can exhaust the Windows main stack.
 - Print a generated event ID to stderr before sending a shared write. An interrupted caller needs it to retry.
 - Idle shutdown requires an on-demand daemon without a TCP listener, outstanding provider references or queued jobs.
 <!-- prospec:auto-end -->

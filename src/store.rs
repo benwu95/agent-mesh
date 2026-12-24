@@ -102,12 +102,81 @@ pub(crate) fn binding_evidence(profile: &Value) -> Value {
 mod eligibility {
     use super::*;
 
+    const ACTIONABLE: &str =
+        "pending=1 AND seen=0 AND kind IN ('send','delegate','discuss','question')";
+
+    fn now_ms() -> i64 {
+        static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        START
+            .get_or_init(std::time::Instant::now)
+            .elapsed()
+            .as_millis() as i64
+    }
+
+    fn cutoff() -> i64 {
+        now_ms() - 6000
+    }
+
+    pub(super) fn wait(c: &Connection, r: &Value) -> Result<Value> {
+        let id = field(r, "agent")?;
+        let token = field(r, "token")?;
+        let pid = r["host_pid"]
+            .as_u64()
+            .filter(|&p| p > 0)
+            .context("missing host PID")?;
+        let start = field(r, "host_start")?;
+        let bound = profile(c, id)?;
+        ensure!(
+            bound["managed"] == true
+                && bound["runtime"].is_null()
+                && bound["provider"] != "remote"
+                && bound["provider"] == r["provider"]
+                && bound["host_pid"] == pid
+                && bound["host_start"] == start,
+            "wait requires the matching native session host"
+        );
+        let count = c.execute(
+            &format!("UPDATE messages SET pending=0 WHERE dst=? AND {ACTIONABLE}"),
+            [id],
+        )?;
+        c.execute(
+            "DELETE FROM waiters WHERE polled<=? OR token=?",
+            params![cutoff(), token],
+        )?;
+        if count == 0 {
+            c.execute(
+                "INSERT INTO waiters(token,id,pid,start,polled) VALUES(?,?,?,?,?)",
+                params![token, id, pid, start, now_ms()],
+            )?;
+        }
+        Ok(json!({"count":count}))
+    }
+
+    pub(super) fn waiting(c: &Connection, data: &mut Value) -> Result<()> {
+        let mut query = c.prepare_cached(
+            "SELECT DISTINCT w.id FROM waiters w JOIN agents a ON a.id=w.id
+             WHERE a.active AND w.polled>? AND w.pid=a.profile->>'host_pid'
+             AND w.start=a.profile->>'host_start'",
+        )?;
+        let ids = query
+            .query_map([cutoff()], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<std::collections::HashSet<_>>>()?;
+        let profiles = match data {
+            Value::Array(items) => items.as_mut_slice(),
+            profile => std::slice::from_mut(profile),
+        };
+        for item in profiles {
+            item["waiting"] = json!(item["id"].as_str().is_some_and(|id| ids.contains(id)));
+        }
+        Ok(())
+    }
+
     pub(super) fn wake_candidates(c: &Connection, id: Option<&str>) -> Result<Vec<Value>> {
         let target = if id.is_some() { " AND dst=?1" } else { "" };
         let sql = format!(
             "SELECT data FROM agent_json WHERE NOT remote AND profile->>'wake'!='none'
-             AND id IN (SELECT dst FROM messages WHERE pending=1 AND seen=0
-                         AND kind IN ('send','delegate','discuss','question'){target})"
+             AND profile->>'wake' NOT IN (SELECT name FROM wait_bindings)
+             AND id IN (SELECT dst FROM messages WHERE {ACTIONABLE}{target})"
         );
         rows(c, &sql, rusqlite::params_from_iter(id))
     }
@@ -296,6 +365,15 @@ impl Store {
         tx.commit()?;
         Ok(Self(Arc::new(Mutex::new(db))))
     }
+
+    // A saved command binding can resolve to wait after a configuration change.
+    pub fn set_wait_binding(&self, key: &str) -> Result<()> {
+        self.tx(|c| {
+            c.execute("INSERT INTO wait_bindings VALUES(?)", [key])?;
+            Ok(())
+        })
+    }
+
     pub async fn check_hosts(&self) -> Result<()> {
         let tracked = self.tx(presence::tracked)?;
         if tracked.is_empty() {
@@ -327,7 +405,16 @@ impl Store {
     }
 
     pub fn query(&self, r: &Value) -> Result<Value> {
-        self.tx(|c| Self::execute(c, r))
+        self.tx(|c| {
+            let mut result = Self::execute(c, r)?;
+            match field(r, "op")? {
+                "list" | "repo-list" | "sessions" | "repo-sessions" | "repo-inspect"
+                | "heartbeat" | "join" => eligibility::waiting(c, &mut result)?,
+                "inspect" if r["hook_binding"] != true => eligibility::waiting(c, &mut result)?,
+                _ => {}
+            }
+            Ok(result)
+        })
     }
 
     fn execute(c: &Connection, r: &Value) -> Result<Value> {
@@ -343,6 +430,10 @@ impl Store {
             return Ok(view);
         }
         presence::expire(c)?;
+        // A background poll must never renew an orphaned session.
+        if op == "wait" {
+            return eligibility::wait(c, r);
+        }
         let caller = r["agent"].as_str();
         let actor = if matches!(op, "register" | "join" | "peer-remove" | "watch") {
             None
@@ -1033,6 +1124,113 @@ mod tests {
             .as_str()
             .unwrap()
             .to_string()
+    }
+
+    fn wait_fixture(dir: &Path) -> (Store, Value, Value) {
+        let db = Store::open(dir).unwrap();
+        let join = json!({"op":"join","id":"agy-a","provider":"agy","session":"a",
+            "automatic":true,"notify_on_join":true,"workspace":dir,"wake":"none",
+            "host_pid":42,"host_start":"first","ttl":60});
+        db.query(&join).unwrap();
+        let poll = json!({"op":"wait","agent":"agy-a","provider":"agy","host_pid":42,
+            "host_start":"first","token":uuid()});
+        (db, join, poll)
+    }
+
+    #[test]
+    fn wait_claims_only_actionable_reminders_without_renewing_presence() {
+        let dir = tempfile::tempdir().unwrap();
+        let (db, join, poll) = wait_fixture(dir.path());
+        let deliver = |kind| {
+            db.tx(|c| message(c, &uuid(), "bob", "agy-a", kind, "private", None))
+                .unwrap()
+        };
+        let deadline = || {
+            db.tx(|c| one(c,"SELECT json_array(expires,profile->>'last_seen') FROM presence JOIN agents USING(id)",[])).unwrap()
+        };
+        let initial = deadline();
+        for kind in ["reply", "broadcast"] {
+            deliver(kind);
+            assert_eq!(db.query(&poll).unwrap()["count"], 0);
+        }
+        for kind in ["send", "discuss", "delegate", "question"] {
+            deliver(kind);
+            assert_eq!(db.query(&poll).unwrap(), json!({"count":1}));
+            assert_eq!(db.query(&poll).unwrap()["count"], 0);
+        }
+        assert_eq!(deadline(), initial);
+        assert_eq!(
+            db.query(&json!({"op":"notice","agent":"agy-a"})).unwrap()["count"],
+            2
+        );
+        assert_eq!(db.query(&join).unwrap()["pending_on_join"], false);
+        deliver("send");
+        assert_eq!(db.query(&join).unwrap()["pending_on_join"], true);
+        assert_eq!(db.query(&poll).unwrap()["count"], 0);
+        assert_eq!(
+            db.query(&json!({"op":"inbox","agent":"agy-a"}))
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .len(),
+            7
+        );
+    }
+
+    #[test]
+    fn wait_status_tracks_each_process_and_the_exact_host() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join(".git")).unwrap();
+        let (db, mut join, poll) = wait_fixture(dir.path());
+        let repo = dir.path().canonicalize().unwrap();
+        let inspect =
+            || db.query(&json!({"op":"inspect","id":"agy-a"})).unwrap()["waiting"].clone();
+        assert_eq!(inspect(), false);
+        db.query(&poll).unwrap();
+        let mut other = poll.clone();
+        other["token"] = json!(uuid());
+        db.query(&other).unwrap();
+        assert_eq!(db.query(&join).unwrap()["waiting"], true);
+        assert_eq!(
+            db.query(&json!({"op":"heartbeat","agent":"agy-a"}))
+                .unwrap()["waiting"],
+            true
+        );
+        for op in ["list", "sessions", "repo-list", "repo-sessions"] {
+            assert_eq!(
+                db.query(&json!({"op":op,"repo":repo})).unwrap()[0]["waiting"],
+                true
+            );
+        }
+        assert_eq!(
+            db.query(&json!({"op":"repo-inspect","repo":repo})).unwrap()["waiting"],
+            true
+        );
+        db.tx(|c| message(c, &uuid(), "bob", "agy-a", "send", "test", None))
+            .unwrap();
+        for (key, value) in [
+            ("host_pid", json!(43)),
+            ("host_start", json!("second")),
+            ("provider", json!("codex")),
+        ] {
+            let mut wrong = poll.clone();
+            wrong[key] = value;
+            assert!(db.query(&wrong).is_err());
+        }
+        assert_eq!(db.query(&poll).unwrap()["count"], 1);
+        assert_eq!(inspect(), true);
+        db.tx(|c| Ok(c.execute("UPDATE waiters SET polled=polled-6000", [])?))
+            .unwrap();
+        assert_eq!(inspect(), false);
+        db.query(&poll).unwrap();
+        join["host_start"] = json!("second");
+        assert_eq!(db.query(&join).unwrap()["waiting"], false);
+        assert!(db.query(&poll).is_err());
+        db.query(&json!({"op":"leave","agent":"agy-a"})).unwrap();
+        assert_eq!(
+            db.query(&json!({"op":"sessions"})).unwrap()[0]["waiting"],
+            false
+        );
     }
 
     #[test]

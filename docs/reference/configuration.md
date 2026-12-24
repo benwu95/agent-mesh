@@ -90,6 +90,7 @@ agent-mesh inspect reviewer
 | `wake` | Fields and constraints |
 | --- | --- |
 | `"passive"` | No additional fields or `--target`. Native hooks can provide reminders on interaction. |
+| `"wait"` | Only for `[providers.agy]`, without a target. Put the CLI on PATH. Hooks request `agent-mesh wait --as ID` in the background. A wake and one extra Stop turn to rearm may incur charges. If approval is required and the command is not allowed, each launch prompts. Manage approvals in agy with `/permissions`. See [native waiting](../guides/sessions.md#wait-in-native-agy). |
 | `"monitor"` | Only for `[providers.claude]`. No additional fields or `--target`. The Claude Code hook enables Monitor on automatic join. |
 | `"command"` | `command` is a required executable name or absolute path. `args` is a string array, default `[]`. Arguments pass directly without shell expansion. `timeout_secs` accepts 1–3,600 seconds, default `300`. |
 | `"tmux"` | `foreground` is an array of allowed process names. If omitted or empty, it defaults to the configured name. Requires `--target` with `%` and a numeric pane ID. Timeout is 15 seconds. |

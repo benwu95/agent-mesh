@@ -28,6 +28,11 @@ SELECT rowid AS seq, *, json_object('id',id,'from',src,'to',dst,'state',state,
     'context',context,'poll_error',poll_error) AS data FROM tasks;
 CREATE VIEW IF NOT EXISTS agent_json AS
 SELECT *, json_set(profile,'$.wake_error',wake_error) AS data FROM agents WHERE active;
+CREATE TEMP TABLE IF NOT EXISTS wait_bindings(name TEXT PRIMARY KEY);
+CREATE TEMP TABLE IF NOT EXISTS waiters(
+    token TEXT PRIMARY KEY, id TEXT NOT NULL, pid INTEGER NOT NULL,
+    start TEXT NOT NULL, polled INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS presence(id TEXT PRIMARY KEY, expires INTEGER);
 CREATE INDEX IF NOT EXISTS working_tasks ON tasks(dst) WHERE state='working';
 CREATE VIEW IF NOT EXISTS session_json AS

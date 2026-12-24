@@ -84,6 +84,7 @@ struct DaemonConfig {
 enum Adapter {
     Passive,
     Monitor,
+    Wait {},
     Command {
         command: String,
         #[serde(default)]
@@ -155,6 +156,7 @@ impl Config {
             );
             match adapter {
                 Adapter::Passive => {}
+                Adapter::Wait {} => ensure!(name == "agy", "wait requires agy"),
                 Adapter::Monitor => ensure!(name == "claude", "monitor requires claude"),
                 Adapter::Command {
                     command,
@@ -259,6 +261,11 @@ impl Providers {
         }
     }
 
+    pub fn wait_binding(&self) -> Option<&'static str> {
+        matches!(self.configured.providers.get("agy"), Some(Adapter::Wait {}))
+            .then_some("config:agy")
+    }
+
     pub fn scope_remote(&self) -> bool {
         self.configured.discovery.scope.as_deref() == Some("remote")
     }
@@ -339,10 +346,15 @@ impl Providers {
         if key == "none" {
             ensure!(target.is_none(), "none does not take --target");
         } else {
-            if matches!(
-                self.adapter(&key, target)?,
-                Adapter::Passive | Adapter::Monitor
-            ) {
+            let adapter = self.adapter(&key, target)?;
+            if matches!(adapter, Adapter::Wait {}) {
+                ensure!(
+                    provider == "agy" && target.is_none(),
+                    "wait requires agy without --target"
+                );
+                return Ok("none".into());
+            }
+            if matches!(adapter, Adapter::Passive | Adapter::Monitor) {
                 ensure!(target.is_none(), "passive and monitor do not take --target");
                 return Ok("none".into());
             }
@@ -377,7 +389,7 @@ impl Providers {
                     .is_some_and(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit())),
                 "tmux needs a numeric pane id such as %2"
             ),
-            Adapter::Webhook { .. } | Adapter::Passive | Adapter::Monitor => {}
+            Adapter::Webhook { .. } | Adapter::Passive | Adapter::Monitor | Adapter::Wait {} => {}
         }
         Ok(adapter)
     }
@@ -392,7 +404,7 @@ impl Providers {
     ) -> Result<()> {
         let adapter = self.adapter(key, target)?;
         let (mut cmd, seconds) = match adapter {
-            Adapter::Monitor | Adapter::Passive => return Ok(()),
+            Adapter::Monitor | Adapter::Passive | Adapter::Wait {} => return Ok(()),
             Adapter::Webhook { url, token_env } => {
                 let response = http::http_client(token_env.as_deref(), WEBHOOK_PREFIX)?
                     .post(url)
@@ -476,6 +488,19 @@ fn tmux(pane: &str, foreground: &[String], id: &str) -> Command {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wait_is_an_opt_in_automatic_agy_adapter_without_a_target() {
+        assert!(Providers::parse("[providers.codex]\nwake='wait'").is_err());
+        for extra in ["target='abc'", "command='unused'", "args=[]"] {
+            assert!(Providers::parse(&format!("[providers.agy]\nwake='wait'\n{extra}")).is_err());
+        }
+        let p = Providers::parse("[providers.agy]\nwake='wait'").unwrap();
+        assert_eq!(p.automatic("agy", "a"), (None, None, false));
+        assert_eq!(p.resolve("agy", None, None).unwrap(), "none");
+        assert!(p.resolve("agy", None, Some("target")).is_err());
+        assert!(p.resolve("claude", Some("agy"), None).is_err());
+    }
 
     #[test]
     fn rejects_unknown_binaries_and_invalid_targets() {

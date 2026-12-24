@@ -130,6 +130,14 @@ enum Command {
     Hook { provider: String, event: String },
     /// Watch the bound Claude Code session for new inbox notifications
     Monitor,
+    /// Wait once for actionable mail in the current native host
+    ///
+    /// Run agent-mesh wait --as ID as a background task with agent-mesh on PATH.
+    /// In agy, set wake = "wait" under [providers.agy] for hook guidance.
+    /// Wake and one extra Stop turn to rearm can incur charges. Each launch
+    /// needs approval when required unless allowed. Manage approvals in /permissions.
+    /// Replies and broadcasts alone do not finish a wait. --json prints a notice object.
+    Wait,
     /// Start a foreground agent that automatically answers Mesh requests in this workspace
     Start {
         /// agy, copilot, claude, codex, or a custom provider with --acp
@@ -696,6 +704,48 @@ pub(crate) async fn call(home: &Path, payload: &[u8], start: bool) -> Result<Val
     Ok(result["data"].take())
 }
 
+async fn wait(home: &Path, id: &str, json: bool) -> Result<()> {
+    let (provider, _) = id
+        .split_once('-')
+        .context("wait requires a native host session ID")?;
+    let token = crate::store::uuid();
+    let host = crate::processes::host_identity(provider);
+    loop {
+        let (pid, start) = host.as_ref().map(|(pid, start)| (pid, start)).unzip();
+        let request = serde_json::json!({"op":"wait","agent":id,"provider":provider,
+            "host_pid":pid,"host_start":start,"token":token});
+        match crate::hooks::rpc(home, request, false).await {
+            Ok(status) => {
+                if status["count"].as_u64().context("invalid wait response")? > 0 {
+                    let notice = crate::hooks::notification(id);
+                    if json {
+                        println!("{}", serde_json::json!({"notice":notice}));
+                    } else {
+                        println!("{notice}");
+                    }
+                    return Ok(());
+                }
+            }
+            Err(e) if e.to_string() == "unknown operation" => {
+                bail!(
+                    "wait is unsupported. Upgrade both the agent-mesh CLI and daemon, then restart the daemon"
+                )
+            }
+            Err(e)
+                if e.is::<io::Error>()
+                    || e.is::<tokio::time::error::Elapsed>()
+                    || e.downcast_ref::<serde_json::Error>()
+                        .is_some_and(|e| e.is_eof()) => {}
+            Err(e) => return Err(e),
+        }
+        anyhow::ensure!(host.is_some(), "wait requires a native host");
+        sleep(Duration::from_secs(2)).await;
+        if crate::processes::host_identity(provider) != host {
+            return Ok(());
+        }
+    }
+}
+
 fn clean(s: &str) -> String {
     s.chars()
         .map(|c| if c.is_control() { ' ' } else { c })
@@ -925,6 +975,13 @@ pub async fn run() -> Result<()> {
             return crate::hooks::run(&home, provider, event, !cli.no_start).await;
         }
         Command::Monitor => return crate::hooks::monitor(&home).await,
+        Command::Wait => {
+            let id = cli
+                .agent
+                .as_deref()
+                .context("wait requires --as ID or AGENT_ID")?;
+            return wait(&home, id, cli.json).await;
+        }
         _ => {}
     }
     if let Command::Daemon {
@@ -1144,6 +1201,7 @@ mod tests {
             &["daemon"],
             &["hook", "claude", "start"],
             &["monitor"],
+            &["wait"],
             &["start", "claude"],
             &["shell", "init", "zsh"],
             &["stop"],

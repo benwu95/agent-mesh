@@ -15,7 +15,7 @@ pub(crate) async fn rpc(home: &Path, req: Value, start: bool) -> Result<Value> {
     timeout(Duration::from_secs(5), cli::call(home, &payload, start)).await?
 }
 
-fn notification(id: &str) -> String {
+pub(crate) fn notification(id: &str) -> String {
     format!(
         "Agent Mesh inbox updated. {}",
         crate::wake::inbox_instructions(id)
@@ -26,6 +26,18 @@ fn same_host(bound: &Value, host: Option<&(u32, String)>) -> bool {
     host.is_some_and(|(pid, token)| {
         *pid != 0 && !token.is_empty() && bound["host_pid"] == *pid && bound["host_start"] == *token
     })
+}
+
+fn wait_instruction(id: &str) -> String {
+    format!(
+        "Before finishing, start this command once as a background task and leave it running: agent-mesh wait --as {id}\nDo not poll the task, start duplicates or retry a denied request. When it reports mail, follow its inbox instructions."
+    )
+}
+
+fn can_rearm(input: &Value) -> bool {
+    input["fullyIdle"] == true
+        && input["continuationActive"] == false
+        && input["terminationReason"] == "NO_TOOL_CALL"
 }
 
 async fn claude_binding(
@@ -98,11 +110,25 @@ pub async fn run(home: &Path, provider: &str, event: &str, start: bool) -> Resul
         } else {
             json!({"op":"heartbeat","agent":id,"activity":"idle"})
         };
-        let _ = timeout(
+        let result = timeout(
             Duration::from_secs(1),
             rpc(home, request, start && event == "end"),
         )
         .await;
+        if agy
+            && event == "stop"
+            && can_rearm(&input)
+            && let Ok(Ok(bound)) = result
+            && bound["id"] == id
+            && bound["request_wait"] == true
+            && same_host(&bound, crate::processes::host_identity(provider).as_ref())
+        {
+            println!(
+                "{}",
+                json!({"decision":"continue","reason":wait_instruction(&id)})
+            );
+            return Ok(());
+        }
         println!("{{}}");
         return Ok(());
     }
@@ -123,7 +149,7 @@ pub async fn run(home: &Path, provider: &str, event: &str, start: bool) -> Resul
         .and_then(|b| b["workspace"].as_str())
         .unwrap_or(cwd);
     let activity = if event == "start" { "idle" } else { "working" };
-    let (pid, token) = host.unzip();
+    let (pid, token) = host.as_ref().map(|(pid, start)| (*pid, start)).unzip();
     let joined = rpc(
         home,
         json!({"op":"join","provider":provider,"session":session,
@@ -155,6 +181,12 @@ pub async fn run(home: &Path, provider: &str, event: &str, start: bool) -> Resul
     if pending {
         text.push(' ');
         text.push_str(&notification(&id));
+    }
+    if agy && joined["request_wait"] == true && same_host(&joined, host.as_ref()) {
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str(&wait_instruction(&id));
     }
     let output = if text.is_empty() {
         json!({})
@@ -215,6 +247,25 @@ pub async fn monitor(home: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wait_stop_only_continues_a_normal_first_idle_stop() {
+        let normal =
+            json!({"fullyIdle":true,"continuationActive":false,"terminationReason":"NO_TOOL_CALL"});
+        assert!(can_rearm(&normal));
+        for (key, value) in [
+            ("fullyIdle", json!(false)),
+            ("continuationActive", json!(true)),
+            ("terminationReason", json!("USER_CANCELED")),
+            ("terminationReason", json!("ERROR")),
+        ] {
+            let mut input = normal.clone();
+            input[key] = value;
+            assert!(!can_rearm(&input));
+            input.as_object_mut().unwrap().remove(key);
+            assert!(!can_rearm(&input));
+        }
+    }
 
     #[test]
     fn passive_notification_checks_delegation_before_reply() {

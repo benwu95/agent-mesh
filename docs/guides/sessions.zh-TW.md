@@ -180,6 +180,19 @@ agent-mesh send --repo api --provider codex codex-SESSION 'Please confirm the pa
 
 若要留在原生對話，沿用 `notify` 或選擇 `passive`。`autonomous` 和自訂指令可能另外啟動會計費的 turn。個別 provider 設定優先，詳見[設定參考](../reference/configuration.zh-TW.md)。
 
+### 原生 agy 的背景等待
+
+若要在閒置時喚醒原對話，先確認 host 的 PATH 包含 `agent-mesh`，將以下設定加入 `config.toml` 並重新啟動 daemon。請在原生 terminal 執行，讓 Hook 和背景指令有可驗證的共同 agy 祖先行程。若共用伺服器讓程式無法確認這項關係，請使用 `agy --no-server`。
+
+```toml
+[providers.agy]
+wake = "wait"
+```
+
+沒有等待者時，SessionStart 和 PreInvocation 會提示 agent 在背景執行一次 `agent-mesh wait --as ID`，讓目前這輪對話結束。只有需要處理的訊息會讓等待結束並印出 inbox 提醒。agent 還要另外讀取 inbox。host 可喚醒原對話，保留上下文和工具權限。對話正常結束且完全閒置時，若沒有等待者，Stop 最多可要求多跑一輪來續掛。喚醒與續掛都可能計費。若需要核准且尚未放行，每次啟動都會提示。請在 agy 互動介面使用 `/permissions` 管理。
+
+用 `list` 或 `inspect ID` 查看 `waiting`。這個欄位表示最近有行程輪詢，與 `monitor` 和 `wake` 分開顯示。強制結束等待後，狀態最多保留 6 秒。daemon 中斷時，指令會靜默重試。重新啟動後，下一次輪詢會恢復狀態。請一併升級 CLI 和 daemon。host 結束或身分改變時，等待也會結束。
+
 ## 讓能執行 shell 的 agent 在沒有 Plugin 時加入
 
 執行 `agent-mesh skill` 可印出共用 Skill。若已有共用目錄，在 macOS 或 Linux 可從 Agent Mesh 原始碼根目錄執行以下指令建立連結。
