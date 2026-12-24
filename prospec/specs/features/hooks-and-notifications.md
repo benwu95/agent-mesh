@@ -1,7 +1,7 @@
 ---
 feature: hooks-and-notifications
 status: active
-last_updated: 2026-12-21
+last_updated: 2026-12-24
 story_count: 5
 req_count: 15
 ---
@@ -94,8 +94,9 @@ As an operator integrating a CLI or service, I want to bind a trusted wake adapt
 As a recipient, I want notification failure to remain visible separately from message consumption so that I can recover my mail manually.
 
 #### REQ-HOOKS-AND-NOTIFICATIONS-014: Wake claims
+An active wake is scheduled and claimed only for work that asks its recipient to act.
 
-- WHEN scheduling or claiming an active wake, THEN the daemon requires an active local binding with wake enabled and a pending unread send, discuss or delegate at both checks. It allows one job per identity, rechecks the binding at claim and coalesces notices without marking messages read. Replies and broadcasts alone cannot authorize either step, even after cancellation. Passive hooks and inbox access remain available. A recipient that went inactive before claim keeps its pending mail.
+- WHEN scheduling or claiming an active wake, THEN the daemon requires an active local binding with wake enabled and a pending unread send, discuss, delegate or question at both checks. It allows one job per identity, rechecks the binding at claim and coalesces notices without marking messages read. Replies and broadcasts alone cannot authorize either step, even after cancellation, and neither can a question that was answered, withdrawn or closed with its assignment under REQ-TASK-DELEGATION-025 and REQ-TASK-DELEGATION-026. Passive hooks and inbox access remain available. A recipient that went inactive before claim keeps its pending mail.
 
 #### REQ-HOOKS-AND-NOTIFICATIONS-015: Recovery after a failed wake
 
@@ -125,6 +126,7 @@ _(None)_
 
 | Date | Change | Impact | Stories/REQs |
 |------|--------|--------|-------------|
+| 2026-12-24 | add-assignment-questions | MODIFIED REQ-HOOKS-AND-NOTIFICATIONS-014 | REQ-HOOKS-AND-NOTIFICATIONS-014 |
 | 2026-12-21 | preserve-claude-workspace | MODIFIED REQ-HOOKS-AND-NOTIFICATIONS-003 | REQ-HOOKS-AND-NOTIFICATIONS-003 |
 | 2026-12-20 | fix-delivery-and-upgrade-guards | MODIFIED REQ-HOOKS-AND-NOTIFICATIONS-014 | REQ-HOOKS-AND-NOTIFICATIONS-014 |
 | 2026-12-20 | hooks-and-notifications | Created from archive | REQ-HOOKS-AND-NOTIFICATIONS-001, REQ-HOOKS-AND-NOTIFICATIONS-002, REQ-HOOKS-AND-NOTIFICATIONS-003, REQ-HOOKS-AND-NOTIFICATIONS-004, REQ-HOOKS-AND-NOTIFICATIONS-005, REQ-HOOKS-AND-NOTIFICATIONS-006, REQ-HOOKS-AND-NOTIFICATIONS-007, REQ-HOOKS-AND-NOTIFICATIONS-008, REQ-HOOKS-AND-NOTIFICATIONS-009, REQ-HOOKS-AND-NOTIFICATIONS-010, REQ-HOOKS-AND-NOTIFICATIONS-011, REQ-HOOKS-AND-NOTIFICATIONS-012, REQ-HOOKS-AND-NOTIFICATIONS-013, REQ-HOOKS-AND-NOTIFICATIONS-014, REQ-HOOKS-AND-NOTIFICATIONS-015 |
