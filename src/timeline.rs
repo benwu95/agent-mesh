@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use uuid::Uuid;
 
-const CONFLICT: &str = "event ID already used for a different request";
+pub(crate) const CONFLICT: &str = "event ID already used for a different request";
 const UNKNOWN: &str = "unknown timeline";
 pub const SUPERVISOR: &str = "@supervisor";
 const EVENTS_PAGE: &str =
@@ -16,8 +16,10 @@ const EVENTS_PAGE: &str =
             'author',e.author_id,
             'author_type',iif(e.author_id='@supervisor','supervisor','session'),
             'kind',e.kind,'reply_to',e.parent_event_id,'task_id',e.task_id,
-            'assignee',e.assignee_id,'state',t.state,'created',e.created),e.payload)
+            'assignee',e.assignee_id,'state',t.state,'question_state',q.state,
+            'created',e.created),e.payload)
          FROM timeline_events e LEFT JOIN tasks t ON t.id=e.task_id
+         LEFT JOIN questions q ON q.id=e.event_id AND e.kind='question'
          WHERE e.timeline_id=?1 AND e.origin_id=(SELECT id FROM timeline_origin)
          AND e.origin_seq>max(?2,ifnull((SELECT f.origin_seq-1 FROM timeline_events f
              WHERE f.timeline_id=?1 AND f.origin_id=(SELECT id FROM timeline_origin)
@@ -470,10 +472,43 @@ pub fn answer(
         ..Event::new(kind, &id)
     }
     .append(c, &timeline, me)?;
+    link(c, message, &timeline, &id)
+}
+
+pub(crate) fn link(c: &Connection, message: &str, timeline: &str, event: &str) -> Result<()> {
     c.execute(
         "INSERT INTO timeline_messages(message_id,timeline_id,event_id) VALUES(?,?,?)",
-        params![message, timeline, id],
+        params![message, timeline, event],
     )?;
+    Ok(())
+}
+
+pub(crate) fn assignment(c: &Connection, task: &str) -> Result<Option<(String, String)>> {
+    Ok(c.query_row(
+        "SELECT timeline_id,event_id FROM timeline_events WHERE task_id=? AND kind='assignment'",
+        [task],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+    .optional()?)
+}
+
+// A question step is recorded when it is stored, like an answer, so no membership is checked.
+// It carries no task ID: a review of it must not count for the assignment in the work list.
+pub(crate) fn question_event(
+    c: &Connection,
+    timeline: &str,
+    kind: &str,
+    id: &str,
+    author: &str,
+    parent: &str,
+    payload: Value,
+) -> Result<()> {
+    Event {
+        payload,
+        parent: Some(parent),
+        ..Event::new(kind, id)
+    }
+    .append(c, timeline, author)?;
     Ok(())
 }
 
@@ -576,9 +611,12 @@ pub fn guard(r: &Value) -> Result<()> {
                     | "timeline-add"
                     | "repo-timeline-add"
                     | "timeline-remove"
+                    | "question-answer"
+                    | "question-show"
+                    | "question-list"
             )
         ),
-        "the supervisor acts only on shared tasks"
+        "the supervisor acts only on shared tasks and questions"
     );
     Ok(())
 }
@@ -588,22 +626,25 @@ pub fn passive(c: &Connection, op: &str, r: &Value) -> Result<Option<Value>> {
     if !matches!(op, "timeline-read" | "timeline-list" | "timeline-work") {
         return Ok(None);
     }
-    let me = if r["supervisor"] == true {
-        SUPERVISOR
-    } else {
-        let me = field(r, "agent").context("set AGENT_ID or --as to a registered local session")?;
-        ensure!(
-            mailbox(c, me)?["provider"] != "remote",
-            "remote identities cannot act locally"
-        );
-        me
-    };
+    let me = reader(c, r)?;
     match op {
         "timeline-read" => read(c, me, r),
         "timeline-work" => work(c, me, r),
         _ => list(c, me, r),
     }
     .map(Some)
+}
+
+pub(crate) fn reader<'a>(c: &Connection, r: &'a Value) -> Result<&'a str> {
+    if r["supervisor"] == true {
+        return Ok(SUPERVISOR);
+    }
+    let me = field(r, "agent").context("set AGENT_ID or --as to a registered local session")?;
+    ensure!(
+        mailbox(c, me)?["provider"] != "remote",
+        "remote identities cannot act locally"
+    );
+    Ok(me)
 }
 
 // No snapshot is needed: a task is never deleted, so one opened later has a higher row ID
@@ -655,14 +696,14 @@ fn work(c: &Connection, me: &str, r: &Value) -> Result<Value> {
     Ok(list)
 }
 
-fn limit(r: &Value, default: i64) -> Result<i64> {
+pub(crate) fn limit(r: &Value, default: i64) -> Result<i64> {
     let limit = r["limit"].as_i64().unwrap_or(default);
     ensure!((1..=100).contains(&limit), "limit must be 1..100");
     Ok(limit)
 }
 
 // A token opens only under the scope it was sealed with, so each command names itself there.
-fn seal(scope: &Value, numbers: &[i64]) -> String {
+pub(crate) fn seal(scope: &Value, numbers: &[i64]) -> String {
     let signed: Vec<Value> = (scope.as_array().into_iter().flatten().cloned())
         .chain(numbers.iter().map(|n| json!(n)))
         .collect();
@@ -670,7 +711,7 @@ fn seal(scope: &Value, numbers: &[i64]) -> String {
     format!("v1.{}.{}", numbers.join("."), &digest(&json!(signed))[..16])
 }
 
-fn unseal<const N: usize>(page: &str, scope: &Value) -> Option<[i64; N]> {
+pub(crate) fn unseal<const N: usize>(page: &str, scope: &Value) -> Option<[i64; N]> {
     let (numbers, _) = page.strip_prefix("v1.")?.rsplit_once('.')?;
     let numbers: Vec<i64> = (numbers.split('.').map(|n| n.parse().ok())).collect::<Option<_>>()?;
     (seal(scope, &numbers) == page).then_some(numbers.try_into().ok()?)
@@ -730,7 +771,7 @@ fn known(c: &Connection, timeline: &str, event: &str) -> Result<bool> {
     )?)
 }
 
-fn member(c: &Connection, timeline: &str, id: &str) -> Result<Option<i64>> {
+pub(crate) fn member(c: &Connection, timeline: &str, id: &str) -> Result<Option<i64>> {
     Ok(c.query_row(
         "SELECT added_revision FROM timeline_members
          WHERE timeline_id=? AND member_id=? AND removed_revision IS NULL",
@@ -748,7 +789,7 @@ fn join(c: &Connection, timeline: &str, id: &str, revision: i64) -> Result<()> {
     Ok(())
 }
 
-fn event_id(raw: &str) -> Result<String> {
+pub(crate) fn event_id(raw: &str) -> Result<String> {
     Ok(Uuid::parse_str(raw)
         .context("event ID must be a UUID")?
         .to_string())
@@ -780,7 +821,7 @@ fn reviewed(r: &Value) -> Result<BTreeSet<String>> {
     ids.iter().map(|id| event_id(id)).collect()
 }
 
-fn digest(value: &Value) -> String {
+pub(crate) fn digest(value: &Value) -> String {
     format!("{:x}", Sha256::digest(value.to_string()))
 }
 
@@ -900,7 +941,7 @@ mod tests {
 
     #[test]
     fn the_supervisor_is_guarded_on_every_operation() {
-        const SHARED: [&str; 9] = [
+        const SHARED: [&str; 12] = [
             "timeline-list",
             "timeline-read",
             "timeline-work",
@@ -910,8 +951,11 @@ mod tests {
             "timeline-add",
             "repo-timeline-add",
             "timeline-remove",
+            "question-answer",
+            "question-show",
+            "question-list",
         ];
-        const OTHER: [&str; 45] = [
+        const OTHER: [&str; 47] = [
             "join",
             "register",
             "runtime-start",
@@ -957,6 +1001,8 @@ mod tests {
             "tasks",
             "status",
             "cancel",
+            "question-ask",
+            "question-withdraw",
         ];
         for op in SHARED {
             assert!(guard(&json!({"op":op,"supervisor":true})).is_ok(), "{op}");
@@ -985,6 +1031,8 @@ mod tests {
             }
         }
         assert!(guard(&json!({"op":"send","agent":"alice","audience":"x"})).is_ok());
+        let asked = json!({"op":"question-ask","agent":"alice","respondent":SUPERVISOR});
+        assert!(guard(&asked).is_ok());
     }
 
     #[test]
@@ -1022,7 +1070,7 @@ mod tests {
         ] {
             assert_eq!(
                 mesh.fails(SUPERVISOR, op, request),
-                "the supervisor acts only on shared tasks",
+                "the supervisor acts only on shared tasks and questions",
                 "{op}"
             );
         }
@@ -2356,6 +2404,8 @@ mod tests {
         assert!(page.contains("origin_seq>? AND origin_seq<?"), "{page}");
         assert!(!page.contains("TEMP B-TREE"), "{page}");
         assert!(page.contains("timeline_revision"), "{page}");
+        let question = "SEARCH q USING INDEX sqlite_autoindex_questions_1 (id=?)";
+        assert!(page.contains(question), "{page}");
         let open = plan(OPEN_ASSIGNMENT);
         assert!(!open.contains("(timeline_id=?)"), "{open}");
         assert!(!open.contains("SCAN t"), "{open}");
@@ -2769,5 +2819,79 @@ mod tests {
         assert!(page("carol", timeline, 2, &token).is_err());
         change("timeline-add");
         assert!(page("carol", timeline, 2, &token).is_err());
+    }
+
+    #[test]
+    fn a_question_event_links_to_its_parent_without_a_task() {
+        let mesh = Mesh::new();
+        let opened = mesh.open();
+        let timeline = string(&opened, "timeline_id");
+        let assigned = string(&opened, "event_id");
+        let found = assignment(&mesh.sql, &string(&opened, "id")).unwrap();
+        assert_eq!(found, Some((timeline.clone(), assigned.clone())));
+        assert_eq!(assignment(&mesh.sql, &timeline).unwrap(), None);
+        let work = || mesh.ok("alice", "timeline-work", json!({"timeline":timeline}));
+        let before = (work(), mesh.links());
+
+        let (question, answered) = (uuid(), uuid());
+        let asked = json!({"text":"which port?","to":"alice"});
+        question_event(
+            &mesh.sql, &timeline, "question", &question, "bob", &assigned, asked,
+        )
+        .unwrap();
+        // dave is outside the audience: a step is recorded for whoever stored it.
+        let told = json!({"text":"8080","to":"bob","reply_id":"reply-1"});
+        question_event(
+            &mesh.sql,
+            &timeline,
+            "question-answered",
+            &answered,
+            "dave",
+            &question,
+            told,
+        )
+        .unwrap();
+        link(&mesh.sql, "reply-1", &timeline, &answered).unwrap();
+
+        let events = mesh.read("alice", &json!(timeline))["events"].clone();
+        let [.., asked, told] = events.as_array().unwrap().as_slice() else {
+            panic!("{events}");
+        };
+        assert_eq!(asked["kind"], "question");
+        assert_eq!(asked["event_id"], question);
+        assert_eq!(asked["author"], "bob");
+        assert_eq!(asked["reply_to"], assigned);
+        assert_eq!(asked["text"], "which port?");
+        assert_eq!(asked["to"], "alice");
+        assert_eq!(told["kind"], "question-answered");
+        assert_eq!(told["author"], "dave");
+        assert_eq!(told["reply_to"], question);
+        assert_eq!(told["reply_id"], "reply-1");
+        for event in [asked, told] {
+            assert!(event["task_id"].is_null() && event["assignee"].is_null());
+        }
+        let mut links = before.1;
+        links.push(("reply-1".into(), answered.clone()));
+        links.sort();
+        assert_eq!(mesh.links(), links);
+        assert_eq!(work(), before.0);
+
+        let again = question_event(
+            &mesh.sql,
+            &timeline,
+            "question",
+            &question,
+            "carol",
+            &assigned,
+            json!({}),
+        );
+        assert_eq!(again.unwrap_err().to_string(), CONFLICT);
+        assert_eq!(
+            reader(&mesh.sql, &json!({"supervisor":true})).unwrap(),
+            SUPERVISOR
+        );
+        assert_eq!(reader(&mesh.sql, &json!({"agent":"bob"})).unwrap(), "bob");
+        assert!(reader(&mesh.sql, &json!({"agent":"nobody"})).is_err());
+        assert!(reader(&mesh.sql, &json!({})).is_err());
     }
 }

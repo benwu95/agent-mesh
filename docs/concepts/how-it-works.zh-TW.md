@@ -35,7 +35,7 @@ flowchart LR
 
 1. **確認 checkout。** 使用 `--repo api` 時，Mesh 先找出唯一的 Git worktree，再依 provider 或 session ID 篩選。結果不明確時就會停止投遞。後來在同一目錄開啟的終端機無法接手既有討論。
 2. **儲存請求。** 本機 `delegate` 會建立未讀訊息和狀態為 `submitted` 的任務，兩者共用同一個 ID。請保留這個 ID。離線收件人若符合留言條件，`delivery=queued` 代表訊息已儲存。
-3. **依條件通知。** daemon 執行喚醒前會再次確認是否有待通知且未讀的 `send`、`discuss` 或 `delegate`。只有回覆或廣播時不會主動喚醒。一次通知可以涵蓋多則訊息，通知不含訊息本文。
+3. **依條件通知。** daemon 執行喚醒前會再次確認是否有待通知且未讀的 `send`、`discuss`、`delegate` 或 `question`。只有回覆或廣播時不會主動喚醒。一次通知可以涵蓋多則訊息，通知不含訊息本文。
 4. **讀取並完成。** 用 `inbox` 讀取後，本機任務會從 `submitted` 變成 `working`。用 `inbox --peek` 預覽則維持原狀。收件人用 `reply` 完成任務後，寄件人可以執行 `status ID` 或讀取對應的回覆。
 
 即使喚醒失敗，未讀訊息仍會保留。用 `agent-mesh inspect ID` 檢查 `wake_error`，再從收件人的 inbox 讀取訊息。取消任務後，遲到的回覆無法將它改為已完成，但已執行的外部操作仍可能產生影響。

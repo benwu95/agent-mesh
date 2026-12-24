@@ -35,7 +35,7 @@ Local CLI calls use a Unix socket or a Windows named pipe. Two agents sharing a 
 
 1. **Resolve the checkout.** With `--repo api`, Mesh first identifies a single Git worktree. It then filters by provider or session ID. Ambiguity stops delivery. A new terminal cannot take over an existing discussion by matching the same directory.
 2. **Store the request.** A local `delegate` creates an unread message and a `submitted` task with the same ID. Save this ID. For an eligible offline recipient, `delivery=queued` confirms storage only.
-3. **Notify if eligible.** The daemon rechecks for pending unread `send`, `discuss` or `delegate` work before claiming a wake. A reply or broadcast alone cannot trigger it. One notice can cover multiple messages. The notice omits the message body.
+3. **Notify if eligible.** The daemon rechecks for pending unread `send`, `discuss`, `delegate` or `question` work before claiming a wake. A reply or broadcast alone cannot trigger it. One notice can cover multiple messages. The notice omits the message body.
 4. **Read and finish.** Reading with `inbox` moves a submitted local task to `working`. Previewing with `inbox --peek` leaves it unchanged. A `reply` completes the task. The sender checks `status ID` or reads the linked reply.
 
 A wake can fail while the message remains unread. Check `agent-mesh inspect ID` for `wake_error` and use the recipient’s inbox to recover. Cancellation prevents a late reply from completing a task. External actions already performed may still have effects.

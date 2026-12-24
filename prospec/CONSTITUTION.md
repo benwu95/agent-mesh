@@ -54,7 +54,7 @@ Agents exchange questions, discussions and tasks while retaining their own workt
 
 ### [MUST] User control over execution
 
-**Description**: Keep native launch available. Require opt-in for managed execution and autonomous wake. Announce `agent-mesh start` readiness only after adapter setup. Serialize managed turns in one workspace and conversation. Never auto-approve permissions or trigger turns on replies or broadcasts.
+**Description**: Keep native launch available. Require opt-in for managed execution and autonomous wake. Announce `agent-mesh start` readiness only after adapter setup. Serialize managed turns in one workspace and conversation. Never auto-approve permissions. Never start an active wake or a managed turn on a reply or broadcast alone. Passive reminders may announce them.
 
 **Rationale**: Model turns can incur charges and invoke tools.
 

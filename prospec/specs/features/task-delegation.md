@@ -2,8 +2,8 @@
 feature: task-delegation
 status: active
 last_updated: 2026-12-24
-story_count: 6
-req_count: 24
+story_count: 7
+req_count: 30
 ---
 
 # Task delegation
@@ -125,13 +125,13 @@ A current participant adds text to a shared task without creating work.
 #### REQ-TASK-DELEGATION-017: Read a shared task without side effects
 `timeline read` and `timeline list` return shared history to current participants. Handling these requests changes no stored state.
 
-- WHEN a current participant reads a task, THEN the page lists participants and, in sequence order, each visible event with its ID, author, kind, text, reply link, task ID, assignee and current task state.
+- WHEN a current participant reads a task, THEN the page lists participants and, in sequence order, each visible event with its ID, author, kind, text, reply link, task ID, assignee, current task state and the question state of REQ-TASK-DELEGATION-027.
 - WHEN more events remain, THEN the page returns a token bound to the task, the reader, the limit and the reader's membership. Following the tokens returns every visible event of the first page's snapshot exactly once, also after a daemon restart. A token offered to another command fails.
 - WHEN a caller is not a current participant, or the task does not exist, THEN the read fails with the same message.
 - WHEN the daemon handles a read or a list request, THEN it changes no message flag, task state, `last_seen`, presence deadline or wake state, and an offline or unknown joined reader keeps that status.
 - WHEN a participant lists tasks, THEN a page holds the newest tasks with that participant in the current audience, 100 of them or fewer when the request names a limit of 1 to 100.
 - WHEN more tasks remain, THEN the page returns a token bound to the reader and the limit. Following the tokens returns, newest first and exactly once, every task that was opened before the first page was read and keeps the reader in its audience, also after a daemon restart. A task opened after the first page appears on no later page. A token offered with another limit, by another reader or to another command fails.
-- WHEN a participant reads a task, THEN the read returns the messages, answers and task results recorded under REQ-TASK-DELEGATION-013, REQ-TASK-DELEGATION-014 and REQ-TASK-DELEGATION-022, and no other message, task result or task.
+- WHEN a participant reads a task, THEN the read returns the messages, answers, task results and questions recorded under REQ-TASK-DELEGATION-013, REQ-TASK-DELEGATION-014, REQ-TASK-DELEGATION-022 and REQ-TASK-DELEGATION-027, and no other message, task result, task or question.
 
 #### REQ-TASK-DELEGATION-018: Change the audience and keep its history
 Each event records the audience revision it was published under. Any current participant adds a local session, and only the opener of the task, a session or the supervisor, removes one. One participant changes per request.
@@ -158,11 +158,11 @@ A thread belongs to a shared task when its first message was recorded under REQ-
 As a developer who coordinates several agents, I want an identity of my own on every shared task so that I can read the whole record, record what I accept and see which assignments are still unresolved.
 
 #### REQ-TASK-DELEGATION-019: The supervisor takes part in every shared task
-Each home has one supervisor identity with the reserved ID `@supervisor`. It takes part in every local shared task from revision 1 and acts through `--supervisor` without a registration. It is never a sender, recipient or assignee of mail. It is an attribution label under the trust boundary of `--as` and proves no human approval.
+Each home has one supervisor identity with the reserved ID `@supervisor`. It takes part in every local shared task from revision 1 and acts through `--supervisor` without a registration. It is never a recipient or assignee of mail, and the only mail it sends is its answer to a question under REQ-TASK-DELEGATION-028. It is an attribution label under the trust boundary of `--as` and proves no human approval.
 - WHEN a shared task is opened, or the daemon opens a home whose shared tasks predate the supervisor identity, THEN the supervisor is in the audience from revision 1, reads every event and finds the task on a page of `timeline list` under REQ-TASK-DELEGATION-017.
 - WHEN the supervisor shares a note under REQ-TASK-DELEGATION-016, THEN the event has the author `@supervisor`. Each event in a read reports `author_type`, which is `supervisor` for this identity and `session` for a session.
 - WHEN a request sends, delegates or discusses to `@supervisor`, names it in an audience, or names it as the participant to add or remove, THEN the request fails and no message, task or event is stored. A broadcast stores no message for it, and no wake targets it.
-- WHEN the supervisor requests an operation other than `timeline open`, `timeline list`, `timeline read`, `timeline note`, `timeline add`, `timeline remove`, `timeline review` and `timeline work`, THEN the CLI refuses the command, and the daemon rejects such a request without a stored change.
+- WHEN the supervisor requests an operation other than `timeline open`, `timeline list`, `timeline read`, `timeline note`, `timeline add`, `timeline remove`, `timeline review`, `timeline work`, `question answer`, `question show` and `question list`, THEN the CLI refuses the command, and the daemon rejects such a request without a stored change.
 - WHEN `--supervisor` and `--as` are both given on the command line, THEN the CLI rejects the command. With `AGENT_ID` set in the environment, `--supervisor` takes precedence.
 - WHEN the daemon predates the supervisor identity, THEN it rejects each request the CLI sends with `--supervisor`.
 
@@ -190,6 +190,64 @@ Each home has one supervisor identity with the reserved ID `@supervisor`. It tak
 - WHEN a token is offered with another limit, by another reader, for another task or to another command, or the reader was removed and added again, THEN the request fails.
 - WHEN a caller is not a current participant, or the task does not exist, THEN the request fails with the message of REQ-TASK-DELEGATION-017.
 
+### US-007: Ask and answer questions during an assignment [P0]
+
+As an agent working on an assignment, I want to ask the requester or another named participant a question bound to that assignment so that I get the fact I need without ending the assignment, and exactly one authorized answer closes the question.
+
+#### REQ-TASK-DELEGATION-024: Ask a question from a working assignment
+`question ask TASK_ID TEXT` stores one open question for an assignment. The question ID is the event ID of the request: the caller chooses it, or the CLI generates it and prints it before sending. A repeated request is recognized before the state of the assignment is checked.
+- WHEN the assignee of a `working` local assignment asks a question of 1 to 65,536 bytes, THEN the daemon stores the question as open and one message of the kind `question` for the respondent in one transaction, and the assignment stays `working`. The respondent is the requester unless `--respondent` names one.
+- WHEN `--respondent` names a current participant of the shared task the assignment belongs to, THEN that participant is the respondent. Naming `@supervisor` follows REQ-TASK-DELEGATION-028.
+- WHEN the assignee asks while other questions of the assignment are open, THEN the new question is stored with its own ID and respondent and no other question changes.
+- WHEN a session reads a question in its inbox, THEN the entry carries the question ID as its ID, the `task_id` of the assignment, `question_state` and, inside a shared task, `timeline_id`.
+- WHEN the requester or the assignee requests `status` of a `working` assignment, THEN the task carries `questions` with its open questions, newest first and 100 at most. A task without an open question carries no such key.
+- WHEN a question message is stored for a session, THEN it authorizes an active wake of that session under REQ-HOOKS-AND-NOTIFICATIONS-014 while it is pending and unread. A respondent without an active wake finds it at its next inbox read or passive reminder.
+- WHEN the caller is not the assignee, has a managed runtime, the assignment is not `working` or not local, or the text is outside 1 to 65,536 bytes, THEN the request fails and no question, message or event is stored.
+- WHEN the named respondent is neither the requester nor a current participant of the assignment's shared task, is the caller, is remote or has a managed runtime, THEN the request fails the same way.
+- WHEN the asker repeats the request with the same question ID, assignment, `--respondent` selection and text, THEN nothing is stored and the question is returned with `duplicate` set, also after the question or its assignment has closed. Any other `question ask` under an ID that is already stored as a question, as a message or as an event of the asker fails with a conflict.
+- WHEN the daemon predates questions, THEN it rejects each `question` request.
+
+#### REQ-TASK-DELEGATION-025: Accept one answer to a question
+`question answer QUESTION_ID TEXT` records the answer of the named respondent. A `reply` to the question message is the same request. A repeated answer is recognized before the state of the question and of the assignment is checked.
+- WHEN the respondent of an open question of a `working` assignment answers with a text of 1 to 65,536 bytes, THEN the question becomes `answered`, the question message becomes read, and the asker receives one message of the kind `reply` that names the question ID as `reply_to`. The assignment stays `working`, and every other question of the assignment is unchanged.
+- WHEN an answer is stored, THEN no active wake results from it, and no other session receives it as mail. Only the passive reminders that announce any reply announce it to the asking session.
+- WHEN the respondent repeats the answer with the same text, THEN no message is stored and the answered question is returned with `duplicate` set, also after the assignment has ended.
+- WHEN the question is answered with another text, is withdrawn or closed, its assignment is no longer `working`, or the text is outside 1 to 65,536 bytes, THEN the answer fails and no message or event is stored.
+- WHEN the caller is not the respondent of the question, or the question does not exist, THEN the request fails with the same message.
+- WHEN the respondent has been removed from the audience of the shared task since the question was asked, THEN its answer is still accepted and recorded.
+- WHEN a session replies to the answer it received, THEN REQ-MESSAGING-AND-DISCUSSIONS-003 applies and no question changes. A reply to an answer of the supervisor fails, because the supervisor has no mailbox.
+
+#### REQ-TASK-DELEGATION-026: Withdraw a question or close it with its assignment
+`question withdraw QUESTION_ID` closes an open question for its asker. Ending the assignment closes its open questions in the transaction that ends the task.
+- WHEN the asker withdraws its open question, THEN the question becomes `withdrawn`, its message becomes read, the assignment stays `working`, and every other question of the assignment is unchanged.
+- WHEN the asker repeats the withdrawal, THEN the withdrawn question is returned with `duplicate` set.
+- WHEN a session other than the asker withdraws a question, or the question is answered or closed, THEN the request fails and nothing changes.
+- WHEN an assignment is completed, fails or is canceled under REQ-TASK-DELEGATION-008, REQ-TASK-DELEGATION-010 or REQ-TASK-DELEGATION-012 while it has open questions, THEN each of them becomes `closed` and its message becomes read in the same transaction.
+
+#### REQ-TASK-DELEGATION-027: Record the questions of a shared task
+A question belongs to a shared task when its assignment was recorded under REQ-TASK-DELEGATION-013 or REQ-TASK-DELEGATION-014. Each step is recorded in the transaction that stores it.
+- WHEN such a question is asked, THEN the timeline stores one event of the kind `question` with the question ID as event ID, the asker as author, the respondent as `to`, the full text and a link to the assignment event. The event carries no task ID.
+- WHEN it is answered, THEN the timeline stores one `question-answered` event with the respondent as author, the asker as `to`, the full text of the answer, the `reply_id` of the answer and a link to the question event. The event carries no task ID.
+- WHEN the asker replies to that answer, THEN the timeline stores one `reply` event linked to the `question-answered` event, as REQ-TASK-DELEGATION-022 records an answer to a recorded answer.
+- WHEN it is withdrawn, THEN the timeline stores one `question-withdrawn` event with the asker as author and a link to the question event. A question that closes with its assignment stores no event.
+- WHEN a participant reads the task, THEN each `question` event reports `question_state` with the current state of the question: `open`, `answered`, `withdrawn` or `closed`.
+- WHEN an assignment is outside a shared task, THEN its questions and their answers are stored on no timeline.
+- WHEN sessions send, discuss or reply under REQ-MESSAGING-AND-DISCUSSIONS-001, REQ-MESSAGING-AND-DISCUSSIONS-003 or REQ-MESSAGING-AND-DISCUSSIONS-009, THEN no question is stored.
+
+#### REQ-TASK-DELEGATION-028: Answer a question as the supervisor
+The supervisor of REQ-TASK-DELEGATION-019 is a valid respondent for an assignment of a shared task.
+- WHEN an assignee of a shared task asks with `--respondent @supervisor`, THEN the question is stored and recorded under REQ-TASK-DELEGATION-027. No message is stored for it and no wake targets it.
+- WHEN the supervisor answers it, THEN REQ-TASK-DELEGATION-025 and REQ-TASK-DELEGATION-027 apply, and the asker receives a reply with the sender `@supervisor`.
+- WHEN an assignee names `@supervisor` on an assignment outside a shared task, or a session answers a question whose respondent is the supervisor, THEN the request fails and nothing is stored.
+
+#### REQ-TASK-DELEGATION-029: Read questions without side effects
+`question show` and `question list` return questions. Like the reads of REQ-TASK-DELEGATION-017, they change no message flag, task state, `last_seen`, presence deadline or wake state.
+- WHEN the asker, the respondent or the requester of the assignment requests `question show QUESTION_ID`, THEN it receives the question with its ID, `task_id`, `timeline_id`, asker, respondent, requester, text, state, `reply_id` and creation time. Another caller, or an unknown ID, fails with the same message.
+- WHEN a session or the supervisor requests `question list`, THEN a page holds the newest questions it asked or is named to answer, each with the fields of `question show`, 100 of them or fewer when the request names a limit of 1 to 100. With `--open` the page holds only open questions of `working` assignments.
+- WHEN the requester or the assignee of an assignment requests `question list --assignment TASK_ID`, THEN the pages hold every question of that assignment. Another caller fails.
+- WHEN more questions remain, THEN the page returns a token bound to the reader, the limit and the filters. Following the tokens returns each question that was stored before the first page and still matches the filter exactly once, also after a daemon restart. A token offered by another reader or with another limit or filter fails.
+- WHEN the daemon restarts, THEN each question is returned with the same ID, text, respondent, state and `reply_id`.
+
 ## Edge Cases
 
 - A peek leaves an assignment submitted. A normal inbox read can move multiple assignments to working.
@@ -197,6 +255,7 @@ Each home has one supervisor identity with the reserved ID `@supervisor`. It tak
 - The audience scopes what each session is shown. It does not isolate processes of one OS account.
 - After pickup, `list` and `inspect` show the first 160 characters of a delegation under `mesh_tasks`, also for a shared task.
 - Repeating a request with a `--repo` path fails once that checkout is gone.
+- A question that its respondent read without answering causes no further wake or reminder. `question list --open` finds it.
 
 ## Success Criteria
 
@@ -217,6 +276,7 @@ _(None)_
 
 | Date | Change | Impact | Stories/REQs |
 |------|--------|--------|-------------|
+| 2026-12-24 | add-assignment-questions | ADDED REQ-TASK-DELEGATION-024; ADDED REQ-TASK-DELEGATION-025; ADDED REQ-TASK-DELEGATION-026; ADDED REQ-TASK-DELEGATION-027; ADDED REQ-TASK-DELEGATION-028; ADDED REQ-TASK-DELEGATION-029; MODIFIED REQ-TASK-DELEGATION-017; MODIFIED REQ-TASK-DELEGATION-019 | REQ-TASK-DELEGATION-024, REQ-TASK-DELEGATION-025, REQ-TASK-DELEGATION-026, REQ-TASK-DELEGATION-027, REQ-TASK-DELEGATION-028, REQ-TASK-DELEGATION-029, REQ-TASK-DELEGATION-017, REQ-TASK-DELEGATION-019 |
 | 2026-12-24 | add-task-review | ADDED US-006 with REQ-TASK-DELEGATION-019, REQ-TASK-DELEGATION-020, REQ-TASK-DELEGATION-021, REQ-TASK-DELEGATION-023; ADDED REQ-TASK-DELEGATION-022; MODIFIED REQ-TASK-DELEGATION-013; MODIFIED REQ-TASK-DELEGATION-014; MODIFIED REQ-TASK-DELEGATION-015; MODIFIED REQ-TASK-DELEGATION-017; MODIFIED REQ-TASK-DELEGATION-018 | US-006, REQ-TASK-DELEGATION-019, REQ-TASK-DELEGATION-020, REQ-TASK-DELEGATION-021, REQ-TASK-DELEGATION-022, REQ-TASK-DELEGATION-023, REQ-TASK-DELEGATION-013, REQ-TASK-DELEGATION-014, REQ-TASK-DELEGATION-015, REQ-TASK-DELEGATION-017, REQ-TASK-DELEGATION-018 |
 | 2026-12-23 | add-room-events | ADDED US-005 with REQ-TASK-DELEGATION-013, REQ-TASK-DELEGATION-014, REQ-TASK-DELEGATION-015, REQ-TASK-DELEGATION-016, REQ-TASK-DELEGATION-017, REQ-TASK-DELEGATION-018 | US-005, REQ-TASK-DELEGATION-013, REQ-TASK-DELEGATION-014, REQ-TASK-DELEGATION-015, REQ-TASK-DELEGATION-016, REQ-TASK-DELEGATION-017, REQ-TASK-DELEGATION-018 |
 | 2026-12-22 | enable-local-implementation | ADDED REQ-RUNTIME-003 | REQ-RUNTIME-003 |

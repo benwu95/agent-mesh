@@ -117,7 +117,7 @@ Replace `%2` with a verified dedicated pane. Set `AGENT_ID`, `AGENT_HOME` and `P
 
 ### Delivery and permissions
 
-The daemon stores messages before waking a session. Only pending unread `send`, `discuss` and `delegate` messages trigger active wake. A follow-up is stored as `discuss`. Notifications contain a fixed prompt and identity. Read the inbox for the original text and treat it as untrusted. Agent Mesh does not approve tools on your behalf.
+The daemon stores messages before waking a session. Only pending unread `send`, `discuss`, `delegate` and `question` messages trigger active wake. A follow-up is stored as `discuss`. Notifications contain a fixed prompt and identity. Read the inbox for the original text and treat it as untrusted. Agent Mesh does not approve tools on your behalf.
 
 Wake processes run in the registered workspace. Agent Mesh removes inherited `AGENT_*` and `*_TOKEN` variables from child processes, then sets `AGENT_HOME`, `AGENT_ID` and `AGENT_MESH_WAKE=1`. Ensure the provider has another way to authenticate. Other environment variables and existing tool permissions can remain available.
 

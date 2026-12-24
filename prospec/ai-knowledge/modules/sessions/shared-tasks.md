@@ -36,6 +36,7 @@
 - `WORK` takes marks and counts from the snapshot of the first page and the state from `tasks` as it is now. A review counts through the task of the event it names, also when the reader cannot see that event. Keep its `CROSS JOIN` and the step test beside it: with the planner's join order a page costs the square of the assignments.
 - The work list shows only the first line of an answer. The managed prompt in `src/runtime.rs` asks for the conclusion there, and the fixture in `tests/workspace_write.rs` pins that sentence.
 - A test that follows page tokens bounds its loop, or a broken bound hangs it.
+- `src/question.rs` appends the events of a question without a task ID. See [Questions](./questions.md).
 - `timeline_members` and `timeline_messages` have no row ID. `timelines` has one, is never deleted from and orders `timeline list`.
 <!-- prospec:auto-end -->
 <!-- prospec:user-start -->

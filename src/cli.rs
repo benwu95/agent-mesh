@@ -26,7 +26,7 @@ struct Cli {
     /// Local session ID making the request
     #[arg(long = "as", global = true, env = "AGENT_ID")]
     agent: Option<String>,
-    /// Act on shared tasks as the supervisor, the person who directs the sessions
+    /// Act on shared tasks and answer questions as the supervisor, the person who directs the sessions
     #[arg(long, global = true)]
     supervisor: bool,
     /// Never launch a missing daemon
@@ -53,8 +53,18 @@ impl Cli {
             if matches.value_source("agent") == Some(ValueSource::CommandLine) {
                 return refuse("--supervisor cannot be used with --as");
             }
-            if !matches!(cli.command, Command::Timeline(_)) {
-                return refuse("--supervisor acts only on shared tasks. Use it with timeline");
+            let admitted = matches!(
+                cli.command,
+                Command::Timeline(_)
+                    | Command::Question(
+                        Question::Answer { .. } | Question::Show { .. } | Question::List { .. }
+                    )
+            );
+            if !admitted {
+                return refuse(
+                    "--supervisor acts only on shared tasks and questions. \
+                     Use it with timeline, or with question answer, show or list",
+                );
             }
         }
         Ok(cli)
@@ -255,6 +265,9 @@ enum Command {
     /// Follow and update shared tasks
     #[command(subcommand)]
     Timeline(Timeline),
+    /// Ask and answer questions during an assignment
+    #[command(subcommand)]
+    Question(Question),
     /// Show recent tasks
     Tasks,
     /// Inspect a task
@@ -466,6 +479,58 @@ enum Timeline {
 
 #[derive(Subcommand, Serialize)]
 #[serde(tag = "op")]
+enum Question {
+    /// Ask about an assignment you are working on. The requester answers unless you name another
+    #[serde(rename = "question-ask")]
+    Ask {
+        #[arg(value_name = "TASK_ID")]
+        assignment: String,
+        text: String,
+        /// Participant of the shared task who answers. '@supervisor' asks the supervisor
+        #[arg(long, value_name = "ID")]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        respondent: Option<String>,
+        #[command(flatten)]
+        #[serde(flatten)]
+        event: EventId,
+    },
+    /// Answer a question addressed to you. The first answer counts
+    #[serde(rename = "question-answer")]
+    Answer {
+        #[arg(value_name = "QUESTION_ID")]
+        id: String,
+        text: String,
+    },
+    /// Withdraw an open question you asked
+    #[serde(rename = "question-withdraw")]
+    Withdraw {
+        #[arg(value_name = "QUESTION_ID")]
+        id: String,
+    },
+    /// Show a question without changing mail, tasks or presence
+    #[serde(rename = "question-show")]
+    Show {
+        #[arg(value_name = "QUESTION_ID")]
+        id: String,
+    },
+    /// List the questions you asked or are named to answer, newest first
+    #[serde(rename = "question-list")]
+    List {
+        /// Every question of this assignment, for its requester and its assignee
+        #[arg(long, value_name = "TASK_ID")]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        assignment: Option<String>,
+        /// Only open questions of working assignments
+        #[arg(long)]
+        open: bool,
+        #[command(flatten)]
+        #[serde(flatten)]
+        page: Page,
+    },
+}
+
+#[derive(Subcommand, Serialize)]
+#[serde(tag = "op")]
 enum Peer {
     /// Discover a remote agent from its Agent Card URL
     #[serde(rename = "peer-add")]
@@ -485,6 +550,7 @@ fn request(command: &Command, agent: Option<String>, supervisor: bool) -> Result
     let mut data = match command {
         Command::Peer(peer) => serde_json::to_value(peer)?,
         Command::Timeline(timeline) => serde_json::to_value(timeline)?,
+        Command::Question(question) => serde_json::to_value(question)?,
         _ => serde_json::to_value(command)?,
     };
     if let Command::List {
@@ -544,6 +610,7 @@ fn fill_event_id(req: &mut Value) -> Option<String> {
                 | "timeline-review"
                 | "timeline-add"
                 | "timeline-remove"
+                | "question-ask"
         )
     {
         return None;
@@ -659,6 +726,12 @@ fn display(data: &Value) {
             }
         }
         _ => println!("{}", field(data)),
+    }
+}
+
+fn next_page(data: &Value) {
+    if let Some(token) = data["next"].as_str() {
+        println!("Next page  --page {}", clean(token));
     }
 }
 
@@ -926,9 +999,10 @@ pub async fn run() -> Result<()> {
                 Timeline::List { .. } if data.is_object() => display(&data["timelines"]),
                 _ => display(&data),
             }
-            if let Some(token) = data["next"].as_str() {
-                println!("Next page  --page {}", clean(token));
-            }
+            next_page(&data);
+        } else if let Command::Question(Question::List { .. }) = &cli.command {
+            display(&data["questions"]);
+            next_page(&data);
         } else {
             display(&data);
         }
@@ -1094,6 +1168,7 @@ mod tests {
             &["inbox"],
             &["history"],
             &["delegate", "bob", "work"],
+            &["question", "ask", "t", "why"],
             &["tasks"],
             &["status", "t"],
             &["cancel", "t"],
@@ -1109,10 +1184,36 @@ mod tests {
             assert!(read(args).is_ok(), "{args:?}");
             let error = read(&[&["--supervisor"], args].concat()).unwrap_err();
             assert!(
-                error.contains("--supervisor acts only on shared tasks"),
+                error.contains("--supervisor acts only on shared tasks and questions"),
                 "{args:?} {error}"
             );
         }
+        for (args, expected) in [
+            (
+                &["question", "answer", "q", "yes"][..],
+                json!({"op":"question-answer","id":"q","text":"yes"}),
+            ),
+            (
+                &["question", "show", "q"],
+                json!({"op":"question-show","id":"q"}),
+            ),
+            (
+                &["question", "list", "--open"],
+                json!({"op":"question-list","open":true}),
+            ),
+        ] {
+            let mut expected = expected;
+            expected["supervisor"] = json!(true);
+            assert_eq!(read(&[&["--supervisor"], args].concat()).unwrap(), expected);
+        }
+        let error = read(&["--supervisor", "question", "withdraw", "q"]).unwrap_err();
+        assert!(error.contains("question answer, show or list"), "{error}");
+        let flag = command
+            .get_arguments()
+            .find(|flag| flag.get_id() == "supervisor")
+            .unwrap();
+        let help = flag.get_help().unwrap().to_string();
+        assert!(help.contains("answer questions"), "{help}");
     }
 
     #[test]
@@ -1227,6 +1328,98 @@ mod tests {
     }
 
     #[test]
+    fn question_commands_name_the_assignment_and_the_question() {
+        for (args, expected) in [
+            (
+                &["ask", "t", "why"][..],
+                json!({"op":"question-ask","assignment":"t","text":"why"}),
+            ),
+            (
+                &[
+                    "ask",
+                    "t",
+                    "why",
+                    "--respondent",
+                    "@supervisor",
+                    "--event-id",
+                    "e",
+                ],
+                json!({"op":"question-ask","assignment":"t","text":"why",
+                    "respondent":"@supervisor","event_id":"e"}),
+            ),
+            (
+                &["answer", "q", "because"],
+                json!({"op":"question-answer","id":"q","text":"because"}),
+            ),
+            (
+                &["withdraw", "q"],
+                json!({"op":"question-withdraw","id":"q"}),
+            ),
+            (&["show", "q"], json!({"op":"question-show","id":"q"})),
+            (&["list"], json!({"op":"question-list","open":false})),
+            (
+                &[
+                    "list",
+                    "--assignment",
+                    "t",
+                    "--open",
+                    "--limit",
+                    "5",
+                    "--page",
+                    "v1",
+                ],
+                json!({"op":"question-list","assignment":"t","open":true,"limit":5,"page":"v1"}),
+            ),
+        ] {
+            let mut expected = expected;
+            expected["agent"] = json!("alice");
+            assert_eq!(parse(&[&["question"], args].concat()).unwrap(), expected);
+        }
+        for rejected in [
+            &["ask", "t"][..],
+            &["ask", "t", "why", "--share"],
+            &["answer", "q"],
+            &["answer", "q", "because", "--event-id", "e"],
+            &["withdraw"],
+            &["show"],
+            &["list", "t"],
+        ] {
+            assert!(
+                parse(&[&["question"], rejected].concat()).is_none(),
+                "{rejected:?}"
+            );
+        }
+
+        let command = Cli::command();
+        let question = command.find_subcommand("question").unwrap();
+        assert!(question.get_about().is_some());
+        let names: Vec<_> = question.get_subcommands().map(|c| c.get_name()).collect();
+        assert_eq!(names, ["ask", "answer", "withdraw", "show", "list"]);
+        assert!(question.get_subcommands().all(|c| c.get_about().is_some()));
+        let help = |name: &str| {
+            let mut command = question.find_subcommand(name).unwrap().clone();
+            command.render_help().to_string()
+        };
+        for named in [
+            "TASK_ID",
+            "--respondent <ID>",
+            "'@supervisor'",
+            "--event-id <UUID>",
+        ] {
+            assert!(help("ask").contains(named), "{named}");
+        }
+        for named in [
+            "--assignment <TASK_ID>",
+            "--open",
+            "--limit",
+            "--page <TOKEN>",
+        ] {
+            assert!(help("list").contains(named), "{named}");
+        }
+        assert!(help("answer").contains("QUESTION_ID"));
+    }
+
+    #[test]
     fn shared_writes_get_one_event_id() {
         let id = |args: &[&str]| {
             let mut req = parse(args).unwrap();
@@ -1254,6 +1447,8 @@ mod tests {
             &["timeline", "add", "t", "bob"],
             &["timeline", "add", "t", "--repo", "api"],
             &["timeline", "remove", "t", "bob"],
+            &["question", "ask", "t", "why"],
+            &["question", "ask", "t", "why", "--respondent", "carol"],
         ] {
             let (generated, sent) = id(args);
             assert_eq!(json!(generated.unwrap()), sent);
@@ -1269,6 +1464,10 @@ mod tests {
             &["timeline", "list"],
             &["timeline", "work", "t"],
             &["timeline", "read", "t"],
+            &["question", "answer", "q", "because"],
+            &["question", "withdraw", "q"],
+            &["question", "show", "q"],
+            &["question", "list"],
         ] {
             assert_eq!(id(args), (None, Value::Null));
         }
@@ -1321,6 +1520,55 @@ mod tests {
         ] {
             assert!(!section.contains(stale), "{stale}");
         }
+    }
+
+    #[test]
+    fn the_skill_names_every_question_command() {
+        let skill = include_str!("../skills/agent-communication/SKILL.md").replace("\r\n", "\n");
+        let section = skill
+            .split_once("## Ask during an assignment\n")
+            .unwrap()
+            .1
+            .split_once("\n## ")
+            .unwrap()
+            .0;
+        let used: std::collections::BTreeSet<_> = section
+            .split("agent-mesh --json ")
+            .skip(1)
+            .map(|command| {
+                let mut words = command.split([' ', '`']);
+                match words.next().unwrap() {
+                    "question" => words.next().unwrap(),
+                    word => word,
+                }
+            })
+            .collect();
+        assert_eq!(
+            Vec::from_iter(used),
+            [
+                "answer", "ask", "list", "replies", "reply", "show", "status", "withdraw"
+            ]
+        );
+        for named in [
+            "--respondent",
+            "--event-id",
+            "--open",
+            "--assignment",
+            "--page",
+            "wakes its respondent",
+            "Several questions may be open",
+            "Never pass `--supervisor`",
+        ] {
+            assert!(section.contains(named), "{named}");
+        }
+        // PowerShell reads an unquoted @name as a splat.
+        let quoted = section.matches("'@supervisor'").count();
+        assert!(quoted > 0);
+        assert_eq!(section.matches("@supervisor").count(), quoted);
+        for stale in ["--share", "one open question"] {
+            assert!(!section.contains(stale), "{stale}");
+        }
+        assert!(!skill.contains("send a separate question before closing"));
     }
 
     #[test]
