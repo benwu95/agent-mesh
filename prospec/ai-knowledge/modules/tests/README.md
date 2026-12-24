@@ -6,7 +6,7 @@
 ## Key Files
 | File | Purpose |
 |------|---------|
-| `tests/local.rs` | Check routing, shared tasks, presence and concurrent startup. Captured clients must return while the original daemon is still running. |
+| `tests/local.rs` | Check routing, shared tasks, questions, presence and concurrent startup. Captured clients must return while the original daemon is still running. |
 | `tests/a2a.rs` | Exchange remote tasks and probe JSON-RPC over loopback. |
 | `tests/providers.rs` | Exercise hooks, wake, activity, Skills and Claude recovery after expiry or daemon shutdown. |
 | `tests/processes.sh` | Check terminal discovery and Claude launch Skills across directory changes and compaction. |

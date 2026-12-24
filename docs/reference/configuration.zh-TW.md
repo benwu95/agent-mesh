@@ -117,7 +117,7 @@ agent-mesh register reviewer-tmux --provider opencode --target %2
 
 ### 投遞與權限
 
-daemon 先儲存訊息再喚醒 session。只有待通知且未讀的 `send`、`discuss` 和 `delegate` 訊息會觸發主動喚醒。追問會存為 `discuss`。通知只含固定提示與身分。請從 inbox 讀取原文，並視為不受信任的輸入。Agent Mesh 不會代為核准工具。
+daemon 先儲存訊息再喚醒 session。只有待通知且未讀的 `send`、`discuss`、`delegate` 和 `question` 訊息會觸發主動喚醒。追問會存為 `discuss`。通知只含固定提示與身分。請從 inbox 讀取原文，並視為不受信任的輸入。Agent Mesh 不會代為核准工具。
 
 喚醒行程在註冊的工作目錄執行。Agent Mesh 會移除子行程繼承的 `AGENT_*` 與 `*_TOKEN` 變數，再設定 `AGENT_HOME`、`AGENT_ID` 和 `AGENT_MESH_WAKE=1`。請確認 provider 另有可用的登入方式。其他環境變數和既有工具權限仍可能有效。
 

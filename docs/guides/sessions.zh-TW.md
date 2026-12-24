@@ -88,11 +88,33 @@ agent-mesh --supervisor timeline review TIMELINE_ID 'One test still fails.' --de
 agent-mesh --supervisor timeline open 'Ship cursor pagination' --audience codex-REVIEWER
 ```
 
-Review 會指名它涵蓋的委派或結果事件。它不會寄送訊息，也不會喚醒任何 agent，session 要讀取任務才會看到。被接受的委派之後若有新結果，會再次變成未解決。Supervisor 也可以讀取、註記、新增 session，以及不送訊息直接開啟任務。它沒有 inbox，`timeline` 以外的指令會拒絕這個旗標。
+Review 會指名它涵蓋的委派或結果事件。它不會寄送訊息，也不會喚醒任何 agent，session 要讀取任務才會看到。被接受的委派之後若有新結果，會再次變成未解決。Supervisor 也可以讀取、註記、新增 session，以及不送訊息直接開啟任務。它沒有 inbox。除了 `timeline`，只有 `question answer`、`question show` 和 `question list` 接受這個旗標。
 
 `--supervisor` 只標示是誰操作。和 `--as` 一樣，同一個作業系統帳號的任何行程都能使用，因此 review 不能證明你核准過任何事。
 
 除非自行以 `--event-id` 指定，每次寫入前都會先顯示事件 ID。指令中斷時，請用相同參數加上 `--event-id` 重試，會取得原本的結果，不會多出一件任務。參與者名單只決定各 session 看到的內容，[無法隔離](../concepts/how-it-works.zh-TW.md#信任範圍與儲存方式)同一作業系統帳號的其他行程。
+
+### 在委派進行中提問
+
+> 問一下把分頁任務交給你的人，page size 上限是多少。
+
+正在處理本機委派的 session，在完成前需要某個事實或決定時，可以提問。請用它取代 `send` 或 `discuss`：提問屬於該委派，任務維持 `working`，回答只會回到發問者。
+
+```sh
+agent-mesh question ask TASK_ID 'Which page size limit applies?'
+agent-mesh question ask TASK_ID 'May I change the response format?' --respondent '@supervisor'
+agent-mesh question answer QUESTION_ID 'Use 100.'
+agent-mesh question list --open
+agent-mesh question withdraw QUESTION_ID
+agent-mesh --supervisor question list --open
+agent-mesh --supervisor question answer QUESTION_ID 'Yes, keep the old fields.'
+```
+
+提問會送給委派這件任務的 session，即使它在另一個 checkout 工作也一樣。在共享任務中，`--respondent ID` 可改為指定另一位參與者。回答者若設有喚醒方式，會和收到 `send` 一樣被喚醒；否則會在下次讀取 inbox 或被動提醒時看到提問。可以同時有多個未結的提問，發問者應繼續進行不受影響的工作。
+
+以第一個回答為準。對提問訊息 `reply` 和 `question answer` 效果相同。發問者在 inbox 或用 `replies QUESTION_ID` 讀取回答。回答不會觸發主動喚醒；和其他回覆一樣，只有被動提醒（例如 Claude Code 的 Monitor）會通知它。提問在得到回答、被發問者撤回，或任務完成、失敗、取消時關閉。讀過但尚未回答的提問不會再觸發喚醒，請用 `question list --open` 找回它。委派者與受派者也能在 `status TASK_ID` 的 `questions` 看到它。
+
+在共享任務中，timeline 會顯示每一則提問、回答者與回答全文，所有參與者都讀得到。共享任務以外的委派不會留下任何紀錄。在共享任務中，`--respondent '@supervisor'` 是向你提問。你不會收到訊息，也不會被喚醒，請用 `--supervisor question list --open` 查看，再用 `--supervisor question answer` 回答。發問者要在 inbox 讀取你的回答，因為 `replies` 不接受向 supervisor 提問的 ID。`'@supervisor'` 請加上引號，因為 PowerShell 會把未加引號的 `@name` 當成 splat。[Managed Agent](./managed-agents.zh-TW.md) 不能提問，也不能回答提問。
 
 ## 開了 terminal，卻找不到 session
 
@@ -154,7 +176,7 @@ agent-mesh send --repo api --provider codex codex-SESSION 'Please confirm the pa
 
 預設情況下，Claude Code 使用實驗性的 Monitor，缺少 `CLAUDE_CODE_SESSION_ID` 時改在下一次 prompt 提醒。Codex 使用 `codex queue` 通知既有 thread。Antigravity 在下一次 PreInvocation 檢查。Claude 和 Codex 會回報 SessionEnd，Antigravity 依行程與活動訊號判定。
 
-只有待通知且未讀的問題、討論和委派能觸發主動喚醒。回覆和廣播可透過 inbox 或被動提醒取得。通知只帶固定提示，不含訊息本文。通知成功只代表已送出提醒。用 `inspect ID` 查看 `wake_error`，用 `inbox --all` 查回先前的訊息。通知失敗時不會自動重試。
+只有待通知且未讀的 `send`、`discuss`、`delegate` 或 `question` 能觸發主動喚醒。回覆和廣播可透過 inbox 或被動提醒取得。通知只帶固定提示，不含訊息本文。通知成功只代表已送出提醒。用 `inspect ID` 查看 `wake_error`，用 `inbox --all` 查回先前的訊息。通知失敗時不會自動重試。
 
 若要留在原生對話，沿用 `notify` 或選擇 `passive`。`autonomous` 和自訂指令可能另外啟動會計費的 turn。個別 provider 設定優先，詳見[設定參考](../reference/configuration.zh-TW.md)。
 

@@ -1550,17 +1550,38 @@ fn the_supervisor_reviews_work_across_a_restart() {
         )]
     );
 
+    as_("agy-three", &["inbox"]);
+    let docs = text(&second, "id");
+    let waiting = as_(
+        "agy-three",
+        &[
+            "question",
+            "ask",
+            docs,
+            "which style?",
+            "--respondent",
+            "@supervisor",
+        ],
+    );
+    let waiting = text(&waiting, "id");
     let rows = || {
         let mut rows = shared_rows(&home);
         rows.extend(select(&home, "SELECT 'agents '||count(*) FROM agents"));
+        rows.extend(select(
+            &home,
+            "SELECT 'questions '||count(*)||' open '||ifnull(sum(state='open'),0) FROM questions",
+        ));
         rows
     };
     let before = rows();
+    assert_eq!(before[6], "questions 1 open 1");
     for args in [
         &["--supervisor", "send", "codex-two", "hi"][..],
         &["--supervisor", "inbox"],
         &["--supervisor", "stop"],
         &["--supervisor", "--as", "claude-one", "timeline", "list"],
+        &["--supervisor", "question", "ask", docs, "why"],
+        &["--supervisor", "question", "withdraw", waiting],
     ] {
         let out = home.output(args);
         assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
@@ -1583,15 +1604,24 @@ fn the_supervisor_reviews_work_across_a_restart() {
     for (request, refusal) in [
         (
             json!({"op":"peer-add","supervisor":true,"id":"far","url":"http://127.0.0.1:9"}),
-            "the supervisor acts only on shared tasks",
+            "the supervisor acts only on shared tasks and questions",
         ),
         (
             json!({"op":"stop","supervisor":true}),
-            "the supervisor acts only on shared tasks",
+            "the supervisor acts only on shared tasks and questions",
         ),
         (
             json!({"op":"stop","agent":"@supervisor"}),
             "the supervisor has no mailbox and joins every shared task by itself",
+        ),
+        (
+            json!({"op":"question-ask","supervisor":true,"assignment":docs,"text":"why",
+                "event_id":"0d7c1f5e-2a4b-4c6d-8e9f-1a2b3c4d5e6f"}),
+            "the supervisor acts only on shared tasks and questions",
+        ),
+        (
+            json!({"op":"question-withdraw","supervisor":true,"id":waiting}),
+            "the supervisor acts only on shared tasks and questions",
         ),
     ] {
         use std::io::{BufRead, BufReader, Write};
@@ -1609,6 +1639,39 @@ fn the_supervisor_reviews_work_across_a_restart() {
         supervise(&["timeline", "work", id])["counts"],
         work["counts"]
     );
+
+    let recorded = || {
+        select(
+            &home,
+            "SELECT 'events '||count(*) FROM timeline_events
+             UNION ALL SELECT 'links '||count(*) FROM timeline_messages",
+        )
+    };
+    let events = recorded();
+    let private = as_("claude-one", &["delegate", "agy-three", "format it"]);
+    as_("agy-three", &["inbox"]);
+    let asked = as_(
+        "agy-three",
+        &["question", "ask", text(&private, "id"), "tabs or spaces?"],
+    );
+    assert!(asked["timeline_id"].is_null(), "{asked}");
+    let answered = as_(
+        "claude-one",
+        &["question", "answer", text(&asked, "id"), "spaces"],
+    );
+    assert_eq!(answered["state"], "answered");
+    home.fails(&[
+        "--as",
+        "agy-three",
+        "question",
+        "ask",
+        text(&private, "id"),
+        "and you?",
+        "--respondent",
+        "@supervisor",
+    ]);
+    assert_eq!(recorded(), events);
+    assert_eq!(rows()[6], "questions 2 open 1");
 }
 
 #[test]
@@ -1899,4 +1962,326 @@ fn passive_shared_updates_run_no_wake_command() {
     wakes(&["worker"]);
     home.ok(&["--as", "worker", "send", "watcher", "question"]);
     wakes(&["worker", "watcher"]);
+}
+
+#[test]
+fn questions_print_their_fields_and_the_next_page() {
+    let home = shared_home();
+    let _daemon = home.start();
+    let as_ = |id: &'static str, args: &[&str]| home.ok(&[&["--as", id], args].concat());
+    let plain = |id: &'static str, args: &[&str]| {
+        let out = home
+            .command()
+            .args(["--as", id])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let task = as_("claude-one", &["delegate", "--repo", "service", "build it"]);
+    let task = text(&task, "id");
+    as_("codex-two", &["inbox"]);
+    let first = as_(
+        "codex-two",
+        &["question", "ask", task, "which port?\x1b[2J"],
+    );
+    let second = as_("codex-two", &["question", "ask", task, "which host?"]);
+
+    let printed = plain("claude-one", &["question", "show", text(&first, "id")]);
+    assert_eq!(shown(&printed, "id"), [text(&first, "id")]);
+    assert_eq!(shown(&printed, "task_id"), [task]);
+    assert_eq!(shown(&printed, "text"), ["which port? [2J"]);
+    assert_eq!(shown(&printed, "state"), ["open"]);
+    assert_eq!(shown(&printed, "respondent"), ["claude-one"]);
+    assert!(shown(&printed, "reply_id").is_empty(), "{printed}");
+
+    let page = plain("claude-one", &["question", "list", "--limit", "1"]);
+    assert_eq!(shown(&page, "id"), [text(&second, "id")]);
+    assert_eq!(shown(&page, "text"), ["which host?"]);
+    for raw in ["questions", "next"] {
+        assert!(shown(&page, raw).is_empty(), "{page}");
+    }
+    let token = shown(&page, "Next page")[0]
+        .strip_prefix("--page ")
+        .unwrap();
+    let rest = plain(
+        "claude-one",
+        &["question", "list", "--limit", "1", "--page", token],
+    );
+    assert_eq!(shown(&rest, "id"), [text(&first, "id")]);
+    assert_eq!(shown(&rest, "text"), ["which port? [2J"]);
+    assert!(shown(&rest, "Next page").is_empty(), "{rest}");
+    assert_eq!(plain("agy-three", &["question", "list"]), "(none)\n");
+}
+
+#[test]
+fn questions_of_an_assignment_are_answered_once_across_a_restart() {
+    let home = shared_home();
+    let daemon = home.start();
+    let as_ = |id: &'static str, args: &[&str]| home.ok(&[&["--as", id], args].concat());
+    let supervise = |args: &[&str]| home.ok(&[&["--supervisor"], args].concat());
+    let refused = |args: &[&str], refusal: &str| {
+        let out = home.output(args);
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {out:?}");
+        assert!(stderr(&out).contains(refusal), "{args:?}: {}", stderr(&out));
+    };
+    let assigned = as_(
+        "claude-one",
+        &[
+            "delegate",
+            "--repo",
+            "service",
+            "build it",
+            "--objective",
+            "ship",
+        ],
+    );
+    let (task, timeline) = (text(&assigned, "id"), text(&assigned, "timeline_id"));
+    refused(
+        &["--as", "codex-two", "question", "ask", task, "too early"],
+        "a question needs a working local assignment",
+    );
+    as_("codex-two", &["inbox"]);
+
+    let port = as_("codex-two", &["question", "ask", task, "which port?"]);
+    let retried = "8b0d2d4e-5f0a-4c53-9d0e-3f1f8d6f6a01";
+    let host = as_(
+        "codex-two",
+        &[
+            "question",
+            "ask",
+            task,
+            "which host?",
+            "--event-id",
+            retried,
+        ],
+    );
+    let again = as_(
+        "codex-two",
+        &[
+            "question",
+            "ask",
+            task,
+            "which host?",
+            "--event-id",
+            retried,
+        ],
+    );
+    assert_eq!(again["duplicate"], true);
+    refused(
+        &[
+            "--as",
+            "codex-two",
+            "question",
+            "ask",
+            task,
+            "another",
+            "--event-id",
+            retried,
+        ],
+        "event ID already used for a different request",
+    );
+    let (port, host) = (text(&port, "id"), text(&host, "id"));
+    assert_eq!(host, retried);
+    for by in ["claude-one", "codex-two"] {
+        let status = as_(by, &["status", task]);
+        assert_eq!(status["state"], "working");
+        let open: Vec<_> = (status["questions"].as_array().unwrap().iter())
+            .map(|q| (text(q, "id"), text(q, "respondent"), text(q, "state")))
+            .collect();
+        assert_eq!(
+            open,
+            [(host, "claude-one", "open"), (port, "claude-one", "open")]
+        );
+    }
+    let mail = as_("claude-one", &["inbox"]);
+    let mail: Vec<_> = (mail.as_array().unwrap().iter())
+        .map(|m| {
+            (
+                text(m, "id"),
+                text(m, "kind"),
+                text(m, "task_id"),
+                text(m, "timeline_id"),
+                text(m, "question_state"),
+            )
+        })
+        .collect();
+    assert_eq!(
+        mail,
+        [
+            (port, "question", task, timeline, "open"),
+            (host, "question", task, timeline, "open")
+        ]
+    );
+
+    refused(
+        &["--as", "agy-three", "question", "answer", port, "9090"],
+        "unknown question",
+    );
+    let answered = as_("claude-one", &["question", "answer", port, "8080"]);
+    assert_eq!(answered["state"], "answered");
+    assert!(answered.get("duplicate").is_none(), "{answered}");
+    let same = as_("claude-one", &["reply", port, "8080"]);
+    assert_eq!(same["duplicate"], true);
+    assert_eq!(same["reply_id"], answered["reply_id"]);
+    refused(
+        &["--as", "claude-one", "question", "answer", port, "9090"],
+        "question already answered",
+    );
+    let replies = as_("codex-two", &["replies", port]);
+    assert_eq!(replies.as_array().unwrap().len(), 1, "{replies}");
+    assert_eq!(replies[0]["id"], answered["reply_id"]);
+    assert_eq!(replies[0]["text"], "8080");
+    assert_eq!(replies[0]["from"], "claude-one");
+
+    refused(
+        &["--as", "claude-one", "question", "withdraw", host],
+        "unknown question",
+    );
+    assert_eq!(
+        as_("codex-two", &["question", "withdraw", host])["state"],
+        "withdrawn"
+    );
+    refused(
+        &["--as", "claude-one", "question", "answer", host, "late"],
+        "question is withdrawn",
+    );
+
+    let decision = as_(
+        "codex-two",
+        &[
+            "question",
+            "ask",
+            task,
+            "may I rename it?",
+            "--respondent",
+            "@supervisor",
+        ],
+    );
+    let decision = text(&decision, "id");
+    let waiting = supervise(&["question", "list", "--open"]);
+    let waiting: Vec<_> = (waiting["questions"].as_array().unwrap().iter())
+        .map(|q| text(q, "id"))
+        .collect();
+    assert_eq!(waiting, [decision]);
+    let decided = supervise(&["question", "answer", decision, "yes"]);
+    assert_eq!(decided["state"], "answered");
+    let mail = as_("codex-two", &["inbox"]);
+    let answers: Vec<_> = (mail.as_array().unwrap().iter())
+        .map(|m| (text(m, "from"), text(m, "reply_to"), text(m, "text")))
+        .collect();
+    assert_eq!(
+        answers,
+        [
+            ("claude-one", port, "8080"),
+            ("@supervisor", decision, "yes")
+        ]
+    );
+    assert_eq!(mail[1]["id"], decided["reply_id"]);
+    refused(
+        &[
+            "--as",
+            "codex-two",
+            "reply",
+            text(&decided, "reply_id"),
+            "thanks",
+        ],
+        "the supervisor has no mailbox",
+    );
+    let pending = as_("codex-two", &["question", "ask", task, "anything else?"]);
+    let pending = text(&pending, "id");
+
+    let recorded = |home: &Home| {
+        let page = home.ok(&["--supervisor", "timeline", "read", timeline]);
+        let events: Vec<_> = (page["events"].as_array().unwrap().iter())
+            .filter(|e| text(e, "kind").starts_with("question"))
+            .cloned()
+            .collect();
+        (
+            home.ok(&["--as", "codex-two", "question", "list"]),
+            home.ok(&["--as", "claude-one", "question", "show", port]),
+            home.ok(&["--supervisor", "question", "show", decision]),
+            events,
+        )
+    };
+    home.fails(&["--as", "agy-three", "timeline", "read", timeline]);
+    let before = recorded(&home);
+    drop(daemon);
+    let _daemon = home.start();
+    assert_eq!(recorded(&home), before);
+
+    let (list, shown, _, events) = before;
+    assert!(list["next"].is_null());
+    let states: Vec<_> = (list["questions"].as_array().unwrap().iter())
+        .map(|q| (text(q, "id"), text(q, "state")))
+        .collect();
+    assert_eq!(
+        states,
+        [
+            (pending, "open"),
+            (decision, "answered"),
+            (host, "withdrawn"),
+            (port, "answered")
+        ]
+    );
+    assert_eq!(shown["reply_id"], answered["reply_id"]);
+    assert_eq!(shown["requester"], "claude-one");
+    assert_eq!(shown["asker"], "codex-two");
+    let told: Vec<_> = (events.iter())
+        .map(|e| {
+            (
+                text(e, "kind"),
+                text(e, "author"),
+                e["text"].as_str().unwrap_or_default(),
+                e["question_state"].as_str().unwrap_or_default(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        told,
+        [
+            ("question", "codex-two", "which port?", "answered"),
+            ("question", "codex-two", "which host?", "withdrawn"),
+            ("question-answered", "claude-one", "8080", ""),
+            ("question-withdrawn", "codex-two", "", ""),
+            ("question", "codex-two", "may I rename it?", "answered"),
+            ("question-answered", "@supervisor", "yes", ""),
+            ("question", "codex-two", "anything else?", "open"),
+        ]
+    );
+    assert_eq!(events[0]["event_id"], port);
+    assert_eq!(events[0]["reply_to"], assigned["event_id"]);
+    assert_eq!(events[2]["reply_to"], port);
+    assert_eq!(events[2]["reply_id"], answered["reply_id"]);
+    assert_eq!(events[5]["author_type"], "supervisor");
+    assert_eq!(
+        as_("claude-one", &["timeline", "work", timeline])["counts"],
+        json!({"assignments":1,"unresolved":1})
+    );
+
+    assert_eq!(
+        as_("codex-two", &["reply", task, "built"])["state"],
+        "completed"
+    );
+    let closed = as_("codex-two", &["question", "show", pending]);
+    assert_eq!(closed["state"], "closed");
+    refused(
+        &["--as", "claude-one", "question", "answer", pending, "no"],
+        "question is closed",
+    );
+    refused(
+        &["--as", "codex-two", "question", "ask", task, "too late"],
+        "a question needs a working local assignment",
+    );
+    assert!(
+        as_("claude-one", &["status", task])
+            .get("questions")
+            .is_none()
+    );
+    let after = as_("claude-one", &["timeline", "read", timeline]);
+    let kinds = (after["events"].as_array().unwrap().iter())
+        .filter(|e| text(e, "kind").starts_with("question"))
+        .count();
+    assert_eq!(kinds, events.len());
 }

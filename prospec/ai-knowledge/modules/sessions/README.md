@@ -10,6 +10,7 @@
 | `src/schema.sql` | Tables, indexes and JSON views for active and inactive sessions. |
 | `src/repo.rs` | Git worktree resolution and recipient selection. |
 | `src/timeline.rs` | Shared tasks. See [Shared Tasks](./shared-tasks.md). |
+| `src/question.rs` | Questions of an assignment. See [Questions](./questions.md). |
 | `src/presence.rs` | Signal expiry and reconciliation with host observations. |
 | `src/processes.rs` | Host ancestry, lifetime tokens and process discovery. |
 | `src/processes/windows.rs` | Windows process snapshots and exit checks. |
@@ -31,7 +32,7 @@
 ## Modification Guide
 1. To change inbox behavior, update `Store::execute` and the `message_json` view together. Exercise concurrent reads and restart in `tests/local.rs`.
 2. To change routing, trace `selector`, `candidates` and `recipient` in `src/repo.rs`. Cover duplicate checkout names before filtering by provider.
-3. To change shared tasks, follow [Shared Tasks](./shared-tasks.md).
+3. To change shared tasks, follow [Shared Tasks](./shared-tasks.md). To change questions, follow [Questions](./questions.md).
 4. To change host detection, test PID reuse in `src/processes.rs` and stale snapshots after rejoin in `src/presence.rs`.
 5. Keep hook binding lookup separate from ordinary inspect. Project only the workspace and host pair of eligible online or unknown native sessions. Recheck the projection inside the join transaction before changing presence or claiming reminders.
 
@@ -46,6 +47,7 @@ Changes to task states affect remote polling, A2A replies and cancellation. Nati
 - An inaccessible host can recover. Keep `unknown` distinct from a confirmed exit.
 ## Sub-Modules
 - [Shared Tasks](./shared-tasks.md) — timeline events, recorded mail, the supervisor, reviews and paged reads
+- [Questions](./questions.md) — questions of a working assignment, their single answer and their events
 <!-- prospec:auto-end -->
 <!-- prospec:user-start -->
 <!-- prospec:user-end -->

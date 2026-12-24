@@ -1,5 +1,5 @@
 use crate::{
-    presence, repo,
+    presence, question, repo,
     timeline::{self, Change, Recorded},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -12,9 +12,11 @@ use std::{
 use uuid::Uuid;
 
 // json_patch drops a null member, so an entry outside a shared task keeps its shape.
-const INBOX: &str =
-    "SELECT json_patch(m.data,json_object('timeline_id',l.timeline_id)) FROM message_json m
+const INBOX: &str = "SELECT json_patch(m.data,json_object(
+        'timeline_id',ifnull(l.timeline_id,q.timeline_id),'task_id',q.task_id,
+        'question_state',q.state)) FROM message_json m
      LEFT JOIN timeline_messages l ON l.message_id=m.id
+     LEFT JOIN questions q ON q.id=m.id
      WHERE m.dst=? AND (m.seen=0 OR ?) ORDER BY m.seq";
 
 #[derive(Clone)]
@@ -105,7 +107,7 @@ mod eligibility {
         let sql = format!(
             "SELECT data FROM agent_json WHERE NOT remote AND profile->>'wake'!='none'
              AND id IN (SELECT dst FROM messages WHERE pending=1 AND seen=0
-                         AND kind IN ('send','delegate','discuss'){target})"
+                         AND kind IN ('send','delegate','discuss','question'){target})"
         );
         rows(c, &sql, rusqlite::params_from_iter(id))
     }
@@ -119,7 +121,7 @@ mod eligibility {
     }
 }
 
-fn receipt(mut result: Value, dst: &Value) -> Value {
+pub(crate) fn receipt(mut result: Value, dst: &Value) -> Value {
     if matches!(dst["status"].as_str(), Some("offline" | "unknown")) {
         result["delivery"] = json!("queued");
         result["recipient_status"] = dst["status"].clone();
@@ -212,7 +214,7 @@ pub(crate) fn check_text(text: &str) -> Result<()> {
     Ok(())
 }
 
-fn message(
+pub(crate) fn message(
     c: &Connection,
     id: &str,
     from: &str,
@@ -237,6 +239,7 @@ fn finish(c: &Connection, id: &str, state: &str, result: &str) -> Result<Value> 
     )?;
     ensure!(changed == 1, "task is already closed");
     c.execute("UPDATE messages SET seen=1,pending=0 WHERE id=?", [id])?;
+    question::close(c, id)?;
     if !result.is_empty() {
         let (assignee, requester) = (field(&t, "to")?, field(&t, "from")?);
         let reply = uuid();
@@ -334,6 +337,9 @@ impl Store {
         let text = || field(r, "text");
 
         if let Some(view) = timeline::passive(c, op, r)? {
+            return Ok(view);
+        }
+        if let Some(view) = question::passive(c, op, r)? {
             return Ok(view);
         }
         presence::expire(c)?;
@@ -710,6 +716,9 @@ impl Store {
             "timeline-remove" => timeline::change_audience(c, me, r, Change::Remove, || {
                 Ok(field(r, "to")?.to_owned())
             }),
+            "question-ask" => question::ask(c, me, own, r),
+            "question-answer" => question::answer(c, me, id()?, text()?),
+            "question-withdraw" => question::withdraw(c, me, id()?),
             "broadcast" => {
                 let mut sent = vec![];
                 for a in agents()? {
@@ -769,6 +778,13 @@ impl Store {
                 if orig["kind"] == "delegate" {
                     return finish(c, mid, "completed", text()?);
                 }
+                if orig["kind"] == "question" {
+                    return question::answer(c, me, mid, text()?);
+                }
+                ensure!(
+                    to != timeline::SUPERVISOR,
+                    "the supervisor has no mailbox, ask it a new question instead"
+                );
                 ensure!(
                     to != "@a2a"
                         && !c.query_row("SELECT remote FROM agents WHERE id=?", [to], |row| row
@@ -833,13 +849,17 @@ impl Store {
                 [me]
             )?)),
             "status" | "cancel" => {
-                let t = task(c, id()?)?;
+                let mut t = task(c, id()?)?;
                 ensure!(t["from"] == me || t["to"] == me, "not a participant");
                 if op == "cancel" {
                     ensure!(t["from"] == me, "only the sender can cancel");
                     if t["route"] != "out" {
                         return finish(c, id()?, "canceled", "");
                     }
+                }
+                let questions = question::open_for(c, id()?)?;
+                if !questions.is_empty() {
+                    t["questions"] = json!(questions);
                 }
                 Ok(t)
             }
@@ -1524,10 +1544,68 @@ mod tests {
                 Ok(details.join("\n"))
             })
             .unwrap();
-        assert!(
-            plan.contains("SEARCH l USING PRIMARY KEY (message_id=?)"),
-            "{plan}"
-        );
+        for lookup in [
+            "SEARCH l USING PRIMARY KEY (message_id=?)",
+            "SEARCH q USING INDEX sqlite_autoindex_questions_1 (id=?)",
+        ] {
+            assert!(plan.contains(lookup), "{plan}");
+        }
+    }
+
+    fn stored_state(db: &Store) -> (u64, Value) {
+        db.tx(|c| {
+            let state = one(
+                c,
+                "SELECT json_object(
+                    'agents',(SELECT json_group_array(json(profile)) FROM agents),
+                    'active',(SELECT json_group_array(active) FROM agents),
+                    'presence',(SELECT json_group_array(expires) FROM presence),
+                    'tasks',(SELECT json_group_array(state) FROM tasks),
+                    'messages',(SELECT json_group_array(seen||pending) FROM messages),
+                    'questions',(SELECT json_group_array(state) FROM questions))",
+                [],
+            )?;
+            Ok((c.total_changes(), state))
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn passive_question_requests_change_nothing_and_keep_the_wake() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = pair(dir.path(), None);
+        let ask = |agent: &str, op: &str, mut r: Value| {
+            r["op"] = json!(op);
+            r["agent"] = json!(agent);
+            r["event_id"] = json!(uuid());
+            db.query(&r).unwrap()
+        };
+        let task = ask("alice", "delegate", json!({"to":"bob","text":"work"}));
+        ask("bob", "inbox", json!({}));
+        let asked = json!({"assignment":task["id"],"text":"which port?"});
+        let question = ask("bob", "question-ask", asked);
+        db.tx(|c| {
+            c.execute("UPDATE presence SET expires=1 WHERE id='bob'", [])?;
+            Ok(())
+        })
+        .unwrap();
+        let before = stored_state(&db);
+        for _ in 0..10 {
+            for id in ["alice", "bob"] {
+                let shown = ask(id, "question-show", json!({"id":question["id"]}));
+                assert_eq!(shown["state"], "open");
+                for filter in [json!({}), json!({"open":true,"assignment":task["id"]})] {
+                    let list = ask(id, "question-list", filter);
+                    assert_eq!(list["questions"], json!([shown]));
+                }
+            }
+        }
+        assert_eq!(stored_state(&db), before);
+        assert_eq!(db.jobs().unwrap().len(), 1);
+        let offline = ask("bob", "question-show", json!({"id":question["id"]}));
+        assert_eq!(offline["text"], "which port?");
+        assert_eq!(db.tx(|c| mailbox(c, "bob")).unwrap()["status"], "unknown");
+        assert!(db.claim("alice").unwrap().is_some());
     }
 
     #[test]
@@ -1564,22 +1642,7 @@ mod tests {
             Ok(())
         })
         .unwrap();
-        let snapshot = || {
-            db.tx(|c| {
-                let state = one(
-                    c,
-                    "SELECT json_object(
-                        'agents',(SELECT json_group_array(json(profile)) FROM agents),
-                        'active',(SELECT json_group_array(active) FROM agents),
-                        'presence',(SELECT json_group_array(expires) FROM presence),
-                        'tasks',(SELECT json_group_array(state) FROM tasks),
-                        'messages',(SELECT json_group_array(seen||pending) FROM messages))",
-                    [],
-                )?;
-                Ok((c.total_changes(), state))
-            })
-            .unwrap()
-        };
+        let snapshot = || stored_state(&db);
         let before = snapshot();
         for _ in 0..10 {
             for id in ["alice", "bob"] {
@@ -1726,6 +1789,72 @@ mod tests {
         let inbox = db.query(&json!({"op":"inbox","agent":"alice"})).unwrap();
         assert_eq!(inbox.as_array().unwrap().len(), 4);
         assert!(inbox.as_array().unwrap().iter().all(|m| m["read"] == false));
+    }
+
+    #[test]
+    fn a_question_wakes_its_respondent_like_a_send() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = pair(dir.path(), None);
+        let assign = |from: &str, to: &str| {
+            let task = db
+                .query(&json!({"op":"delegate","agent":from,"to":to,"text":"work"}))
+                .unwrap();
+            db.query(&json!({"op":"inbox","agent":to})).unwrap();
+            task
+        };
+        let ask = |agent: &str, task: &Value| {
+            db.query(
+                &json!({"op":"question-ask","agent":agent,"assignment":task["id"],
+                "text":"which port?","event_id":uuid()}),
+            )
+            .unwrap()
+        };
+        let open = || {
+            db.tx(|c| {
+                Ok(c.query_row(
+                    "SELECT count(*) FROM questions WHERE state='open'",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )?)
+            })
+            .unwrap()
+        };
+        let task = assign("alice", "bob");
+        assert!(db.jobs().unwrap().is_empty());
+        ask("bob", &task);
+        ask("bob", &task);
+        let jobs = db.jobs().unwrap();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0]["id"], "alice");
+        assert!(db.claim("alice").unwrap().is_some());
+        assert!(db.claim("alice").unwrap().is_none());
+        assert!(db.jobs().unwrap().is_empty());
+        let peek = json!({"op":"inbox","agent":"alice","peek":true});
+        let unread = db.query(&peek).unwrap();
+        assert_eq!(unread.as_array().unwrap().len(), 2);
+        assert!(
+            unread
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|m| m["read"] == false)
+        );
+
+        // A question that was read without an answer stays open and wakes nobody again.
+        ask("bob", &task);
+        assert_eq!(db.jobs().unwrap().len(), 1);
+        db.query(&json!({"op":"inbox","agent":"alice"})).unwrap();
+        assert!(db.jobs().unwrap().is_empty());
+        assert!(db.claim("alice").unwrap().is_none());
+        assert_eq!(open(), 3);
+
+        let back = assign("bob", "alice");
+        ask("alice", &back);
+        assert!(db.jobs().unwrap().is_empty());
+        assert!(db.claim("bob").unwrap().is_none());
+        let notice = db.query(&json!({"op":"notice","agent":"bob"})).unwrap();
+        assert_eq!(notice["count"], 1);
+        assert_eq!(open(), 4);
     }
 
     #[test]

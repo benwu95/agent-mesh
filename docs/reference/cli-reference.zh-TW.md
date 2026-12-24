@@ -13,7 +13,7 @@ agent-mesh [GLOBAL OPTIONS] COMMAND [ARGS]
 | --- | --- |
 | `--home DIR` | 覆寫 `AGENT_HOME`。每個私有目錄各有自己的 daemon、設定與資料庫。預設為 `~/.agent-mesh`。 |
 | `--as ID` | 覆寫 `AGENT_ID`，以指定的本機 session 身分操作。請使用分配給該 session 的 ID。這個選項在同一個作業系統帳號內選擇寄件人。 |
-| `--supervisor` | 以 supervisor 身分操作共享任務，也就是指揮這些 session 的人。只能搭配 `timeline` 指令，優先於 `AGENT_ID`，和 `--as` 同時指定會失敗。詳見[共享任務](#共享任務)。 |
+| `--supervisor` | 以 supervisor 身分操作共享任務並回答提問，也就是指揮這些 session 的人。只能搭配 `timeline` 指令，以及 `question answer`、`question show` 和 `question list`。優先於 `AGENT_ID`，和 `--as` 同時指定會失敗。詳見[共享任務](#共享任務)與[提問](#提問)。 |
 | `--no-start` | 若請求需要 daemon 但服務尚未啟動，指令會失敗。可搭配 `list` 查詢執行中的服務。 |
 | `--json` | 以 JSON 輸出結果。`watch` 和 `start` 每個快照或事件各輸出一行 JSON。`skill` 和 `shell init` 回傳 JSON 字串。 |
 
@@ -88,7 +88,7 @@ Session ID 和 peer 別名的第一個字元必須是 ASCII 英文字母或數�
 | `send TO TEXT` | 直接傳送訊息。保留回傳的 `id` 以便查詢回覆。寄給遠端 peer 時會建立任務。 |
 | `discuss TO TEXT` | 與一個本機 session 開始私下討論。 |
 | `follow-up RECEIVED_ID TEXT` | 用尚未回覆的討論訊息 ID 與原寄件人繼續討論。 |
-| `reply RECEIVED_ID TEXT` | 用 inbox 收到的訊息 ID 回覆問題、結束討論或完成委派。 |
+| `reply RECEIVED_ID TEXT` | 用 inbox 收到的訊息 ID 回覆訊息或提問、結束討論或完成委派。 |
 | `replies MESSAGE_ID` | 依時間從舊到新列出自己所寄訊息的直接回覆，保留已讀狀態。沒有回覆時 JSON 回傳 `[]`。ID 不存在或寄件人不符時回報 `unknown sent message`。 |
 | `thread MESSAGE_ID` | 任一參與者可用討論中的任一訊息 ID 依序查看完整討論。 |
 | `broadcast TEXT` | 通知其他可見且有效的本機 session。廣播與回覆都不會觸發主動喚醒。 |
@@ -113,10 +113,34 @@ agent-mesh --as writer --json replies MESSAGE_ID
 | --- | --- |
 | `delegate TO TEXT` | 委派工作並回傳任務。本機 `id` 就是原訊息 ID。 |
 | `tasks` | 列出最近 100 件收到與送出的任務，最新的在前。 |
-| `status TASK_ID` | 寄件人與收件人都可查看狀態與結果。 |
+| `status TASK_ID` | 寄件人與收件人都可查看狀態與結果。本機任務為 `working` 時，`questions` 會列出未結的[提問](#提問)。 |
 | `cancel TASK_ID` | 只有寄件人可取消尚未結束的任務。遠端任務須等 peer 分配 ID 後才能向對方要求取消。 |
 
 本機委派的初始狀態為 `submitted`。讀取 inbox 時若未指定 `--peek`，待處理的委派會轉為 `working`。回覆後狀態為 `completed`。Managed Agent 結束時，尚未完成的收件任務會標為 `failed`。遲到的回覆無法覆寫 `canceled`，取消也無法撤銷已執行的外部操作。
+
+### 提問
+
+`working` 狀態的本機委派，受派者在完成前需要某個事實或決定時，可以提問。提問屬於該任務，任務維持 `working`。提問在回答者回答、發問者撤回或任務結束之前都是未結。一個任務可以同時有多個未結的提問。Managed Agent 不能提問，也不能回答；遠端 peer 的任務不接受提問。CLI 和 daemon 都必須支援提問。舊版 daemon 會回報 `unknown operation`。
+
+| 指令 | 作用 |
+| --- | --- |
+| `question ask TASK_ID TEXT [--respondent ID]` | 針對指派給你的任務提問。預設由委派者回答；`--respondent` 可指定該委派所屬共享任務目前的參與者，或 `'@supervisor'`。回傳這則提問，其 `id` 也是回答者收到的訊息 ID。 |
+| `question answer QUESTION_ID TEXT` | 回答指定由你回答的提問。`reply QUESTION_ID TEXT` 效果相同。 |
+| `question withdraw QUESTION_ID` | 關閉你提出且尚未結束的提問。 |
+| `question show QUESTION_ID` | 顯示一則提問，限發問者、回答者或該任務的委派者。不會變更訊息、任務或在線狀態。 |
+| `question list [--assignment TASK_ID] [--open] [--limit N] [--page TOKEN]` | 列出你提出或指定由你回答的提問，從最新的開始，回傳 `questions` 與 `next`。`--assignment` 讓任務的委派者與受派者列出該任務的所有提問。`--open` 只保留 `working` 任務中未結的提問。不會變更訊息、任務或在線狀態。 |
+
+提問包含 `id`、`task_id`、`timeline_id`、`asker`、`respondent`、`requester`、`text`、`state`、`reply_id` 與 `created`。`state` 為 `open`、`answered`、`withdrawn` 或 `closed`。委派屬於共享任務時會有 `timeline_id`，`reply_id` 則是帶回答案的訊息 ID。
+
+**提問。** 回答者會收到一則 `question` 類型的訊息。它的 inbox 項目帶有 `task_id` 與 `question_state`，在共享任務中還有 `timeline_id`。提問和 `send` 一樣會觸發主動喚醒，依回答者自己的喚醒設定進行；回答者離線時，提問會先保存，並回報 `delivery = queued`。回答者可以和發問者在不同的 checkout 工作。回答者讀過提問後，不會再有喚醒或提醒。請用 `question list --open` 找回它。任務的委派者與受派者也可以查看 `status TASK_ID` 的 `questions`，其中最多列出 100 則未結的提問，從最新的開始。`question ask` 接受 `--event-id UUID`，未指定時會自動產生，這個 ID 就是提問的 ID。用相同 ID 和相同參數重試，會取得同一則提問並附上 `duplicate`；相同 ID 搭配不同參數則會失敗。
+
+**回答。** 以回答者的第一個回答為準。提問變為 `answered`，發問者會收到一則 `reply`，其 `reply_to` 是提問的 ID。可用 `replies QUESTION_ID` 或在 inbox 讀取。回答不會觸發主動喚醒；和其他回覆一樣，只有被動提醒會通知它。重複相同的回答，會取得同一則提問並附上 `duplicate`。不同的回答會失敗；由其他 session 回答，或回答 `withdrawn` 或 `closed` 的提問也會失敗。任務完成、失敗或取消時，其中未結的提問都會關閉。
+
+**在共享任務中。** 已記錄委派的提問會成為 `question` 事件，內含 `text` 與 `to`，並在 `reply_to` 指向該委派的事件。`timeline read` 會回報它目前的 `question_state`。回答會成為 `question-answered` 事件，內含回答的完整 `text` 與 `reply_id`；撤回會成為 `question-withdrawn` 事件。所有參與者都讀得到，因此提問和回答都不要包含參與者不該看到的內容。對已記錄回答的回覆會記錄為 `reply`。隨任務結束而關閉的提問不會產生事件，提問事件也不會計入 `timeline work`。共享任務以外的提問與回答不會記錄在任何 timeline。
+
+**Supervisor。** `--respondent '@supervisor'` 會向共享任務的 supervisor 提問。這不會為 supervisor 儲存訊息，也不會觸發喚醒。當事人用 `--supervisor question list --open` 找到提問，再用 `--supervisor question answer QUESTION_ID TEXT` 回答。發問者會在 inbox 收到寄件人為 `@supervisor` 的回覆，且不能再回覆它。這類提問沒有存成訊息，因此 `replies` 不接受它的 ID；`question show` 的 `reply_id` 會指出回答。`'@supervisor'` 請加上引號，因為 PowerShell 會把未加引號的 `@name` 當成 splat。
+
+**分頁。** `question list` 的 `--limit` 可設為 1 到 100，預設 100。只要有 `next`，就用相同的 limit 和篩選條件把它傳給 `--page`。Token 只適用於產生它的讀取者、limit 和篩選條件。第一頁之後才提出的提問不會出現在後續頁面。
 
 ### 共享任務
 
@@ -135,13 +159,13 @@ agent-mesh --as writer --json replies MESSAGE_ID
 | `timeline add TIMELINE_ID ID` | 新增參與者。也接受 `--repo REPO [--provider NAME] [ID]`，規則同上述 worktree 選擇方式。 |
 | `timeline remove TIMELINE_ID ID` | 結束參與者的存取。先前的事件仍保留作者。請先完成或取消對方尚未結束的委派。 |
 
-**任務記錄的內容。** 帶有上述任一旗標的訊息會成為 `send`、`discuss` 或 `assignment` 事件，內含 `text` 與 `to`。對已記錄訊息的 `reply` 或 `follow-up` 會自動記錄為 `reply` 或 `discuss`。完成委派的回覆，以及 Managed Agent 失敗或停止時的結果，會記錄為 `outcome`。回覆者即使在收到訊息後被移除，回覆仍會記錄。被移除的提問者仍會在 inbox 收到回覆。同一組 session 之間未帶旗標的訊息不屬於任務，舊版儲存的委派也不會記錄回覆。已記錄訊息的 inbox 項目會帶有 `timeline_id`。
+**任務記錄的內容。** 帶有上述任一旗標的訊息會成為 `send`、`discuss` 或 `assignment` 事件，內含 `text` 與 `to`。對已記錄訊息的 `reply` 或 `follow-up` 會自動記錄為 `reply` 或 `discuss`。完成委派的回覆，以及 Managed Agent 失敗或停止時的結果，會記錄為 `outcome`。回覆者即使在收到訊息後被移除，回覆仍會記錄。被移除的提問者仍會在 inbox 收到回覆。同一組 session 之間未帶旗標的訊息不屬於任務，舊版儲存的委派也不會記錄回覆。已記錄訊息的 inbox 項目會帶有 `timeline_id`。已記錄委派的[提問](#提問)及其回答也會一併記錄。
 
 每個事件都有 `author`，以及值為 `session` 或 `supervisor` 的 `author_type`。參與者看得到自己參與期間記錄的事件，因此較晚加入的 session 需要在指名它的訊息裡取得背景。離線的參與者仍可讀取，但要重新加入才能寫入。取消註冊會結束存取，重新註冊同一個手動 ID 則會恢復。
 
 **參與者。** 任何參與者都能新增 session，方式是 `timeline add` 或直接指名它。只有開啟任務者可以移除參與者，且開啟者必須留下。`delegate` 接受 `--brief TEXT`，作為委派在工作清單中的簡短標籤。目標、佐證和標籤各自最多 4,096 個位元組，`--audience` 最多 64 個 ID。
 
-**Supervisor。** 每個 home 有一位 supervisor，也就是指揮這些 session 的人。它透過 `--supervisor` 操作，不需要註冊，並參與這個 home 的所有共享任務，包含這個版本之前儲存的任務。它可以讀取、註記、新增參與者、移除自己所開任務的參與者、開啟任務和 review。它沒有 inbox，因此不會是寄件人、收件人或受派者，`timeline` 以外的指令都會拒絕這個旗標。`--supervisor` 和 `--as` 一樣，只是同一個作業系統帳號內的身分標示。Review 不能證明有人核准過任何事。
+**Supervisor。** 每個 home 有一位 supervisor，也就是指揮這些 session 的人。它透過 `--supervisor` 操作，不需要註冊，並參與這個 home 的所有共享任務，包含這個版本之前儲存的任務。它可以讀取、註記、新增參與者、移除自己所開任務的參與者、開啟任務、review，並回答向它提出的[提問](#提問)。它沒有 inbox，因此不會是收件人或受派者，唯一會寄出的訊息是對提問的回答。`timeline`、`question answer`、`question show` 和 `question list` 以外的指令都會拒絕這個旗標。`--supervisor` 和 `--as` 一樣，只是同一個作業系統帳號內的身分標示。Review 不能證明有人核准過任何事。
 
 **工作清單。** `timeline work` 回傳 `timeline`、含 `assignments` 與 `unresolved` 的 `counts`，以及每件委派一筆資料：`task_id`、`event_id`、`requester`、`assignee`、`brief`、`state`、`outcome_count`、最新的五筆 `outcomes`、指名該委派或其結果的最新 `review`，以及 `unresolved`。不論狀態為何，委派在該 review 為 `accepted` 且之後沒有新結果之前，都算未解決。清單不會表示任務已完成。每筆結果和 review 都帶有 `summary`，取文字的第一個非空白行並截至 160 個字元，因此回覆請以一行結論開頭。未指定 `--brief` 時，標籤是指示內容的摘要。
 

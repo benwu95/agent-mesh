@@ -88,11 +88,33 @@ agent-mesh --supervisor timeline review TIMELINE_ID 'One test still fails.' --de
 agent-mesh --supervisor timeline open 'Ship cursor pagination' --audience codex-REVIEWER
 ```
 
-A review names the assignment or outcome events it covers. It sends no mail and wakes nobody, so a session learns of it when it reads the task. A later outcome makes an accepted assignment unresolved again. The supervisor can also read, note, add a session and open a task without a message. It has no inbox, and commands other than `timeline` refuse the flag.
+A review names the assignment or outcome events it covers. It sends no mail and wakes nobody, so a session learns of it when it reads the task. A later outcome makes an accepted assignment unresolved again. The supervisor can also read, note, add a session and open a task without a message. It has no inbox. Apart from `timeline`, only `question answer`, `question show` and `question list` accept the flag.
 
 `--supervisor` labels who acted. Any process of your OS account can pass it, as with `--as`, so a review does not prove that you approved anything.
 
 Each write prints an event ID before it is sent, unless you pass your own with `--event-id`. If a command is interrupted, repeat it with the same arguments and `--event-id`. You get the original result instead of a second task. The audience selects what each session is shown. It does [not isolate](../concepts/how-it-works.md#trust-and-storage) processes of the same OS account.
+
+### Ask a question during an assignment
+
+> Ask whoever gave you the pagination task which page size limit applies.
+
+A session that works on a local delegation asks a question when it needs a fact or a decision before it can finish. Use it in place of a `send` or a `discuss`: the question belongs to the assignment, the task stays `working`, and the answer comes back to the asker alone.
+
+```sh
+agent-mesh question ask TASK_ID 'Which page size limit applies?'
+agent-mesh question ask TASK_ID 'May I change the response format?' --respondent '@supervisor'
+agent-mesh question answer QUESTION_ID 'Use 100.'
+agent-mesh question list --open
+agent-mesh question withdraw QUESTION_ID
+agent-mesh --supervisor question list --open
+agent-mesh --supervisor question answer QUESTION_ID 'Yes, keep the old fields.'
+```
+
+The question goes to the session that delegated the task, also when that session works in another checkout. Within a shared task, `--respondent ID` names another participant. A respondent with a wake adapter is woken as for a `send`. Any other finds the question at its next inbox read or passive reminder. Several questions can be open at once, so the asker goes on with the work that does not depend on them.
+
+The first answer counts. A `reply` to the question message does the same as `question answer`. The asker reads the answer in its inbox or with `replies QUESTION_ID`. An answer triggers no active wake. Like any reply, it is announced by passive reminders only, such as the Claude Code Monitor. A question closes when it is answered, when its asker withdraws it, or when the task is completed, fails or is canceled. A question that was read but not answered causes no further wake. Find it with `question list --open`. The requester and the assignee also see it in `questions` of `status TASK_ID`.
+
+Within a shared task, the timeline shows each question, who answered it and the full text of the answer, so every participant reads them. Nothing is recorded for an assignment outside a shared task. Within a shared task, `--respondent '@supervisor'` asks you. No mail and no wake reach you, so look with `--supervisor question list --open` and answer with `--supervisor question answer`. The asker reads your answer in its inbox, because `replies` does not accept the ID of a question to the supervisor. Quote `'@supervisor'`, because PowerShell reads an unquoted `@name` as a splat. A [Managed Agent](./managed-agents.md) neither asks nor answers a question.
 
 ## The terminal is open but the session is missing
 
@@ -154,7 +176,7 @@ agent-mesh send --repo api --provider codex codex-SESSION 'Please confirm the pa
 
 By default, Claude Code uses the experimental Monitor, falling back to the next prompt without `CLAUDE_CODE_SESSION_ID`. Codex uses `codex queue` for the existing thread. Antigravity checks on the next PreInvocation. Claude and Codex report SessionEnd. Antigravity relies on process and activity signals.
 
-Only pending, unread questions, discussions and delegations can trigger an active wake. Replies and broadcasts remain available in the inbox and through passive reminders. A notification contains a fixed prompt without the body. Success only confirms the notification. Check `wake_error` with `inspect ID` and recover earlier mail with `inbox --all`. Failed notifications are not automatically retried.
+Only a pending, unread `send`, `discuss`, `delegate` or `question` can trigger an active wake. Replies and broadcasts remain available in the inbox and through passive reminders. A notification contains a fixed prompt without the body. Success only confirms the notification. Check `wake_error` with `inspect ID` and recover earlier mail with `inbox --all`. Failed notifications are not automatically retried.
 
 Keep `notify` or choose `passive` to stay in the original native conversation. `autonomous` and custom commands can start separate, billable turns. Provider settings take precedence. See [configuration](../reference/configuration.md).
 

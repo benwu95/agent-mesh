@@ -84,3 +84,13 @@ CREATE TABLE IF NOT EXISTS timeline_messages(
 ) WITHOUT ROWID;
 INSERT OR IGNORE INTO timeline_members(timeline_id,member_id,added_revision)
 SELECT id,'@supervisor',1 FROM timelines;
+CREATE TABLE IF NOT EXISTS questions(
+    id TEXT PRIMARY KEY, task_id TEXT NOT NULL, timeline_id TEXT, asker TEXT NOT NULL,
+    respondent TEXT NOT NULL, body TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'open'
+        CHECK(state IN ('open','answered','withdrawn','closed')),
+    reply_id TEXT, fingerprint TEXT NOT NULL, created INTEGER DEFAULT(unixepoch())
+);
+CREATE INDEX IF NOT EXISTS question_task ON questions(task_id);
+CREATE INDEX IF NOT EXISTS question_asker ON questions(asker);
+CREATE INDEX IF NOT EXISTS question_respondent ON questions(respondent);
