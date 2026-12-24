@@ -40,6 +40,7 @@ Changing the reply envelope affects hooks and managed sessions. Keep the Windows
 - Setup reports `restart_required` after applying settings while a daemon is running. Keep the restart under operator control.
 - Keep the `repo-` and `timeline-` operation prefixes so older daemons reject requests they cannot interpret.
 - `Cli::read` rejects `--supervisor` with a typed `--as` through `ArgMatches`. A clap conflict would also fire on `AGENT_ID`, which every agent shell sets. `handle` in `main.rs` calls `timeline::guard` before it answers `stop`.
+- `run` parses arguments on a thread with an 8 MiB stack. A debug build of the derived parser needs about 1 MiB, the whole main thread on Windows, and each subcommand or argument adds to it.
 - Print a generated event ID to stderr before sending a shared write. An interrupted caller needs it to retry.
 - Idle shutdown requires an on-demand daemon without a TCP listener, outstanding provider references or queued jobs.
 <!-- prospec:auto-end -->

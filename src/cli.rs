@@ -731,7 +731,13 @@ fn dashboard(snapshot: &Value, live: bool) {
 }
 
 pub async fn run() -> Result<()> {
-    let cli = Cli::read(env::args_os()).unwrap_or_else(|e| e.exit());
+    // A debug build of the derived parser needs about 1 MiB of stack, all that Windows gives the main thread.
+    let cli = std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| Cli::read(env::args_os()))?
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        .unwrap_or_else(|e| e.exit());
     if let Command::InstallBundle {
         cli_only,
         all,
