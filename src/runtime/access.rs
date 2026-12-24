@@ -5,7 +5,11 @@ use std::{
     process::Stdio,
     time::Duration,
 };
-use tokio::{io::AsyncReadExt, process::Command, time::timeout};
+use tokio::{
+    io::AsyncReadExt,
+    process::{Child, Command},
+    time::timeout,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -162,14 +166,26 @@ fn compatible(provider: &str, version: &str) -> bool {
 }
 
 // kill_on_drop reaches only the direct child, not commands started by a sandbox.
-#[cfg(unix)]
-struct Group(Option<libc::pid_t>);
+struct Group(Child);
 
+// A group that still exists after this many signals, one per millisecond, is left alone.
+#[cfg(unix)]
+const STOP_ROUNDS: u32 = 1000;
+
+// macOS can miss a process that is being forked when its group is signaled, so one signal is
+// not enough. Once the child is reaped, the group exists only while a process is left in it.
 #[cfg(unix)]
 impl Drop for Group {
     fn drop(&mut self) {
-        if let Some(id) = self.0 {
-            unsafe { libc::kill(-id, libc::SIGKILL) };
+        let Some(id) = self.0.id() else { return };
+        for _ in 0..STOP_ROUNDS {
+            let stopped = unsafe { libc::kill(-(id as libc::pid_t), libc::SIGKILL) } == -1
+                && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+            if stopped {
+                return;
+            }
+            let _ = self.0.try_wait();
+            std::thread::sleep(Duration::from_millis(1));
         }
     }
 }
@@ -178,15 +194,15 @@ async fn probe(cmd: &mut Command) -> Result<String> {
     #[cfg(unix)]
     cmd.process_group(0);
     timeout(Duration::from_secs(10), async {
-        let mut child = cmd
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()?;
-        #[cfg(unix)]
-        let mut group = Group(child.id().map(|id| id as libc::pid_t));
+        let mut child = Group(
+            cmd.stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()?,
+        );
         let mut output = String::new();
         let size = child
+            .0
             .stdout
             .take()
             .context("missing probe output")?
@@ -194,11 +210,7 @@ async fn probe(cmd: &mut Command) -> Result<String> {
             .read_to_string(&mut output)
             .await?;
         ensure!(size <= 4096, "provider or sandbox probe output too large");
-        let status = child.wait().await?;
-        #[cfg(unix)]
-        {
-            group.0 = None;
-        }
+        let status = child.0.wait().await?;
         ensure!(status.success(), "provider or sandbox probe failed");
         Ok(output)
     })
@@ -431,6 +443,49 @@ impl Writer<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // macOS can miss a process that is being forked when a signal goes to its group.
+    #[cfg(unix)]
+    #[test]
+    fn stopping_a_group_reaches_a_command_that_is_forking() {
+        const TRIALS: u64 = 200;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _context = runtime.enter();
+        let dir = tempfile::tempdir().unwrap();
+        let escaped: Vec<_> = (0..TRIALS)
+            .map(|trial| {
+                let started = dir.path().join(format!("started-{trial}"));
+                let escaped = dir.path().join(format!("escaped-{trial}"));
+                let script = format!(
+                    ": > '{}'\n(sleep 1 && : > '{}') &\nwait\n",
+                    started.display(),
+                    escaped.display()
+                );
+                let child = Command::new("/bin/sh")
+                    .args(["-c", &script])
+                    .process_group(0)
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .unwrap();
+                let group = Group(child);
+                while !started.exists() {
+                    std::hint::spin_loop();
+                }
+                let fork = std::time::Instant::now() + Duration::from_micros(trial % 8 * 40);
+                while std::time::Instant::now() < fork {
+                    std::hint::spin_loop();
+                }
+                drop(group);
+                escaped
+            })
+            .collect();
+        std::thread::sleep(Duration::from_millis(1500));
+        let escaped = escaped.iter().filter(|file| file.exists()).count();
+        assert_eq!(escaped, 0, "of {TRIALS} stopped commands");
+    }
 
     #[test]
     fn reject_unknown_or_ambiguous_versions() {

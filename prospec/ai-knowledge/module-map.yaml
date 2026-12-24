@@ -103,8 +103,8 @@ modules:
     relationships:
       depends_on: [ sessions, networking, distribution ]
       used_by: [ cli-daemon, tests ]
-    last_verified: 2026-12-24T13:14:26.718Z
-    source_digest: source-v1:d76b5fc765679b90cc65de63ed4af4cd038603f4f4ebf1f2ff234d88389957ba
+    last_verified: 2026-12-24T14:52:51.873Z
+    source_digest: source-v1:634050b76fc4119c2553d9c3bddcd3f2fab4ffff20f89ec19907646ca1e91e90
   - name: distribution
     category: [ Delivery ]
     description: Builds releases and installs the CLI and provider plugins.

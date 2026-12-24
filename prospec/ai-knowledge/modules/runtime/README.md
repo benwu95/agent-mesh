@@ -38,6 +38,7 @@ Stored `config:` bindings must fail when removed so a built-in command cannot ta
 
 ## Pitfalls
 - The write check samples paths through `codex sandbox` or `confined`, not a real turn. Never redirect to `/dev/null` inside it, because Landlock denies that open.
+- Stop a write check only by dropping its `Group`. One signal can miss a process that macOS is forking, so `Group` repeats the signal until the process group is gone.
 - Keep one `interrupted()` listener from startup to shutdown. Dropping it leaves Tokio's signal handler installed and loses later signals.
 - A reply or broadcast alone cannot authorize an active adapter. Keep passive notices and inbox reads separate from the wake query.
 - Keep `--ignore-rules` on every Codex turn. A saved allow rule runs its command outside the sandbox.
