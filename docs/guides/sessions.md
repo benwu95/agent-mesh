@@ -56,18 +56,41 @@ Inspection tasks, questions, discussions and inbound A2A messages grant no write
 
 > Have Codex in api add cursor pagination and let the reviewer follow along.
 
-Add `--objective` to a delegation to open a shared task that every participant can read. The full text goes to the recipient's inbox and is left out of the shared task. As with any delegation, `list` shows its first 160 characters under `mesh_tasks` after pickup. Participants see the objective, `--brief`, later assignments, notes and outcomes.
+Add `--objective` to a `send`, `discuss` or `delegate` to open a shared task. The message reaches the recipient's inbox as usual, and the task records it with its full text. Every participant reads the objective and everything sent within the task: questions, discussion turns, assignments, their answers, notes and reviews. This keeps one record that a person can check afterwards, so put nothing in such a message that the participants must not read.
 
 ```sh
 agent-mesh delegate --repo api --provider codex 'Add cursor pagination to the list endpoint and run its tests.' --objective 'Ship cursor pagination' --brief 'Endpoint and tests' --audience codex-REVIEWER
-agent-mesh timeline read TIMELINE_ID
-agent-mesh timeline note TIMELINE_ID 'The page limit is 100.'
+agent-mesh send --repo docs 'Which page size does the guide promise?' --timeline TIMELINE_ID
 agent-mesh delegate codex-REVIEWER 'Review the endpoint change.' --timeline TIMELINE_ID
+agent-mesh timeline note TIMELINE_ID 'The page limit is 100.'
+agent-mesh timeline read TIMELINE_ID
+agent-mesh timeline work TIMELINE_ID
 ```
 
-Keep the returned `timeline_id`. An assignment delivers work to its recipient only. A note sends no mail and wakes nobody. Reading leaves mail, tasks and presence unchanged. The recipient closes its task with a `reply`, which is also left out, and can publish the outcome with `timeline note TIMELINE_ID 'Tests pass' --assignment TASK_ID`.
+Keep the returned `timeline_id` and continue within the task with `--timeline`. A message still delivers to its recipient only. A note sends no mail and wakes nobody. Reading leaves mail, tasks and presence unchanged.
 
-`--audience` takes IDs you can address directly. The session that opened the task can add one from another checkout with `timeline add TIMELINE_ID --repo ../docs` and end access with `timeline remove TIMELINE_ID ID`. A participant sees only events published while it takes part. Finish or cancel its assignment before removing it. An offline participant can read. It must rejoin to write.
+Answers need no flag. A `reply` or `follow-up` to a message of the task is recorded by itself, and the reply that closes an assignment is recorded as its outcome. `timeline note TIMELINE_ID 'Tests pass' --assignment TASK_ID` records a further outcome. Mail between the same sessions without the flags stays private, and an assignment stored by an earlier version records no answer.
+
+A session joins by being addressed with `--timeline`, by `--audience` when the task opens, or through `timeline add TIMELINE_ID --repo ../docs`, which any participant can run. It sees only what was recorded after it joined, so give it the background in the message that brings it in. An answer is visible to the participants at the moment it is stored. The answer of a session that was removed after the message reached it is still recorded. Only the opener ends an access, with `timeline remove TIMELINE_ID ID`. Finish or cancel the assignment of that session first. An offline participant can read. It must rejoin to write.
+
+`timeline work` lists each assignment with its state, its newest outcomes and the latest review. It shows only the first line of an answer, up to 160 characters, so begin an answer with one line that states its conclusion. An assignment stays `unresolved` until the latest review that names it or one of its outcomes is `accepted` and no outcome was recorded after that review, whatever its state says. `--brief` gives it a short label in that list.
+
+### Review the work as the supervisor
+
+> Show me what is still open on the pagination task.
+
+You take part in every shared task of your home as the supervisor, without a registration. Pass `--supervisor` in place of `--as`:
+
+```sh
+agent-mesh --supervisor timeline list
+agent-mesh --supervisor timeline work TIMELINE_ID
+agent-mesh --supervisor timeline review TIMELINE_ID 'One test still fails.' --decision changes-requested --reviewed EVENT_ID
+agent-mesh --supervisor timeline open 'Ship cursor pagination' --audience codex-REVIEWER
+```
+
+A review names the assignment or outcome events it covers. It sends no mail and wakes nobody, so a session learns of it when it reads the task. A later outcome makes an accepted assignment unresolved again. The supervisor can also read, note, add a session and open a task without a message. It has no inbox, and commands other than `timeline` refuse the flag.
+
+`--supervisor` labels who acted. Any process of your OS account can pass it, as with `--as`, so a review does not prove that you approved anything.
 
 Each write prints an event ID before it is sent, unless you pass your own with `--event-id`. If a command is interrupted, repeat it with the same arguments and `--event-id`. You get the original result instead of a second task. The audience selects what each session is shown. It does [not isolate](../concepts/how-it-works.md#trust-and-storage) processes of the same OS account.
 

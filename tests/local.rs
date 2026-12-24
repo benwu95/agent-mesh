@@ -1107,10 +1107,10 @@ fn a_shared_task_is_followed_once_across_a_restart() {
     assert_eq!(page["timeline"]["objective"], "ship paging");
     assert_eq!(
         page["timeline"]["participants"],
-        json!(["agy-three", "claude-one", "codex-two"])
+        json!(["@supervisor", "agy-three", "claude-one", "codex-two"])
     );
     loop {
-        for private in ["private-instructions", "other-work", "docs", "private-talk"] {
+        for private in ["other-work", "docs", "private-talk"] {
             assert!(!page.to_string().contains(private), "{private}");
         }
         events.extend(page["events"].as_array().unwrap().clone());
@@ -1123,7 +1123,9 @@ fn a_shared_task_is_followed_once_across_a_restart() {
         );
     }
     assert_eq!(events.len(), 103);
-    assert_eq!(events[1]["text"], "page limit");
+    assert_eq!(events[1]["text"], "private-instructions");
+    assert_eq!(events[1]["brief"], "page limit");
+    assert_eq!(events[1]["to"], "codex-two");
     for (n, note) in events[2..].iter().enumerate() {
         assert_eq!(note["text"], format!("note {n}"));
         assert_eq!(
@@ -1176,8 +1178,437 @@ fn a_shared_task_is_followed_once_across_a_restart() {
     };
     assert_eq!(denied(text(&other, "timeline_id")), denied("missing"));
     let list = as_("codex-two", &["timeline", "list"]);
-    assert_eq!(list.as_array().unwrap().len(), 1);
-    assert_eq!(list[0]["id"], id);
+    assert_eq!(list["timelines"].as_array().unwrap().len(), 1);
+    assert_eq!(list["timelines"][0]["id"], id);
+    assert!(list["next"].is_null());
+}
+
+fn shown<'a>(printed: &'a str, name: &str) -> Vec<&'a str> {
+    printed
+        .lines()
+        .filter_map(|line| line.trim_start().strip_prefix(name)?.strip_prefix("  "))
+        .collect()
+}
+
+#[test]
+fn every_message_within_a_task_is_recorded_with_its_answers() {
+    let home = shared_home();
+    let _daemon = home.start();
+    let as_ = |id: &'static str, args: &[&str]| home.ok(&[&["--as", id], args].concat());
+    let plain = |id: &'static str, args: &[&str]| {
+        let out = home
+            .command()
+            .args(["--as", id])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let asked = as_(
+        "claude-one",
+        &[
+            "send",
+            "--repo",
+            "service",
+            "which port?\x1b[2J",
+            "--objective",
+            "ship",
+        ],
+    );
+    assert_eq!(asked["to"], "codex-two");
+    let id = text(&asked, "timeline_id");
+    as_("codex-two", &["reply", text(&asked, "id"), "8080"]);
+    let talk = as_(
+        "claude-one",
+        &["discuss", "--repo", "service", "split?", "--timeline", id],
+    );
+    let more = as_("codex-two", &["follow-up", text(&talk, "id"), "how?"]);
+    as_("claude-one", &["reply", text(&more, "id"), "by file"]);
+    let aside = as_("claude-one", &["send", "--repo", "service", "aside"]);
+    as_("codex-two", &["reply", text(&aside, "id"), "aside too"]);
+    let work = as_(
+        "claude-one",
+        &[
+            "delegate",
+            "agy-three",
+            "build it\nwith care",
+            "--timeline",
+            id,
+        ],
+    );
+    as_(
+        "agy-three",
+        &["reply", text(&work, "id"), "built\nall tests pass"],
+    );
+
+    let page = as_("claude-one", &["timeline", "read", id]);
+    let events = page["events"].as_array().unwrap();
+    let column = |name: &str| events.iter().map(|e| e[name].clone()).collect::<Vec<_>>();
+    assert_eq!(
+        column("kind"),
+        [
+            "opened",
+            "send",
+            "reply",
+            "discuss",
+            "discuss",
+            "reply",
+            "participant-added",
+            "assignment",
+            "outcome"
+        ]
+    );
+    assert_eq!(
+        column("text")[1..6],
+        ["which port?\x1b[2J", "8080", "split?", "how?", "by file"]
+    );
+    assert_eq!(events[7]["text"], "build it\nwith care");
+    assert_eq!(events[8]["text"], "built\nall tests pass");
+    let recipients = [
+        "codex-two",
+        "claude-one",
+        "codex-two",
+        "claude-one",
+        "codex-two",
+    ];
+    assert_eq!(column("to")[1..6], recipients);
+    assert_eq!(
+        (&events[7]["to"], &events[8]["to"]),
+        (&json!("agy-three"), &json!("claude-one"))
+    );
+    for (answer, question) in [(2, 1), (4, 3), (5, 4), (8, 7)] {
+        assert_eq!(events[answer]["reply_to"], events[question]["event_id"]);
+    }
+    assert_eq!(events[8]["task_id"], work["id"]);
+    assert!(!page.to_string().contains("aside"));
+    assert_eq!(
+        page["timeline"]["participants"],
+        json!(["@supervisor", "agy-three", "claude-one", "codex-two"])
+    );
+    let joined = as_("agy-three", &["timeline", "read", id]);
+    let kinds: Vec<_> = (joined["events"].as_array().unwrap().iter())
+        .map(|e| e["kind"].clone())
+        .collect();
+    assert_eq!(kinds, ["participant-added", "assignment", "outcome"]);
+
+    let inbox = as_("codex-two", &["inbox", "--all", "--peek"]);
+    let mail: Vec<_> = (inbox.as_array().unwrap().iter())
+        .map(|m| (text(m, "text"), m.get("timeline_id").cloned()))
+        .collect();
+    assert_eq!(
+        mail,
+        [
+            ("which port?\x1b[2J", Some(json!(id))),
+            ("split?", Some(json!(id))),
+            ("by file", Some(json!(id))),
+            ("aside", None)
+        ]
+    );
+
+    let printed = plain("claude-one", &["timeline", "read", id]);
+    assert_eq!(shown(&printed, "text")[1], "which port? [2J");
+    assert_eq!(shown(&printed, "to")[..5], recipients);
+    assert_eq!(shown(&printed, "author_type"), ["session"; 9]);
+    let printed = plain("codex-two", &["inbox", "--all", "--peek"]);
+    assert_eq!(shown(&printed, "timeline_id"), [id; 3]);
+
+    let other = as_(
+        "claude-one",
+        &["send", "agy-three", "other", "--objective", "docs"],
+    );
+    as_(
+        "claude-one",
+        &[
+            "delegate",
+            "--repo",
+            "service",
+            "second job",
+            "--timeline",
+            id,
+        ],
+    );
+    let pages = |command: &[&str]| {
+        let first = plain("claude-one", &[command, &["--limit", "1"]].concat());
+        let token = shown(&first, "Next page")[0]
+            .strip_prefix("--page ")
+            .unwrap();
+        let rest = plain(
+            "claude-one",
+            &[command, &["--limit", "1", "--page", token]].concat(),
+        );
+        assert!(shown(&rest, "Next page").is_empty(), "{rest}");
+        [first, rest]
+    };
+    let [first, rest] = pages(&["timeline", "list"]);
+    assert_eq!(shown(&first, "id"), [text(&other, "timeline_id")]);
+    assert_eq!(shown(&rest, "id"), [id]);
+    assert_eq!(shown(&rest, "objective"), ["ship"]);
+    assert!(!first.contains("timelines"), "{first}");
+
+    let [first, rest] = pages(&["timeline", "work", id]);
+    for page in [&first, &rest] {
+        assert_eq!(shown(page, "objective"), ["ship"]);
+        assert_eq!(shown(page, "assignments"), ["2"]);
+        assert_eq!(shown(page, "unresolved"), ["2", "true"]);
+    }
+    assert_eq!(shown(&first, "brief"), ["second job"]);
+    assert_eq!(shown(&first, "assignee"), ["codex-two"]);
+    assert!(shown(&first, "outcome").is_empty(), "{first}");
+    assert_eq!(shown(&rest, "brief"), ["build it"]);
+    assert_eq!(shown(&rest, "state"), ["completed"]);
+    assert_eq!(
+        shown(&rest, "outcome"),
+        [format!(
+            "{}  agy-three: built",
+            text(&events[8], "event_id")
+        )]
+    );
+    assert!(
+        !rest.contains("all tests pass") && !rest.contains("with care"),
+        "{rest}"
+    );
+}
+
+#[test]
+fn the_supervisor_reviews_work_across_a_restart() {
+    let home = shared_home();
+    let daemon = home.start();
+    let as_ = |id: &'static str, args: &[&str]| home.ok(&[&["--as", id], args].concat());
+    // An agent shell sets AGENT_ID, and the flag must win over it.
+    let run = |json: bool, args: &[&str]| {
+        let mut command = home.command();
+        command.env("AGENT_ID", "claude-one").arg("--supervisor");
+        if json {
+            command.arg("--json");
+        }
+        let out = command.args(args).output().unwrap();
+        assert!(out.status.success(), "{args:?}: {}", stderr(&out));
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let supervise = |args: &[&str]| serde_json::from_str::<Value>(&run(true, args)).unwrap();
+    let earlier = as_(
+        "claude-one",
+        &[
+            "delegate",
+            "--repo",
+            "service",
+            "old work",
+            "--objective",
+            "old",
+        ],
+    );
+    drop(daemon);
+    // A home written before the supervisor existed holds no membership for it.
+    rusqlite::Connection::open(home.0.path().join("state/mesh.sqlite3"))
+        .unwrap()
+        .execute(
+            "DELETE FROM timeline_members WHERE member_id='@supervisor'",
+            [],
+        )
+        .unwrap();
+    let daemon = home.start();
+    let listed = supervise(&["timeline", "list"]);
+    assert_eq!(listed["timelines"][0]["id"], earlier["timeline_id"]);
+
+    let opened = supervise(&[
+        "timeline",
+        "open",
+        "ship it",
+        "--evidence",
+        "issue 11",
+        "--audience",
+        "claude-one",
+    ]);
+    let id = text(&opened, "timeline_id");
+    supervise(&["timeline", "note", id, "start with the tests"]);
+    let first = as_(
+        "claude-one",
+        &[
+            "delegate",
+            "--repo",
+            "service",
+            "write tests",
+            "--timeline",
+            id,
+        ],
+    );
+    let second = as_(
+        "claude-one",
+        &["delegate", "agy-three", "write docs", "--timeline", id],
+    );
+    as_(
+        "codex-two",
+        &["reply", text(&first, "id"), "done\nbut one test fails"],
+    );
+    let item = |list: &Value, task: &Value| {
+        let all = list["assignments"].as_array().unwrap();
+        let found = all.iter().find(|a| a["task_id"] == task["id"]);
+        found.cloned().unwrap()
+    };
+    let work = supervise(&["timeline", "work", id]);
+    let reported = item(&work, &first);
+    assert_eq!(reported["outcomes"][0]["summary"], "done");
+    assert_eq!(reported["state"], "completed");
+    assert_eq!(reported["unresolved"], true);
+    let outcome = text(&reported["outcomes"][0], "event_id");
+    let asked = supervise(&[
+        "timeline",
+        "review",
+        id,
+        "fix the test",
+        "--decision",
+        "changes-requested",
+        "--reviewed",
+        outcome,
+    ]);
+    let work = supervise(&["timeline", "work", id]);
+    assert_eq!(item(&work, &first)["unresolved"], true);
+    assert_eq!(item(&work, &first)["review"]["event_id"], asked["event_id"]);
+    drop(daemon);
+    let _daemon = home.start();
+
+    let accepted = supervise(&[
+        "timeline",
+        "review",
+        id,
+        "good enough",
+        "--decision",
+        "accepted",
+        "--reviewed",
+        outcome,
+        "--reviewed",
+        text(&first, "event_id"),
+    ]);
+    let work = supervise(&["timeline", "work", id]);
+    assert_eq!(work["counts"], json!({"assignments":2,"unresolved":1}));
+    let judged = item(&work, &first);
+    assert_eq!(judged["unresolved"], false);
+    assert_eq!(judged["review"]["decision"], "accepted");
+    assert_eq!(judged["review"]["author"], "@supervisor");
+    assert_eq!(item(&work, &second)["unresolved"], true);
+    assert_eq!(item(&work, &second)["state"], "submitted");
+    let same = as_("codex-two", &["timeline", "work", id]);
+    assert_eq!(same["assignments"], work["assignments"]);
+
+    let page = supervise(&["timeline", "read", id]);
+    assert_eq!(page["timeline"]["opener"], "@supervisor");
+    let authors: Vec<_> = (page["events"].as_array().unwrap().iter())
+        .map(|e| (text(e, "kind"), text(e, "author_type")))
+        .collect();
+    assert_eq!(
+        authors,
+        [
+            ("opened", "supervisor"),
+            ("note", "supervisor"),
+            ("participant-added", "session"),
+            ("assignment", "session"),
+            ("participant-added", "session"),
+            ("assignment", "session"),
+            ("outcome", "session"),
+            ("review", "supervisor"),
+            ("review", "supervisor")
+        ]
+    );
+
+    let tasks = supervise(&["timeline", "list", "--limit", "1"]);
+    assert_eq!(
+        tasks["timelines"],
+        json!([{"id":id,"objective":"ship it",
+        "opener":"@supervisor","created":tasks["timelines"][0]["created"]}])
+    );
+    let rest = supervise(&[
+        "timeline",
+        "list",
+        "--limit",
+        "1",
+        "--page",
+        text(&tasks, "next"),
+    ]);
+    assert_eq!(rest["timelines"][0]["id"], earlier["timeline_id"]);
+    assert!(rest["next"].is_null());
+    let open = supervise(&["timeline", "work", id, "--limit", "1"]);
+    assert_eq!(open["assignments"], json!([item(&work, &second)]));
+    let done = supervise(&[
+        "timeline",
+        "work",
+        id,
+        "--limit",
+        "1",
+        "--page",
+        text(&open, "next"),
+    ]);
+    assert_eq!(done["assignments"], json!([judged]));
+    assert_eq!(done["counts"], work["counts"]);
+    assert!(done["next"].is_null());
+    let printed = run(false, &["timeline", "work", id]);
+    assert_eq!(
+        shown(&printed, "review"),
+        [format!(
+            "{}  @supervisor accepted: good enough",
+            text(&accepted, "event_id")
+        )]
+    );
+
+    let rows = || {
+        let mut rows = shared_rows(&home);
+        rows.extend(select(&home, "SELECT 'agents '||count(*) FROM agents"));
+        rows
+    };
+    let before = rows();
+    for args in [
+        &["--supervisor", "send", "codex-two", "hi"][..],
+        &["--supervisor", "inbox"],
+        &["--supervisor", "stop"],
+        &["--supervisor", "--as", "claude-one", "timeline", "list"],
+    ] {
+        let out = home.output(args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
+        assert!(stderr(&out).contains("--supervisor"), "{args:?}");
+    }
+    home.fails(&["--as", "claude-one", "timeline", "open", "goal"]);
+    home.fails(&[
+        "--as",
+        "claude-one",
+        "timeline",
+        "review",
+        id,
+        "ok",
+        "--decision",
+        "accepted",
+        "--reviewed",
+        outcome,
+    ]);
+    #[cfg(unix)]
+    for (request, refusal) in [
+        (
+            json!({"op":"peer-add","supervisor":true,"id":"far","url":"http://127.0.0.1:9"}),
+            "the supervisor acts only on shared tasks",
+        ),
+        (
+            json!({"op":"stop","supervisor":true}),
+            "the supervisor acts only on shared tasks",
+        ),
+        (
+            json!({"op":"stop","agent":"@supervisor"}),
+            "the supervisor has no mailbox and joins every shared task by itself",
+        ),
+    ] {
+        use std::io::{BufRead, BufReader, Write};
+        let socket = home.0.path().join("state/agent.sock");
+        let mut conn = std::os::unix::net::UnixStream::connect(socket).unwrap();
+        conn.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        writeln!(conn, "{request}").unwrap();
+        let mut line = String::new();
+        BufReader::new(conn).read_line(&mut line).unwrap();
+        let result: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(result, json!({"ok":false,"error":refusal}), "{line}");
+    }
+    assert_eq!(rows(), before);
+    assert_eq!(
+        supervise(&["timeline", "work", id])["counts"],
+        work["counts"]
+    );
 }
 
 #[test]
@@ -1245,6 +1676,13 @@ fn shared_assignments_deliver_once_and_only_to_the_assignee() {
             "--objective",
             "ambiguous",
         ][..],
+        &["delegate", "--repo", "service", "work", "--timeline", id],
+    ] {
+        home.fails(&[&["--as", "claude-one"], args].concat());
+    }
+    assert_eq!(shared_rows(&home), one);
+    let joined = as_(
+        "claude-one",
         &[
             "delegate",
             "--repo",
@@ -1253,10 +1691,16 @@ fn shared_assignments_deliver_once_and_only_to_the_assignee() {
             "--timeline",
             id,
         ],
-    ] {
-        home.fails(&[&["--as", "claude-one"], args].concat());
-    }
-    assert_eq!(shared_rows(&home), one);
+    );
+    assert_eq!(joined["to"], "codex-four");
+    let seen = as_("codex-four", &["timeline", "read", id]);
+    let kinds: Vec<_> = seen["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| text(e, "kind"))
+        .collect();
+    assert_eq!(kinds, ["participant-added", "assignment"]);
 
     let second = as_(
         "claude-one",
@@ -1282,13 +1726,21 @@ fn shared_assignments_deliver_once_and_only_to_the_assignee() {
     );
     as_("agy-three", &["reply", task, "private-result"]);
     let page = as_("codex-two", &["timeline", "read", id]);
-    let last = page["events"].as_array().unwrap().last().unwrap();
-    assert_eq!(last["event_id"], outcome["event_id"]);
-    assert_eq!(last["kind"], "outcome");
-    assert_eq!(last["author"], "agy-three");
-    assert_eq!(last["reply_to"], second["event_id"]);
-    assert_eq!(last["state"], "completed");
-    assert!(!page.to_string().contains("private-result"));
+    let events = page["events"].as_array().unwrap();
+    let [noted, answered] = &events[events.len() - 2..] else {
+        panic!("{page}");
+    };
+    assert_eq!(noted["event_id"], outcome["event_id"]);
+    assert_eq!(noted["text"], "review passed");
+    assert_eq!(answered["text"], "private-result");
+    assert_eq!(answered["to"], "claude-one");
+    for last in [noted, answered] {
+        assert_eq!(last["kind"], "outcome");
+        assert_eq!(last["author"], "agy-three");
+        assert_eq!(last["task_id"], task);
+        assert_eq!(last["reply_to"], second["event_id"]);
+        assert_eq!(last["state"], "completed");
+    }
 }
 
 #[test]
@@ -1312,10 +1764,10 @@ fn a_session_in_another_checkout_joins_and_leaves_a_shared_task() {
     ] {
         home.fails(&[&["--as", "claude-one"], args].concat());
     }
-    home.fails(&["--as", "agy-three", "timeline", "add", id, "--repo", "docs"]);
+    home.fails(&["--as", "agy-three", "timeline", "remove", id, "claude-one"]);
     assert_eq!(shared_rows(&home), before);
 
-    opener(&["timeline", "add", id, "--repo", "docs"]);
+    as_("agy-three", &["timeline", "add", id, "--repo", "docs"]);
     assert_eq!(as_("codex-docs", &["inbox", "--peek"]), json!([]));
     let work = opener(&["delegate", "--repo", "docs", "write", "--timeline", id]);
     assert_eq!(work["to"], "codex-docs");
@@ -1330,7 +1782,7 @@ fn a_session_in_another_checkout_joins_and_leaves_a_shared_task() {
     let page = opener(&["timeline", "read", id]);
     assert_eq!(
         page["timeline"]["participants"],
-        json!(["agy-three", "claude-one"])
+        json!(["@supervisor", "agy-three", "claude-one"])
     );
     let events = page["events"].as_array().unwrap();
     let kinds: Vec<_> = events.iter().map(|e| text(e, "kind")).collect();
@@ -1342,6 +1794,7 @@ fn a_session_in_another_checkout_joins_and_leaves_a_shared_task() {
             "participant-added",
             "assignment",
             "note",
+            "outcome",
             "participant-removed"
         ]
     );

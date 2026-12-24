@@ -13,6 +13,7 @@ Use `agent-mesh --help` to list commands, `agent-mesh COMMAND --help` for argume
 | --- | --- |
 | `--home DIR` | Override `AGENT_HOME`. Each private directory has its own daemon, configuration and database. The default is `~/.agent-mesh`. |
 | `--as ID` | Override `AGENT_ID` to act as a local session. Use the identity assigned to your session. This selects a sender within the same OS account. |
+| `--supervisor` | Act on shared tasks as the supervisor, the person who directs the sessions. Works only with `timeline` commands, takes precedence over `AGENT_ID` and fails together with `--as`. See [Shared tasks](#shared-tasks). |
 | `--no-start` | Fail if a request needs a daemon and none is running. Useful with `list` to check a running service. |
 | `--json` | Print the result as JSON. `watch` and `start` emit one JSON value per snapshot or event. `skill` and `shell init` return JSON strings. |
 
@@ -119,20 +120,31 @@ A local delegation begins as `submitted`. Reading the inbox without `--peek` mov
 
 ### Shared tasks
 
-A delegation with `--objective` or `--timeline` belongs to a shared task. All participants are local sessions. Both the CLI and the daemon must support shared tasks. An older daemon answers `unknown operation` and delivers nothing.
+A `send`, `discuss` or `delegate` with `--objective` or `--timeline` belongs to a shared task. The message reaches the recipient's inbox as usual, and the task records it with its full text for every participant. All participants are local sessions, plus the supervisor. Both the CLI and the daemon must support shared tasks. An older daemon answers `unknown operation` and delivers nothing.
 
 | Command | Effect |
 | --- | --- |
-| `delegate TO TEXT --objective GOAL [--evidence TEXT] [--audience ID]...` | Open a shared task with its first assignment. The participants are you, the recipient and each `--audience` ID. Returns `timeline_id` and `event_id` with the task. |
-| `delegate TO TEXT --timeline TIMELINE_ID` | Add an assignment. You and the recipient must already participate. |
-| `timeline list` | List the 100 newest shared tasks you currently participate in. |
-| `timeline read TIMELINE_ID [--limit N] [--page TOKEN]` | Show participants and events, oldest first. `--limit` accepts 1–100 and defaults to 50. Pass `next` as `--page` with the same limit to continue. Changes no mail, task or presence. |
-| `timeline note TIMELINE_ID TEXT [--reply-to EVENT_ID] [--assignment TASK_ID]` | Share text without mail or a wake. `--assignment` publishes the outcome of a task assigned to you. |
+| `send\|discuss\|delegate TO TEXT --objective GOAL [--evidence TEXT] [--audience ID]...` | Open a shared task with its first message. The participants are you, the recipient, each `--audience` ID and the supervisor. Returns `timeline_id` and `event_id` with the message or task. |
+| `send\|discuss\|delegate TO TEXT --timeline TIMELINE_ID` | Send within a task you participate in. A recipient that does not participate yet joins by being addressed. |
+| `timeline open GOAL [--evidence TEXT] [--audience ID]...` | Open a shared task without a message. Supervisor only. |
+| `timeline list [--limit N] [--page TOKEN]` | List the shared tasks you currently participate in, newest first, as `timelines` and `next`. |
+| `timeline read TIMELINE_ID [--limit N] [--page TOKEN]` | Show participants and events, oldest first. `--limit` defaults to 50. Changes no mail, task or presence. |
+| `timeline work TIMELINE_ID [--limit N] [--page TOKEN]` | List the assignments of a task with their outcomes and latest review, unresolved first. Changes no mail, task or presence. |
+| `timeline note TIMELINE_ID TEXT [--reply-to EVENT_ID] [--assignment TASK_ID]` | Share text without mail or a wake. `--assignment` records a further outcome of a task assigned to you. |
+| `timeline review TIMELINE_ID TEXT --decision accepted\|changes-requested --reviewed EVENT_ID...` | Record a decision on 1 to 64 events of the task, without mail or a wake. Supervisor only. |
 | `timeline add TIMELINE_ID ID` | Add a participant. Also accepts `--repo REPO [--provider NAME] [ID]`, using the worktree routing above. |
 | `timeline remove TIMELINE_ID ID` | End a participant's access. Its earlier events keep their author. Finish or cancel its open assignments first. |
 
-Both `delegate` forms accept `--brief TEXT`, a summary for the participants. `TEXT` goes to the recipient's inbox and is left out of the shared task. After pickup, `list` and `inspect` show its first 160 characters under `mesh_tasks`, as for any delegation. The goal, evidence and brief each fit in 4,096 bytes. `--audience` accepts up to 64 IDs. Only the session that opened the task can add or remove participants, and it cannot remove itself.
+**What a task records.** Each message sent with one of the two flags is an event of kind `send`, `discuss` or `assignment` that carries `text` and `to`. A `reply` or `follow-up` to a recorded message is recorded by itself, as `reply` or `discuss`. The reply that completes an assignment, and the result of a managed agent that fails or stops, is recorded as an `outcome`. An answer is recorded even when its author was removed after the message reached it. A removed requester still gets the answer as mail. Mail between the same sessions without the flags stays outside the task, and an assignment stored by an earlier version records no answer. An inbox entry of a recorded message carries `timeline_id`.
+
+Every event names its `author` and an `author_type` of `session` or `supervisor`. A participant sees the events recorded while it participated, so a session that joins later needs the background in the message that addresses it. An offline participant can still read. It must rejoin to write. Unregistering ends access, and registering the same manual ID again restores it.
+
+**Participants.** Any participant adds a session, with `timeline add` or by addressing it. Only the opener removes one, and the opener stays. `delegate` accepts `--brief TEXT`, a short label of the assignment in the work list. The goal, evidence and brief each fit in 4,096 bytes. `--audience` accepts up to 64 IDs.
+
+**The supervisor.** Each home has one supervisor, the person who directs its sessions. It acts through `--supervisor`, needs no registration and takes part in every shared task of the home, including those stored before this version. It reads, notes, adds, removes where it opened the task, opens and reviews. It has no mailbox, so it is never a sender, recipient or assignee, and every command other than `timeline` refuses the flag. `--supervisor` is an attribution within the same OS account, like `--as`. A review does not prove that a person approved anything.
+
+**The work list.** `timeline work` returns `timeline`, `counts` with `assignments` and `unresolved`, and one entry per assignment: `task_id`, `event_id`, `requester`, `assignee`, `brief`, `state`, `outcome_count`, the five newest `outcomes`, the latest `review` that names the assignment or one of its outcomes, and `unresolved`. An assignment stays unresolved until that review is `accepted` and no outcome was recorded after it, whatever its state. The list never states that a task is complete. Each outcome and the review carry a `summary`, the first non-blank line of their text cut at 160 characters, so begin an answer with one line that states its conclusion. Without `--brief`, the label is the summary of the instruction.
+
+**Pages.** `--limit` accepts 1 to 100 and defaults to 100 for `timeline list` and `timeline work`. While `next` is set, pass it as `--page` with the same limit. A token works only for the command, reader and limit it came from, and for `read` and `work` only for the same task and while the reader stays a participant. `timeline read` and `timeline work` page over what the first page saw: later pages of `work` keep its marks, outcomes, reviews and counts, and show the current state. A task opened after the first page of `timeline list` appears on no later page.
 
 Every write accepts `--event-id UUID`. Without it, the CLI generates one and prints it to stderr before sending. Repeating a request with the same ID and the same arguments returns the original result with `duplicate`. The same ID with different arguments fails, including a different way to select the same recipient. A retry with a `--repo` path needs that checkout to exist. If it is gone, find the task with `tasks` or `timeline list`.
-
-A participant sees events published while it participated. An offline participant can still read. It must rejoin to write. Unregistering ends access, and registering the same manual ID again restores it.

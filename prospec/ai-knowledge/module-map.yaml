@@ -19,13 +19,13 @@ modules:
       - src/ipc_windows.rs
       - src/manage.rs
       - src/shell.rs
-    keywords: [ cli.rs, dispatch, IPC, AGENT_HOME, setup, doctor ]
+    keywords: [ cli.rs, dispatch, IPC, AGENT_HOME, --supervisor, setup, doctor ]
     aliases: [ on-demand startup, named pipe, shell functions ]
     relationships:
       depends_on: [ sessions, networking, runtime, distribution ]
       used_by: [ tests ]
-    last_verified: 2026-12-23T08:49:04.145Z
-    source_digest: source-v1:bf820a6ab07c0d1386362332a47fa3fba1f0db397f4881542be8108aca088811
+    last_verified: 2026-12-23T19:12:41.717Z
+    source_digest: source-v1:02c58a21605b221cfd5e586e583ee590e207468b4f9bff8a472e81566b84184f
   - name: sessions
     category: [ Application ]
     description: Stores profiles, messages, tasks and host presence in SQLite.
@@ -40,12 +40,23 @@ modules:
       - src/processes/**
       - src/windows_identity.rs
     keywords: [ Store, schema.sql, timeline.rs, presence, processes, --repo, inbox ]
-    aliases: [ worktree routing, mailbox, delegation, shared task, audience, heartbeat ]
+    aliases:
+      [
+        worktree routing,
+        mailbox,
+        delegation,
+        shared task,
+        audience,
+        supervisor,
+        review decision,
+        work list,
+        heartbeat
+      ]
     relationships:
       depends_on: []
       used_by: [ cli-daemon, networking, runtime, tests ]
-    last_verified: 2026-12-23T08:49:04.145Z
-    source_digest: source-v1:0b305ba25aa998b1b9f97010661e56d7bb2e34bba3641b9caa84404c694e85a2
+    last_verified: 2026-12-24T01:52:48.371Z
+    source_digest: source-v1:3a38008a3e7ce1f0299a3d6e35f3e7b5c42250d4ef45aafa9d7afb6220d5ebf7
   - name: networking
     category: [ Application ]
     description: Serves A2A cards and RPCs and contacts remote peers.
@@ -79,8 +90,8 @@ modules:
     relationships:
       depends_on: [ sessions, networking, distribution ]
       used_by: [ cli-daemon, tests ]
-    last_verified: 2026-12-23T08:49:04.145Z
-    source_digest: source-v1:55192b8808812daea295efc532ebc6543983fddf90670e65d50700f4d7a4a07a
+    last_verified: 2026-12-23T18:44:14.381Z
+    source_digest: source-v1:d76b5fc765679b90cc65de63ed4af4cd038603f4f4ebf1f2ff234d88389957ba
   - name: distribution
     category: [ Delivery ]
     description: Builds releases and installs the CLI and provider plugins.
@@ -121,8 +132,8 @@ modules:
     relationships:
       depends_on: []
       used_by: [ cli-daemon, runtime, tests ]
-    last_verified: 2026-12-23T08:49:04.145Z
-    source_digest: source-v1:e78492f33db21826d2bc1226ade236aca57a9563c2e1cf56772865a343465005
+    last_verified: 2026-12-23T19:12:41.717Z
+    source_digest: source-v1:e7ce3cb889e0fe18ebb0002ae843b18f92e6642e17e9121e5aa353f8437887a8
   - name: tests
     category: [ Delivery ]
     description: Exercises the binary, provider adapters and installers.
@@ -135,5 +146,5 @@ modules:
     relationships:
       depends_on: [ cli-daemon, sessions, networking, runtime, distribution ]
       used_by: []
-    last_verified: 2026-12-23T08:49:04.145Z
-    source_digest: source-v1:12b507dc37f6ac4617447493a315bae1d06b7eb4556ebd1f7be09c0562cb3a9b
+    last_verified: 2026-12-23T19:43:00.735Z
+    source_digest: source-v1:d135856fe4959e528426664c6f2031064208011d516d98772f4cd7811ee23aa4

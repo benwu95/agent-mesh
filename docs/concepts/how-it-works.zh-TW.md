@@ -40,7 +40,7 @@ flowchart LR
 
 即使喚醒失敗，未讀訊息仍會保留。用 `agent-mesh inspect ID` 檢查 `wake_error`，再從收件人的 inbox 讀取訊息。取消任務後，遲到的回覆無法將它改為已完成，但已執行的外部操作仍可能產生影響。
 
-委派加上 `--objective` 會同時開啟**共享任務**。daemon 在同一筆交易中儲存委派與任務 timeline 上的事件。參與者可以在 timeline 新增筆記與結果，並分頁讀取。只有委派會產生訊息並可能觸發喚醒。詳見[讓多個 session 追蹤同一件任務](../guides/sessions.zh-TW.md#讓多個-session-追蹤同一件任務)。
+`send`、`discuss` 或 `delegate` 加上 `--objective` 會同時開啟**共享任務**，加上 `--timeline` 則在既有任務內繼續。daemon 在同一筆交易中儲存訊息與任務 timeline 上的事件，並在儲存回覆時記錄每則回覆。參與者可以在 timeline 新增筆記，並分頁讀取 timeline 與工作清單。Supervisor 是指揮這些 session 的人，參與所有任務並記錄 review 決定。筆記與 review 不會寄送訊息，只有訊息本身會進入 inbox 並可能觸發喚醒。詳見[讓多個 session 追蹤同一件任務](../guides/sessions.zh-TW.md#讓多個-session-追蹤同一件任務)。
 
 ## 信任範圍與儲存方式
 

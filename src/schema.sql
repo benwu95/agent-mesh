@@ -78,3 +78,9 @@ CREATE INDEX IF NOT EXISTS timeline_revision
 ON timeline_events(timeline_id,origin_id,membership_revision);
 CREATE UNIQUE INDEX IF NOT EXISTS timeline_assignment ON timeline_events(task_id)
 WHERE kind='assignment';
+CREATE TABLE IF NOT EXISTS timeline_messages(
+    message_id TEXT PRIMARY KEY, timeline_id TEXT NOT NULL, event_id TEXT NOT NULL,
+    UNIQUE(timeline_id,event_id)
+) WITHOUT ROWID;
+INSERT OR IGNORE INTO timeline_members(timeline_id,member_id,added_revision)
+SELECT id,'@supervisor',1 FROM timelines;

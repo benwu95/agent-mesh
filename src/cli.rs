@@ -7,7 +7,9 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail};
-use clap::{Parser, Subcommand};
+use clap::{
+    CommandFactory, FromArgMatches, Parser, Subcommand, error::ErrorKind, parser::ValueSource,
+};
 use serde::Serialize;
 use serde_json::Value;
 use tokio::{
@@ -24,6 +26,9 @@ struct Cli {
     /// Local session ID making the request
     #[arg(long = "as", global = true, env = "AGENT_ID")]
     agent: Option<String>,
+    /// Act on shared tasks as the supervisor, the person who directs the sessions
+    #[arg(long, global = true)]
+    supervisor: bool,
     /// Never launch a missing daemon
     #[arg(long, global = true)]
     no_start: bool,
@@ -32,6 +37,28 @@ struct Cli {
     json: bool,
     #[command(subcommand)]
     command: Command,
+}
+
+impl Cli {
+    // AGENT_ID is set in every agent shell, so only an --as typed with --supervisor conflicts.
+    fn read<I, T>(args: I) -> Result<Self, clap::Error>
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<std::ffi::OsString> + Clone,
+    {
+        let matches = Self::command().try_get_matches_from(args)?;
+        let cli = Self::from_arg_matches(&matches)?;
+        if cli.supervisor {
+            let refuse = |reason| Err(Self::command().error(ErrorKind::ArgumentConflict, reason));
+            if matches.value_source("agent") == Some(ValueSource::CommandLine) {
+                return refuse("--supervisor cannot be used with --as");
+            }
+            if !matches!(cli.command, Command::Timeline(_)) {
+                return refuse("--supervisor acts only on shared tasks. Use it with timeline");
+            }
+        }
+        Ok(cli)
+    }
 }
 
 #[derive(Subcommand, Serialize)]
@@ -192,10 +219,10 @@ enum Command {
         #[serde(flatten)]
         repository: Repository,
     },
-    /// Send a direct message
+    /// Send a direct message. --objective opens a shared task
     #[command(allow_missing_positional = true)]
     Send(Delivery),
-    /// Start a discussion with one local session
+    /// Start a discussion with one local session. --objective opens a shared task
     #[command(allow_missing_positional = true)]
     Discuss(Delivery),
     /// Continue with the original sender unless its managed runtime has stopped
@@ -268,14 +295,7 @@ struct Delivery {
     #[command(flatten)]
     #[serde(flatten)]
     repository: Repository,
-}
-
-#[derive(clap::Args, Serialize)]
-struct Delegation {
-    #[command(flatten)]
-    #[serde(flatten)]
-    delivery: Delivery,
-    /// Open a shared task with this goal, visible to its participants
+    /// Open a shared task with this goal. TEXT is recorded for every participant
     #[arg(long, group = "shared")]
     #[serde(skip_serializing_if = "Option::is_none")]
     objective: Option<String>,
@@ -292,18 +312,37 @@ struct Delegation {
     )]
     #[serde(skip_serializing_if = "Vec::is_empty")]
     audience: Vec<String>,
-    /// Attach the assignment to an existing shared task
+    /// Send within an existing shared task. TEXT is recorded for every participant
     #[arg(long, value_name = "TIMELINE_ID", group = "shared")]
     #[serde(skip_serializing_if = "Option::is_none")]
     timeline: Option<String>,
-    /// Summary of the assignment for the participants. TEXT is left out of the shared task
-    #[arg(long, requires = "shared")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    brief: Option<String>,
     /// UUID that makes a retry safe. Generated when omitted
     #[arg(long, value_name = "UUID", requires = "shared")]
     #[serde(skip_serializing_if = "Option::is_none")]
     event_id: Option<String>,
+}
+
+#[derive(clap::Args, Serialize)]
+struct Delegation {
+    #[command(flatten)]
+    #[serde(flatten)]
+    delivery: Delivery,
+    /// Short label of the assignment in the work list of the shared task
+    #[arg(long, requires = "shared")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    brief: Option<String>,
+}
+
+#[derive(clap::Args, Serialize)]
+struct Page {
+    /// Entries per page, up to 100. Defaults to 100
+    #[arg(long)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    limit: Option<u32>,
+    /// Token from the previous page
+    #[arg(long, value_name = "TOKEN")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    page: Option<String>,
 }
 
 #[derive(clap::Args, Serialize)]
@@ -317,9 +356,54 @@ struct EventId {
 #[derive(Subcommand, Serialize)]
 #[serde(tag = "op")]
 enum Timeline {
-    /// List the 100 newest shared tasks you participate in
+    /// Open a shared task without sending a message. Only with --supervisor
+    #[serde(rename = "timeline-open")]
+    Open {
+        /// Goal of the task, visible to its participants
+        objective: String,
+        /// Initial evidence for the shared task
+        #[arg(long)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        evidence: Option<String>,
+        /// A local session that can follow the task. Repeat for more
+        #[arg(long, value_name = "ID")]
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        audience: Vec<String>,
+        #[command(flatten)]
+        #[serde(flatten)]
+        event: EventId,
+    },
+    /// List the shared tasks you participate in, newest first
     #[serde(rename = "timeline-list")]
-    List,
+    List {
+        #[command(flatten)]
+        #[serde(flatten)]
+        page: Page,
+    },
+    /// List the assignments of a shared task with their outcomes and latest review
+    #[serde(rename = "timeline-work")]
+    Work {
+        #[arg(value_name = "TIMELINE_ID")]
+        timeline: String,
+        #[command(flatten)]
+        #[serde(flatten)]
+        page: Page,
+    },
+    /// Record a review decision on events of a shared task. Only with --supervisor
+    #[serde(rename = "timeline-review")]
+    Review {
+        #[arg(value_name = "TIMELINE_ID")]
+        timeline: String,
+        text: String,
+        #[arg(long, value_parser = ["accepted", "changes-requested"])]
+        decision: String,
+        /// Assignment or outcome event this decision covers. Repeat for more
+        #[arg(long, value_name = "EVENT_ID", required = true)]
+        reviewed: Vec<String>,
+        #[command(flatten)]
+        #[serde(flatten)]
+        event: EventId,
+    },
     /// Read a shared task without changing mail, tasks or presence
     #[serde(rename = "timeline-read")]
     Read {
@@ -352,7 +436,7 @@ enum Timeline {
         #[serde(flatten)]
         event: EventId,
     },
-    /// Add a participant. Only the session that opened the task can do this
+    /// Add a participant. Any participant can do this
     #[serde(rename = "timeline-add")]
     Add {
         #[arg(value_name = "TIMELINE_ID")]
@@ -368,7 +452,7 @@ enum Timeline {
         #[serde(flatten)]
         event: EventId,
     },
-    /// Remove a participant. Earlier events keep their author
+    /// Remove a participant. Only the opener can do this. Earlier events keep their author
     #[serde(rename = "timeline-remove")]
     Remove {
         #[arg(value_name = "TIMELINE_ID")]
@@ -397,7 +481,7 @@ enum Peer {
     Remove { id: String },
 }
 
-fn request(command: &Command, agent: Option<String>) -> Result<Value> {
+fn request(command: &Command, agent: Option<String>, supervisor: bool) -> Result<Value> {
     let mut data = match command {
         Command::Peer(peer) => serde_json::to_value(peer)?,
         Command::Timeline(timeline) => serde_json::to_value(timeline)?,
@@ -413,11 +497,13 @@ fn request(command: &Command, agent: Option<String>) -> Result<Value> {
     {
         data["op"] = Value::String("sessions".into());
     }
-    if let Command::Delegate(delegation) = command
-        && (delegation.objective.is_some() || delegation.timeline.is_some())
+    if let Command::Send(delivery)
+    | Command::Discuss(delivery)
+    | Command::Delegate(Delegation { delivery, .. }) = command
+        && (delivery.objective.is_some() || delivery.timeline.is_some())
     {
-        // Older daemons must reject a shared assignment rather than delivering it privately.
-        data["op"] = Value::String("timeline-delegate".into());
+        // Older daemons must reject a shared message rather than delivering it privately.
+        data["op"] = Value::String(format!("timeline-{}", data["op"].as_str().unwrap()));
     }
     if let Some(raw) = data["repo"].as_str() {
         let selector = crate::repo::selector(raw)?;
@@ -437,7 +523,9 @@ fn request(command: &Command, agent: Option<String>) -> Result<Value> {
         ))?;
         data["workspace"] = serde_json::to_value(cwd)?;
     }
-    if let Some(agent) = agent {
+    if supervisor {
+        data["supervisor"] = Value::Bool(true);
+    } else if let Some(agent) = agent {
         data["agent"] = Value::String(agent);
     }
     Ok(data)
@@ -448,7 +536,14 @@ fn fill_event_id(req: &mut Value) -> Option<String> {
     if !req["event_id"].is_null()
         || !matches!(
             op.strip_prefix("repo-").unwrap_or(op),
-            "timeline-delegate" | "timeline-note" | "timeline-add" | "timeline-remove"
+            "timeline-send"
+                | "timeline-discuss"
+                | "timeline-delegate"
+                | "timeline-open"
+                | "timeline-note"
+                | "timeline-review"
+                | "timeline-add"
+                | "timeline-remove"
         )
     {
         return None;
@@ -567,6 +662,28 @@ fn display(data: &Value) {
     }
 }
 
+fn work(list: &Value) {
+    display(&list["timeline"]);
+    println!();
+    display(&list["counts"]);
+    for assignment in list["assignments"].as_array().into_iter().flatten() {
+        let mut flat = assignment.clone();
+        let (outcomes, review) = (flat["outcomes"].take(), flat["review"].take());
+        println!();
+        display(&flat);
+        for outcome in outcomes.as_array().into_iter().flatten() {
+            let [event, author, summary] =
+                ["event_id", "author", "summary"].map(|k| field(&outcome[k]));
+            println!("{:>12}  {event}  {author}: {summary}", "outcome");
+        }
+        if !review.is_null() {
+            let [event, author, decision, summary] =
+                ["event_id", "author", "decision", "summary"].map(|k| field(&review[k]));
+            println!("{:>12}  {event}  {author} {decision}: {summary}", "review");
+        }
+    }
+}
+
 fn dashboard(snapshot: &Value, live: bool) {
     if live {
         print!("\x1b[H\x1b[2J");
@@ -614,7 +731,7 @@ fn dashboard(snapshot: &Value, live: bool) {
 }
 
 pub async fn run() -> Result<()> {
-    let cli = Cli::parse();
+    let cli = Cli::read(env::args_os()).unwrap_or_else(|e| e.exit());
     if let Command::InstallBundle {
         cli_only,
         all,
@@ -742,7 +859,7 @@ pub async fn run() -> Result<()> {
 
     let watch = matches!(cli.command, Command::Watch { .. });
     let repeat = matches!(cli.command, Command::Watch { once: false });
-    let mut req = request(&cli.command, cli.agent)?;
+    let mut req = request(&cli.command, cli.agent, cli.supervisor)?;
     if let Some(id) = fill_event_id(&mut req) {
         eprintln!("To retry this request, repeat it with --event-id {id}");
     }
@@ -791,10 +908,18 @@ pub async fn run() -> Result<()> {
             println!("{data}");
         } else if watch {
             dashboard(&data, repeat && io::stdout().is_terminal());
-        } else if matches!(cli.command, Command::Timeline(Timeline::Read { .. })) {
-            display(&data["timeline"]);
-            println!();
-            display(&data["events"]);
+        } else if let Command::Timeline(timeline) = &cli.command {
+            match timeline {
+                Timeline::Read { .. } => {
+                    display(&data["timeline"]);
+                    println!();
+                    display(&data["events"]);
+                }
+                Timeline::Work { .. } => work(&data),
+                // A daemon that predates the pages answers with the list itself.
+                Timeline::List { .. } if data.is_object() => display(&data["timelines"]),
+                _ => display(&data),
+            }
             if let Some(token) = data["next"].as_str() {
                 println!("Next page  --page {}", clean(token));
             }
@@ -812,7 +937,6 @@ pub async fn run() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use clap::CommandFactory;
     use serde_json::json;
 
     #[test]
@@ -820,77 +944,168 @@ mod tests {
         Cli::command().debug_assert();
         let cli = Cli::parse_from(["agent-mesh", "inbox", "--as", "alice", "--peek"]);
         assert_eq!(
-            request(&cli.command, cli.agent).unwrap(),
+            request(&cli.command, cli.agent, false).unwrap(),
             json!({
                 "op":"inbox","all":false,"peek":true,"agent":"alice"
             })
         );
         let cli = Cli::parse_from(["agent-mesh", "peer", "remove", "bob"]);
         assert_eq!(
-            request(&cli.command, None).unwrap(),
+            request(&cli.command, None, false).unwrap(),
             json!({"op":"peer-remove","id":"bob"})
         );
     }
 
     fn parse(args: &[&str]) -> Option<Value> {
-        let cli = Cli::try_parse_from([&["agent-mesh", "--as", "alice"], args].concat()).ok()?;
-        Some(request(&cli.command, cli.agent).unwrap())
+        let cli = Cli::read([&["agent-mesh", "--as", "alice"], args].concat()).ok()?;
+        Some(request(&cli.command, cli.agent, cli.supervisor).unwrap())
     }
 
     #[test]
-    fn shared_delegations_use_their_own_operation() {
-        assert_eq!(
-            parse(&["delegate", "bob", "work"]).unwrap().to_string(),
-            r#"{"agent":"alice","op":"delegate","text":"work","to":"bob"}"#
-        );
-        assert_eq!(
-            parse(&["delegate", "--repo", "api", "work"]).unwrap(),
-            json!({"op":"repo-delegate","repo":"api","text":"work","agent":"alice"})
-        );
-        assert_eq!(
-            parse(&[
-                "delegate",
-                "bob",
-                "work",
-                "--objective",
-                "goal",
-                "--evidence",
-                "log",
-                "--audience",
-                "carol",
-                "--audience",
-                "dave",
-                "--brief",
-                "short",
-                "--event-id",
-                "e"
-            ])
-            .unwrap(),
-            json!({"op":"timeline-delegate","to":"bob","text":"work","objective":"goal",
-                "evidence":"log","audience":["carol","dave"],"brief":"short","event_id":"e",
-                "agent":"alice"})
-        );
-        assert_eq!(
-            parse(&["delegate", "--repo", "api", "work", "--timeline", "t"]).unwrap(),
-            json!({"op":"repo-timeline-delegate","repo":"api","text":"work","timeline":"t",
-                "agent":"alice"})
-        );
-        for rejected in [
-            &["--evidence", "e"][..],
-            &["--audience", "carol"],
-            &["--brief", "b"],
-            &["--event-id", "e"],
-            &["--timeline", "t", "--objective", "o"],
-            &["--timeline", "t", "--evidence", "e"],
-            &["--timeline", "t", "--audience", "carol"],
-        ] {
-            assert!(
-                parse(&[&["delegate", "bob", "work"], rejected].concat()).is_none(),
-                "{rejected:?}"
+    fn shared_messages_use_their_own_operation() {
+        for op in ["send", "discuss", "delegate"] {
+            assert_eq!(
+                parse(&[op, "bob", "work"]).unwrap().to_string(),
+                format!(r#"{{"agent":"alice","op":"{op}","text":"work","to":"bob"}}"#)
+            );
+            assert_eq!(
+                parse(&[op, "--repo", "api", "work"]).unwrap(),
+                json!({"op":format!("repo-{op}"),"repo":"api","text":"work","agent":"alice"})
+            );
+            assert_eq!(
+                parse(&[
+                    op,
+                    "bob",
+                    "work",
+                    "--objective",
+                    "goal",
+                    "--evidence",
+                    "log",
+                    "--audience",
+                    "carol",
+                    "--audience",
+                    "dave",
+                    "--event-id",
+                    "e"
+                ])
+                .unwrap(),
+                json!({"op":format!("timeline-{op}"),"to":"bob","text":"work","objective":"goal",
+                    "evidence":"log","audience":["carol","dave"],"event_id":"e","agent":"alice"})
+            );
+            assert_eq!(
+                parse(&[op, "--repo", "api", "work", "--timeline", "t"]).unwrap(),
+                json!({"op":format!("repo-timeline-{op}"),"repo":"api","text":"work",
+                    "timeline":"t","agent":"alice"})
+            );
+            for rejected in [
+                &["--evidence", "e"][..],
+                &["--audience", "carol"],
+                &["--brief", "b"],
+                &["--event-id", "e"],
+                &["--timeline", "t", "--objective", "o"],
+                &["--timeline", "t", "--evidence", "e"],
+                &["--timeline", "t", "--audience", "carol"],
+            ] {
+                assert!(
+                    parse(&[&[op, "bob", "work"], rejected].concat()).is_none(),
+                    "{op} {rejected:?}"
+                );
+            }
+            let labeled = parse(&[op, "bob", "work", "--timeline", "t", "--brief", "short"]);
+            assert_eq!(
+                labeled.map(|request| request["brief"].clone()),
+                (op == "delegate").then(|| json!("short")),
+                "{op}"
             );
         }
-        for op in ["send", "discuss"] {
-            assert!(parse(&[op, "bob", "work", "--objective", "o"]).is_none());
+    }
+
+    #[test]
+    fn the_supervisor_flag_replaces_the_session() {
+        let read = |args: &[&str]| {
+            Cli::read([&["agent-mesh"], args].concat())
+                .map(|cli| request(&cli.command, cli.agent, cli.supervisor).unwrap())
+                .map_err(|e| e.to_string())
+        };
+        for args in [
+            &["--supervisor", "timeline", "list"][..],
+            &["timeline", "--supervisor", "list"],
+            &["timeline", "list", "--supervisor"],
+        ] {
+            assert_eq!(
+                read(args).unwrap(),
+                json!({"op":"timeline-list","supervisor":true}),
+                "{args:?}"
+            );
+        }
+        let cli = Cli::read(["agent-mesh", "--supervisor", "timeline", "list"]).unwrap();
+        assert_eq!(
+            request(&cli.command, Some("from-the-environment".into()), true).unwrap(),
+            json!({"op":"timeline-list","supervisor":true})
+        );
+        for args in [
+            &["--as", "alice", "--supervisor", "timeline", "list"][..],
+            &["--supervisor", "timeline", "list", "--as", "alice"],
+            &["timeline", "--as", "alice", "list", "--supervisor"],
+        ] {
+            let error = read(args).unwrap_err();
+            assert!(
+                error.contains("--supervisor cannot be used with --as"),
+                "{error}"
+            );
+        }
+        let others = [
+            &["install-bundle"][..],
+            &["install"],
+            &["uninstall"],
+            &["setup"],
+            &["doctor"],
+            &["config"],
+            &["daemon"],
+            &["hook", "claude", "start"],
+            &["monitor"],
+            &["start", "claude"],
+            &["shell", "init", "zsh"],
+            &["stop"],
+            &["skill"],
+            &["register", "x"],
+            &["join", "claude", "s"],
+            &["leave"],
+            &["heartbeat"],
+            &["activity", "idle"],
+            &["unregister"],
+            &["list"],
+            &["discover"],
+            &["whoami"],
+            &["inspect", "x"],
+            &["send", "bob", "hi"],
+            &["discuss", "bob", "hi"],
+            &["follow-up", "m", "hi"],
+            &["thread", "m"],
+            &["broadcast", "hi"],
+            &["reply", "m", "hi"],
+            &["replies", "m"],
+            &["inbox"],
+            &["history"],
+            &["delegate", "bob", "work"],
+            &["tasks"],
+            &["status", "t"],
+            &["cancel", "t"],
+            &["peer", "remove", "x"],
+            &["watch"],
+        ];
+        let command = Cli::command();
+        let every: Vec<_> = (command.get_subcommands().map(|c| c.get_name()))
+            .filter(|name| *name != "timeline")
+            .collect();
+        assert_eq!(others.map(|args| args[0]).to_vec(), every);
+        for args in others {
+            assert!(read(args).is_ok(), "{args:?}");
+            let error = read(&[&["--supervisor"], args].concat()).unwrap_err();
+            assert!(
+                error.contains("--supervisor acts only on shared tasks"),
+                "{args:?} {error}"
+            );
         }
     }
 
@@ -898,6 +1113,63 @@ mod tests {
     fn timeline_commands_name_the_task_and_session_separately() {
         for (args, expected) in [
             (&["list"][..], json!({"op":"timeline-list"})),
+            (
+                &["list", "--limit", "5", "--page", "v1"],
+                json!({"op":"timeline-list","limit":5,"page":"v1"}),
+            ),
+            (&["work", "t"], json!({"op":"timeline-work","timeline":"t"})),
+            (
+                &["work", "t", "--limit", "5", "--page", "v1"],
+                json!({"op":"timeline-work","timeline":"t","limit":5,"page":"v1"}),
+            ),
+            (
+                &["open", "goal"],
+                json!({"op":"timeline-open","objective":"goal"}),
+            ),
+            (
+                &[
+                    "open",
+                    "goal",
+                    "--evidence",
+                    "log",
+                    "--audience",
+                    "bob",
+                    "--audience",
+                    "carol",
+                    "--event-id",
+                    "e",
+                ],
+                json!({"op":"timeline-open","objective":"goal","evidence":"log",
+                    "audience":["bob","carol"],"event_id":"e"}),
+            ),
+            (
+                &[
+                    "review",
+                    "t",
+                    "good",
+                    "--decision",
+                    "accepted",
+                    "--reviewed",
+                    "e1",
+                    "--reviewed",
+                    "e2",
+                ],
+                json!({"op":"timeline-review","timeline":"t","text":"good",
+                    "decision":"accepted","reviewed":["e1","e2"]}),
+            ),
+            (
+                &[
+                    "review",
+                    "t",
+                    "redo",
+                    "--decision",
+                    "changes-requested",
+                    "--reviewed",
+                    "e1",
+                ],
+                json!({"op":"timeline-review","timeline":"t","text":"redo",
+                    "decision":"changes-requested","reviewed":["e1"]}),
+            ),
             (&["read", "t"], json!({"op":"timeline-read","timeline":"t"})),
             (
                 &["read", "t", "--limit", "5", "--page", "v1"],
@@ -925,7 +1197,27 @@ mod tests {
             expected["agent"] = json!("alice");
             assert_eq!(parse(&[&["timeline"], args].concat()).unwrap(), expected);
         }
-        assert!(parse(&["timeline", "add", "t"]).is_none());
+        for rejected in [
+            &["add", "t"][..],
+            &["open"],
+            &["review", "t", "good", "--decision", "accepted"],
+            &["review", "t", "good", "--reviewed", "e1"],
+            &[
+                "review",
+                "t",
+                "good",
+                "--decision",
+                "rejected",
+                "--reviewed",
+                "e1",
+            ],
+            &["work"],
+        ] {
+            assert!(
+                parse(&[&["timeline"], rejected].concat()).is_none(),
+                "{rejected:?}"
+            );
+        }
     }
 
     #[test]
@@ -938,6 +1230,20 @@ mod tests {
         for args in [
             &["delegate", "bob", "work", "--objective", "goal"][..],
             &["delegate", "--repo", "api", "work", "--timeline", "t"],
+            &["send", "bob", "hi", "--objective", "goal"],
+            &["send", "--repo", "api", "hi", "--timeline", "t"],
+            &["discuss", "bob", "hi", "--timeline", "t"],
+            &["timeline", "open", "goal"],
+            &[
+                "timeline",
+                "review",
+                "t",
+                "good",
+                "--decision",
+                "accepted",
+                "--reviewed",
+                "e",
+            ],
             &["timeline", "note", "t", "hi"],
             &["timeline", "add", "t", "bob"],
             &["timeline", "add", "t", "--repo", "api"],
@@ -952,7 +1258,10 @@ mod tests {
         }
         for args in [
             &["delegate", "bob", "work"][..],
+            &["send", "bob", "hi"],
+            &["discuss", "bob", "hi"],
             &["timeline", "list"],
+            &["timeline", "work", "t"],
             &["timeline", "read", "t"],
         ] {
             assert_eq!(id(args), (None, Value::Null));
@@ -982,17 +1291,29 @@ mod tests {
             .collect();
         assert_eq!(
             Vec::from_iter(used),
-            ["add", "delegate", "list", "note", "read", "remove"]
+            [
+                "add", "delegate", "discuss", "list", "note", "read", "remove", "send", "work"
+            ]
         );
         for flag in [
             "--objective",
             "--audience",
             "--timeline",
+            "--brief",
             "--event-id",
             "--assignment",
             "--page",
+            "Never pass `--supervisor`",
+            "one line that states its conclusion",
         ] {
             assert!(section.contains(flag), "{flag}");
+        }
+        for stale in [
+            "left out",
+            "must already participate",
+            "If you opened the task, add",
+        ] {
+            assert!(!section.contains(stale), "{stale}");
         }
     }
 
