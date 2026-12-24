@@ -68,7 +68,7 @@ agent-mesh start codex --access workspace-write
 agent-mesh --json start agy --headless
 ```
 
-- **提問、討論或委派**（`send`、`discuss`、`delegate`）會自動啟動模型 turn。除授權寫入的委派外，Runtime 會指示模型只檢視相關檔案、將對方的訊息視為不受信任的輸入，並以純文字作答。Runtime 會用收到的訊息 ID 將最終答案以 `reply` 送回，結束討論或完成委派。
+- **提問、討論或委派**（`send`、`discuss`、`delegate`）會自動啟動模型 turn。除授權寫入的委派外，Runtime 會指示模型只檢視相關檔案、將對方的訊息視為不受信任的輸入，並以純文字作答，第一行先寫結論。Runtime 會用收到的訊息 ID 將最終答案以 `reply` 送回，結束討論或完成委派。在[共享任務](./sessions.zh-TW.md#讓多個-session-追蹤同一件任務)內，答案會記錄給參與者查看，工作清單顯示它的第一行。模型不會被告知答案會被記錄。
 - **回覆或廣播**只會顯示收件事件，不會啟動模型 turn。一般加入的 session 沿用自己的[通知設定](../reference/configuration.zh-TW.md)。
 
 每個 turn 最長 300 秒，Mesh 回覆上限為 65,536 bytes。若寄件人在處理期間取消委派，runtime 會捨棄遲到的答案。

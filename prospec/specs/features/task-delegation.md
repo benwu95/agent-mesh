@@ -1,9 +1,9 @@
 ---
 feature: task-delegation
 status: active
-last_updated: 2026-12-23
-story_count: 5
-req_count: 19
+last_updated: 2026-12-24
+story_count: 6
+req_count: 24
 ---
 
 # Task delegation
@@ -90,34 +90,29 @@ As a requester, I want to withdraw an open assignment so that a late answer cann
 
 ### US-005: Share one task with several sessions [P0]
 
-As a developer who coordinates several agents, I want a delegation to open a shared task so that participants can follow assignments, notes and outcomes without receiving each other's work.
+As a developer who coordinates several agents, I want a message to open a shared task that records the whole exchange so that its participants can follow every question, discussion, assignment and answer in one place.
 
-#### REQ-TASK-DELEGATION-013: Open a shared task by delegating
-
-A delegation with `--objective` creates one shared task and its first assignment together with the ordinary task and delegate message.
-
-- WHEN a registered local caller delegates with `--objective` to one resolved local session that passes the checks of REQ-TASK-DELEGATION-002, THEN the daemon stores the delegate message, the task, the timeline, its revision-1 audience and the `opened` and `assignment` events in one transaction. The receipt adds `timeline_id` and `event_id` to the ordinary task receipt.
-- WHEN the request names `--audience` IDs, THEN the audience is the caller, the resolved recipient and those IDs. Each named ID must be a local session the caller may address by ID.
+#### REQ-TASK-DELEGATION-013: Open a shared task with a message
+A send, a discussion or a delegation with `--objective` creates one shared task together with the ordinary message, and for a delegation its task.
+- WHEN a registered local caller sends, discusses or delegates with `--objective` to one resolved local session that passes the checks of that command, which are those of REQ-TASK-DELEGATION-002 for a delegation, THEN the daemon stores the message, the task of a delegation, the timeline, its revision-1 audience, the `opened` event and one event for the message in one transaction. That event has the kind `send`, `discuss` or `assignment`, the caller as author, the recipient as `to` or as assignee, and the full text of the message. An assignment also carries the optional `--brief`. The receipt adds `timeline_id` and `event_id` to the ordinary receipt.
+- WHEN the request names `--audience` IDs, THEN the audience is the caller, the resolved recipient, those IDs and the supervisor of REQ-TASK-DELEGATION-019. Each named ID must be a local session the caller may address by ID.
 - WHEN recipient resolution fails, including a checkout name that matches two worktrees under REQ-WORKTREE-ROUTING-005, THEN no timeline, task or message is stored.
-- WHEN a delegation names neither `--objective` nor `--timeline`, THEN its request, behavior and receipt follow REQ-TASK-DELEGATION-001.
-- WHEN the daemon predates shared tasks, THEN it rejects the `timeline-delegate` and `repo-timeline-delegate` operations instead of delivering a private delegation.
+- WHEN a message names neither `--objective` nor `--timeline`, THEN its request, behavior and receipt follow REQ-TASK-DELEGATION-001 for a delegation, REQ-MESSAGING-AND-DISCUSSIONS-001 for a send and REQ-MESSAGING-AND-DISCUSSIONS-009 for a discussion.
+- WHEN the daemon predates shared tasks, or the shared forms of `send` and `discuss`, THEN it rejects the request instead of delivering private mail.
 
-#### REQ-TASK-DELEGATION-014: Attach an assignment to a shared task
-
-A delegation with `--timeline` adds one assignment to an existing shared task.
-
-- WHEN a current participant delegates with `--timeline` to another current participant that passes the checks of REQ-TASK-DELEGATION-002, THEN the daemon stores the delegate message, the task and one `assignment` event naming the assignee in one transaction.
-- WHEN the caller or the recipient is not a current participant, THEN the request fails without an event, a task or a message.
-- WHEN the assignee shares a note with `--assignment` naming an assignment of the same task, THEN the timeline stores an `outcome` event linked to that assignment. The private reply to the task stays outside the timeline.
+#### REQ-TASK-DELEGATION-014: Send within a shared task
+A send, a discussion or a delegation with `--timeline` adds its message to an existing shared task.
+- WHEN a current participant sends, discusses or delegates with `--timeline` to a current participant that passes the checks of that command, THEN the daemon stores the message, the task of a delegation and one event in one transaction. The event has the kind `send`, `discuss` or `assignment`, the caller as author, the recipient as `to` or as assignee, and the full text. An assignment also carries the optional `--brief`.
+- WHEN the resolved recipient is a local session outside the audience, THEN it joins under REQ-TASK-DELEGATION-018 in the same transaction: the revision increases by one and a `participant-added` event with the caller as author precedes the event of the message.
+- WHEN the caller is not a current participant, or the recipient is remote or does not resolve to one local session, THEN the request fails without a participant, an event, a task or a message.
+- WHEN the assignee shares a note with `--assignment` naming an assignment of the same task, THEN the timeline stores an `outcome` event linked to that assignment, next to the answer recorded under REQ-TASK-DELEGATION-022.
 
 #### REQ-TASK-DELEGATION-015: Repeat a shared request safely
-
-A delegation that opens or joins a shared task, a note, and an added or removed participant each carry an event ID. The caller chooses it, or the CLI generates it and prints it before sending the request.
-
-- WHEN a caller repeats a request with the same event ID and the same submitted content while it still has the right to make that request, THEN the daemon stores no new event, sequence increment, task or message and returns the original timeline and event with `duplicate` set, and the original task for a delegation. The right is checked first: a request that names a task needs a current participant, and an added or removed participant needs the opener. The repeat is then answered before the recipient is resolved and before the participant checks of REQ-TASK-DELEGATION-018.
+A message that opens or joins a shared task, a task opened by the supervisor, a note, a review, and an added or removed participant each carry an event ID. The caller chooses it, or the CLI generates it and prints it before sending the request. An answer recorded under REQ-TASK-DELEGATION-022 carries none from its author, and a participant added by being addressed is recorded under an event ID the daemon generates.
+- WHEN a caller repeats a request with the same event ID and the same submitted content while it still has the right to make that request, THEN the daemon stores no new event, sequence increment, participant, task or message and returns the original timeline and event with `duplicate` set, with the original task for a delegation and the original message for a send or a discussion. The right is checked first: a request that names a task needs a current participant, a removed participant needs the opener, and a task without a message needs the supervisor. The repeat is then answered before the recipient is resolved and before the participant checks of REQ-TASK-DELEGATION-018.
 - WHEN a caller that has lost that right repeats a request, THEN the request fails as any other request from that caller would.
 - WHEN a caller reuses an event ID with a different text, brief, objective, evidence, audience, recipient selector, timeline or link, THEN the request fails with a conflict and the original is unchanged.
-- WHEN a shared write fails at any point, THEN the transaction leaves no event, sequence increment, task or message.
+- WHEN a shared write fails at any point, THEN the transaction leaves no event, sequence increment, participant, task or message.
 
 #### REQ-TASK-DELEGATION-016: Share passive notes and replies
 
@@ -128,24 +123,72 @@ A current participant adds text to a shared task without creating work.
 - WHEN a caller who is not a current participant shares a note, THEN the request fails without an event.
 
 #### REQ-TASK-DELEGATION-017: Read a shared task without side effects
-
 `timeline read` and `timeline list` return shared history to current participants. Handling these requests changes no stored state.
 
 - WHEN a current participant reads a task, THEN the page lists participants and, in sequence order, each visible event with its ID, author, kind, text, reply link, task ID, assignee and current task state.
-- WHEN more events remain, THEN the page returns a token bound to the task, the reader, the limit and the reader's membership. Following the tokens returns every visible event of the first page's snapshot exactly once, also after a daemon restart.
+- WHEN more events remain, THEN the page returns a token bound to the task, the reader, the limit and the reader's membership. Following the tokens returns every visible event of the first page's snapshot exactly once, also after a daemon restart. A token offered to another command fails.
 - WHEN a caller is not a current participant, or the task does not exist, THEN the read fails with the same message.
 - WHEN the daemon handles a read or a list request, THEN it changes no message flag, task state, `last_seen`, presence deadline or wake state, and an offline or unknown joined reader keeps that status.
-- WHEN a participant lists tasks, THEN the 100 newest tasks with that participant in the current audience appear. Private messages, task results and other tasks never appear in a read.
+- WHEN a participant lists tasks, THEN a page holds the newest tasks with that participant in the current audience, 100 of them or fewer when the request names a limit of 1 to 100.
+- WHEN more tasks remain, THEN the page returns a token bound to the reader and the limit. Following the tokens returns, newest first and exactly once, every task that was opened before the first page was read and keeps the reader in its audience, also after a daemon restart. A task opened after the first page appears on no later page. A token offered with another limit, by another reader or to another command fails.
+- WHEN a participant reads a task, THEN the read returns the messages, answers and task results recorded under REQ-TASK-DELEGATION-013, REQ-TASK-DELEGATION-014 and REQ-TASK-DELEGATION-022, and no other message, task result or task.
 
 #### REQ-TASK-DELEGATION-018: Change the audience and keep its history
-
-Each event records the audience revision it was published under. Only the session that opened the task changes the audience, one participant per request.
-
-- WHEN the opener adds a local session by ID that it may address by ID, or selects one with `--repo` under REQ-WORKTREE-ROUTING-004 and REQ-WORKTREE-ROUTING-005, THEN the revision increases by one and the timeline stores a `participant-added` event. No mailbox entry, wake or model turn results.
+Each event records the audience revision it was published under. Any current participant adds a local session, and only the opener of the task, a session or the supervisor, removes one. One participant changes per request.
+- WHEN a current participant adds a local session by ID that it may address by ID, or selects one with `--repo` under REQ-WORKTREE-ROUTING-004 and REQ-WORKTREE-ROUTING-005, THEN the revision increases by one and the timeline stores a `participant-added` event. No mailbox entry, wake or model turn results.
+- WHEN a current participant addresses a local session outside the audience under REQ-TASK-DELEGATION-014, THEN that session joins the same way before the message is recorded.
 - WHEN the opener removes a participant, THEN the revision increases by one and the timeline stores a `participant-removed` event.
-- WHEN another caller requests a change, the session to add is already a participant, the session to remove is not one, the session to remove is the opener, or it holds a submitted or working assignment of this task, THEN the request fails and nothing changes.
-- WHEN a participant has been removed, or its identity is unregistered, THEN its reads and writes on the task fail. Events it published remain with their author.
+- WHEN a caller that is not a current participant requests an addition, a caller other than the opener requests a removal, the session to add is already a participant, the session to remove is not one, the session to remove is the opener, or it holds a submitted or working assignment of this task, THEN the request fails and nothing changes.
+- WHEN a participant has been removed, or its identity is unregistered, THEN its reads and its requests that name the task fail. An answer it gives to mail it already received is still recorded under REQ-TASK-DELEGATION-022. Events it published remain with their author.
 - WHEN a participant reads a task, THEN it sees the events published under revisions at which it was a participant.
+- WHEN a removed session is added or addressed again, THEN it joins under a new revision and sees nothing that was published while it was out.
+- WHEN a request names the supervisor as the participant to add or remove, THEN it fails and nothing changes.
+
+#### REQ-TASK-DELEGATION-022: Record the answers of a shared task
+A thread belongs to a shared task when its first message was recorded under REQ-TASK-DELEGATION-013 or REQ-TASK-DELEGATION-014. Each answer in it is recorded when it is stored, in the same transaction, and needs no event ID from its author.
+- WHEN the recipient of a recorded `send` or `discuss` message replies under REQ-MESSAGING-AND-DISCUSSIONS-003 or REQ-MESSAGING-AND-DISCUSSIONS-011, or follows up under REQ-MESSAGING-AND-DISCUSSIONS-010, THEN the timeline stores one event of kind `reply`, or `discuss` for a follow-up, with the answering session as author, the recipient as `to`, the full text and a link to the event it answers. The same holds for each answer to a recorded answer.
+- WHEN an assignment of a shared task is completed under REQ-TASK-DELEGATION-008, or fails with a result under REQ-TASK-DELEGATION-012 or in a managed runtime, THEN the timeline stores one `outcome` event with the assignee as author, the result as text, the task ID and a link to the assignment event. A cancellation, or a failure without a result, stores no event.
+- WHEN the answering session has been removed from the audience since it received the message, THEN the answer is still delivered and recorded. The session reads nothing of the task.
+- WHEN a session reads a recorded message in its inbox, THEN the entry carries the `timeline_id` of its task. An ordinary message carries none.
+- WHEN a send, a discussion or a delegation named neither `--objective` nor `--timeline`, or a message is a broadcast, THEN it and its answers are stored on no timeline, also when both sessions take part in a shared task.
+- WHEN a participant requests `thread`, `replies` or `status` for recorded mail it neither sent nor received, THEN the request fails as it does for any other mail. Participants read recorded mail through `timeline read`.
+
+### US-006: Review shared work as the supervisor [P0]
+
+As a developer who coordinates several agents, I want an identity of my own on every shared task so that I can read the whole record, record what I accept and see which assignments are still unresolved.
+
+#### REQ-TASK-DELEGATION-019: The supervisor takes part in every shared task
+Each home has one supervisor identity with the reserved ID `@supervisor`. It takes part in every local shared task from revision 1 and acts through `--supervisor` without a registration. It is never a sender, recipient or assignee of mail. It is an attribution label under the trust boundary of `--as` and proves no human approval.
+- WHEN a shared task is opened, or the daemon opens a home whose shared tasks predate the supervisor identity, THEN the supervisor is in the audience from revision 1, reads every event and finds the task on a page of `timeline list` under REQ-TASK-DELEGATION-017.
+- WHEN the supervisor shares a note under REQ-TASK-DELEGATION-016, THEN the event has the author `@supervisor`. Each event in a read reports `author_type`, which is `supervisor` for this identity and `session` for a session.
+- WHEN a request sends, delegates or discusses to `@supervisor`, names it in an audience, or names it as the participant to add or remove, THEN the request fails and no message, task or event is stored. A broadcast stores no message for it, and no wake targets it.
+- WHEN the supervisor requests an operation other than `timeline open`, `timeline list`, `timeline read`, `timeline note`, `timeline add`, `timeline remove`, `timeline review` and `timeline work`, THEN the CLI refuses the command, and the daemon rejects such a request without a stored change.
+- WHEN `--supervisor` and `--as` are both given on the command line, THEN the CLI rejects the command. With `AGENT_ID` set in the environment, `--supervisor` takes precedence.
+- WHEN the daemon predates the supervisor identity, THEN it rejects each request the CLI sends with `--supervisor`.
+
+#### REQ-TASK-DELEGATION-020: Open a shared task as the supervisor
+`timeline open` creates a shared task without a message. Sessions keep opening tasks under REQ-TASK-DELEGATION-013.
+- WHEN the supervisor opens a task with a goal and optional `--evidence` and `--audience` IDs, THEN the daemon stores the timeline with the opener `@supervisor`, its revision-1 audience of the supervisor and those IDs and one `opened` event in one transaction. No task or message is stored. The receipt carries `timeline_id` and `event_id`.
+- WHEN a participant of that task sends, discusses or delegates with `--timeline`, THEN REQ-TASK-DELEGATION-014 applies.
+- WHEN a session requests `timeline open`, or a named audience ID is not a local session, THEN the request fails and nothing is stored.
+- WHEN the supervisor repeats the request with the same event ID, THEN REQ-TASK-DELEGATION-015 applies and the original timeline is returned with `duplicate` set.
+
+#### REQ-TASK-DELEGATION-021: Record a review decision
+`timeline review` stores one `review` event. It sends no mail and wakes nobody.
+- WHEN the supervisor records a decision of `accepted` or `changes-requested` with a text of 1 to 65,536 bytes and 1 to 64 events of the same task, THEN the timeline stores one `review` event with that decision, text and the reviewed event IDs.
+- WHEN the daemon restarts, THEN a read returns the review with the same decision, text, author and reviewed event IDs.
+- WHEN a session records a decision, or the request names no reviewed event, more than 64, an event outside the task or another decision, THEN the request fails without an event.
+- WHEN the supervisor repeats the request with the same event ID, THEN REQ-TASK-DELEGATION-015 applies. A different decision, text or set of reviewed events under that event ID fails with a conflict.
+
+#### REQ-TASK-DELEGATION-023: List the work of a shared task
+`timeline work` returns the assignments of a task to a current participant. Like the reads of REQ-TASK-DELEGATION-017, it changes no message flag, task state, `last_seen`, presence deadline or wake state. It never reports whether the task is complete.
+- WHEN a participant lists the work, THEN each assignment it can see appears with its task ID, requester, assignee, its brief or, when it has none, the summary of its text, its state, the number of its `outcome` events, the five newest of them and the latest `review` it can see that names the assignment event or one of its outcomes. Each outcome and the review carry a summary, which is the first non-blank line of their text cut at 160 characters. Leading spaces, tabs and line breaks are skipped, the line ends at the first line feed, and a carriage return before that line feed is dropped.
+- WHEN the latest such review is `accepted` and no `outcome` of the assignment that the participant can see was recorded after it, THEN the assignment is not marked unresolved. Every other assignment is marked unresolved, whatever its state.
+- WHEN one assignment is replied to, completed or reviewed, THEN the state and the mark of every other assignment are unchanged.
+- WHEN a participant lists the work, THEN a page holds up to 100 assignments, or fewer when the request names a limit of 1 to 100, unresolved first and newest first within each group, with the total and unresolved counts of all assignments it can see.
+- WHEN more assignments remain, THEN the page returns a token bound to the task, the reader, the limit and the reader's membership. Following the tokens returns every assignment of the first page's snapshot exactly once, also after a daemon restart. Each page reports the marks, outcomes, reviews and counts of that snapshot, and the current state of each assignment.
+- WHEN a token is offered with another limit, by another reader, for another task or to another command, or the reader was removed and added again, THEN the request fails.
+- WHEN a caller is not a current participant, or the task does not exist, THEN the request fails with the message of REQ-TASK-DELEGATION-017.
 
 ## Edge Cases
 
@@ -174,6 +217,7 @@ _(None)_
 
 | Date | Change | Impact | Stories/REQs |
 |------|--------|--------|-------------|
+| 2026-12-24 | add-task-review | ADDED US-006 with REQ-TASK-DELEGATION-019, REQ-TASK-DELEGATION-020, REQ-TASK-DELEGATION-021, REQ-TASK-DELEGATION-023; ADDED REQ-TASK-DELEGATION-022; MODIFIED REQ-TASK-DELEGATION-013; MODIFIED REQ-TASK-DELEGATION-014; MODIFIED REQ-TASK-DELEGATION-015; MODIFIED REQ-TASK-DELEGATION-017; MODIFIED REQ-TASK-DELEGATION-018 | US-006, REQ-TASK-DELEGATION-019, REQ-TASK-DELEGATION-020, REQ-TASK-DELEGATION-021, REQ-TASK-DELEGATION-022, REQ-TASK-DELEGATION-023, REQ-TASK-DELEGATION-013, REQ-TASK-DELEGATION-014, REQ-TASK-DELEGATION-015, REQ-TASK-DELEGATION-017, REQ-TASK-DELEGATION-018 |
 | 2026-12-23 | add-room-events | ADDED US-005 with REQ-TASK-DELEGATION-013, REQ-TASK-DELEGATION-014, REQ-TASK-DELEGATION-015, REQ-TASK-DELEGATION-016, REQ-TASK-DELEGATION-017, REQ-TASK-DELEGATION-018 | US-005, REQ-TASK-DELEGATION-013, REQ-TASK-DELEGATION-014, REQ-TASK-DELEGATION-015, REQ-TASK-DELEGATION-016, REQ-TASK-DELEGATION-017, REQ-TASK-DELEGATION-018 |
 | 2026-12-22 | enable-local-implementation | ADDED REQ-RUNTIME-003 | REQ-RUNTIME-003 |
 | 2026-12-20 | task-delegation | Created from archive | REQ-TASK-DELEGATION-001, REQ-TASK-DELEGATION-002, REQ-TASK-DELEGATION-003, REQ-TASK-DELEGATION-004, REQ-TASK-DELEGATION-005, REQ-TASK-DELEGATION-006, REQ-TASK-DELEGATION-007, REQ-TASK-DELEGATION-008, REQ-TASK-DELEGATION-009, REQ-TASK-DELEGATION-010, REQ-TASK-DELEGATION-011, REQ-TASK-DELEGATION-012 |

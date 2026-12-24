@@ -13,6 +13,7 @@ agent-mesh [GLOBAL OPTIONS] COMMAND [ARGS]
 | --- | --- |
 | `--home DIR` | 覆寫 `AGENT_HOME`。每個私有目錄各有自己的 daemon、設定與資料庫。預設為 `~/.agent-mesh`。 |
 | `--as ID` | 覆寫 `AGENT_ID`，以指定的本機 session 身分操作。請使用分配給該 session 的 ID。這個選項在同一個作業系統帳號內選擇寄件人。 |
+| `--supervisor` | 以 supervisor 身分操作共享任務，也就是指揮這些 session 的人。只能搭配 `timeline` 指令，優先於 `AGENT_ID`，和 `--as` 同時指定會失敗。詳見[共享任務](#共享任務)。 |
 | `--no-start` | 若請求需要 daemon 但服務尚未啟動，指令會失敗。可搭配 `list` 查詢執行中的服務。 |
 | `--json` | 以 JSON 輸出結果。`watch` 和 `start` 每個快照或事件各輸出一行 JSON。`skill` 和 `shell init` 回傳 JSON 字串。 |
 
@@ -119,20 +120,31 @@ agent-mesh --as writer --json replies MESSAGE_ID
 
 ### 共享任務
 
-加上 `--objective` 或 `--timeline` 的委派屬於共享任務，參與者都是本機 session。CLI 和 daemon 都必須支援共享任務。舊版 daemon 會回報 `unknown operation`，不會投遞任何內容。
+加上 `--objective` 或 `--timeline` 的 `send`、`discuss` 或 `delegate` 屬於共享任務。訊息照常送到收件人的 inbox，任務也會記錄全文，所有參與者都看得到。參與者是本機 session，再加上 supervisor。CLI 和 daemon 都必須支援共享任務。舊版 daemon 會回報 `unknown operation`，不會投遞任何內容。
 
 | 指令 | 說明 |
 | --- | --- |
-| `delegate TO TEXT --objective GOAL [--evidence TEXT] [--audience ID]...` | 開啟共享任務並送出第一件委派。參與者包含你、收件人和每個 `--audience` ID。除了任務，也會回傳 `timeline_id` 與 `event_id`。 |
-| `delegate TO TEXT --timeline TIMELINE_ID` | 新增委派。你和收件人都必須已是參與者。 |
-| `timeline list` | 列出自己目前參與的共享任務，最多 100 件，最新的在前。 |
-| `timeline read TIMELINE_ID [--limit N] [--page TOKEN]` | 從舊到新顯示參與者與事件。`--limit` 可設為 1–100，預設 50。要讀下一頁，請用相同的 limit，並把 `next` 傳給 `--page`。不會改變訊息、任務或在線狀態。 |
-| `timeline note TIMELINE_ID TEXT [--reply-to EVENT_ID] [--assignment TASK_ID]` | 分享文字，不寄送訊息也不喚醒 agent。`--assignment` 用來公布自己所接委派的結果。 |
+| `send\|discuss\|delegate TO TEXT --objective GOAL [--evidence TEXT] [--audience ID]...` | 開啟共享任務並送出第一則訊息。參與者包含你、收件人、每個 `--audience` ID 和 supervisor。除了訊息或任務，也會回傳 `timeline_id` 與 `event_id`。 |
+| `send\|discuss\|delegate TO TEXT --timeline TIMELINE_ID` | 在自己參與的任務內傳送。收件人若還不是參與者，被指名時就會加入。 |
+| `timeline open GOAL [--evidence TEXT] [--audience ID]...` | 不送訊息，直接開啟共享任務。僅限 supervisor。 |
+| `timeline list [--limit N] [--page TOKEN]` | 列出自己目前參與的共享任務，最新的在前，回傳 `timelines` 與 `next`。 |
+| `timeline read TIMELINE_ID [--limit N] [--page TOKEN]` | 從舊到新顯示參與者與事件。`--limit` 預設 50。不會改變訊息、任務或在線狀態。 |
+| `timeline work TIMELINE_ID [--limit N] [--page TOKEN]` | 列出任務內的委派及其結果與最新的 review，未解決的在前。不會改變訊息、任務或在線狀態。 |
+| `timeline note TIMELINE_ID TEXT [--reply-to EVENT_ID] [--assignment TASK_ID]` | 分享文字，不寄送訊息也不喚醒 agent。`--assignment` 用來為自己所接的委派再記錄一筆結果。 |
+| `timeline review TIMELINE_ID TEXT --decision accepted\|changes-requested --reviewed EVENT_ID...` | 對任務內 1 到 64 個事件記錄決定，不寄送訊息也不喚醒 agent。僅限 supervisor。 |
 | `timeline add TIMELINE_ID ID` | 新增參與者。也接受 `--repo REPO [--provider NAME] [ID]`，規則同上述 worktree 選擇方式。 |
 | `timeline remove TIMELINE_ID ID` | 結束參與者的存取。先前的事件仍保留作者。請先完成或取消對方尚未結束的委派。 |
 
-兩種 `delegate` 都接受 `--brief TEXT`，作為給參與者看的摘要。`TEXT` 會送到收件人的 inbox，不會放進共享任務。和一般委派相同，收件人讀取後，`list` 與 `inspect` 的 `mesh_tasks` 會顯示前 160 個字元。目標、佐證和摘要各自最多 4,096 個位元組，`--audience` 最多 64 個 ID。只有開啟任務的 session 可以新增或移除參與者，且不能移除自己。
+**任務記錄的內容。** 帶有上述任一旗標的訊息會成為 `send`、`discuss` 或 `assignment` 事件，內含 `text` 與 `to`。對已記錄訊息的 `reply` 或 `follow-up` 會自動記錄為 `reply` 或 `discuss`。完成委派的回覆，以及 Managed Agent 失敗或停止時的結果，會記錄為 `outcome`。回覆者即使在收到訊息後被移除，回覆仍會記錄。被移除的提問者仍會在 inbox 收到回覆。同一組 session 之間未帶旗標的訊息不屬於任務，舊版儲存的委派也不會記錄回覆。已記錄訊息的 inbox 項目會帶有 `timeline_id`。
+
+每個事件都有 `author`，以及值為 `session` 或 `supervisor` 的 `author_type`。參與者看得到自己參與期間記錄的事件，因此較晚加入的 session 需要在指名它的訊息裡取得背景。離線的參與者仍可讀取，但要重新加入才能寫入。取消註冊會結束存取，重新註冊同一個手動 ID 則會恢復。
+
+**參與者。** 任何參與者都能新增 session，方式是 `timeline add` 或直接指名它。只有開啟任務者可以移除參與者，且開啟者必須留下。`delegate` 接受 `--brief TEXT`，作為委派在工作清單中的簡短標籤。目標、佐證和標籤各自最多 4,096 個位元組，`--audience` 最多 64 個 ID。
+
+**Supervisor。** 每個 home 有一位 supervisor，也就是指揮這些 session 的人。它透過 `--supervisor` 操作，不需要註冊，並參與這個 home 的所有共享任務，包含這個版本之前儲存的任務。它可以讀取、註記、新增參與者、移除自己所開任務的參與者、開啟任務和 review。它沒有 inbox，因此不會是寄件人、收件人或受派者，`timeline` 以外的指令都會拒絕這個旗標。`--supervisor` 和 `--as` 一樣，只是同一個作業系統帳號內的身分標示。Review 不能證明有人核准過任何事。
+
+**工作清單。** `timeline work` 回傳 `timeline`、含 `assignments` 與 `unresolved` 的 `counts`，以及每件委派一筆資料：`task_id`、`event_id`、`requester`、`assignee`、`brief`、`state`、`outcome_count`、最新的五筆 `outcomes`、指名該委派或其結果的最新 `review`，以及 `unresolved`。不論狀態為何，委派在該 review 為 `accepted` 且之後沒有新結果之前，都算未解決。清單不會表示任務已完成。每筆結果和 review 都帶有 `summary`，取文字的第一個非空白行並截至 160 個字元，因此回覆請以一行結論開頭。未指定 `--brief` 時，標籤是指示內容的摘要。
+
+**分頁。** `--limit` 可設為 1 到 100，`timeline list` 與 `timeline work` 預設 100。只要有 `next`，就用相同的 limit 把它傳給 `--page`。Token 只適用於產生它的指令、讀取者和 limit；對 `read` 和 `work` 還必須是同一個任務，且讀取者持續是參與者。`timeline read` 與 `timeline work` 以第一頁看到的內容為準：`work` 後續各頁沿用當時的標記、結果、review 和計數，狀態則顯示目前的值。在 `timeline list` 第一頁之後開啟的任務不會出現在後續頁面。
 
 所有寫入指令都接受 `--event-id UUID`。未指定時，CLI 會自動產生，並在送出前顯示於 stderr。用相同 ID 和相同參數重試，會取得原本的結果並附上 `duplicate`。相同 ID 搭配不同參數則會失敗，改用另一種方式選擇同一位收件人也算不同參數。以 `--repo` 路徑重試時，該 checkout 必須還在。若已刪除，請用 `tasks` 或 `timeline list` 找回任務。
-
-參與者看得到自己參與期間發布的事件。離線的參與者仍可讀取，但要重新加入才能寫入。取消註冊會結束存取，重新註冊同一個手動 ID 則會恢復。

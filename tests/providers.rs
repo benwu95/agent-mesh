@@ -143,6 +143,22 @@ fn version_and_skill_use_the_installed_binary_name() {
     assert!(!skill.contains("agent --json"));
 }
 
+// Windows gives the main thread 1 MiB of stack. This limit shows an overflow on the other platforms too.
+#[cfg(unix)]
+#[test]
+fn parsing_fits_a_small_main_thread_stack() {
+    let output = Command::new("sh")
+        .args([
+            "-c",
+            r#"ulimit -s 512 && exec "$0" timeline work --help"#,
+            BIN,
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8(output.stdout).unwrap().contains("--page"));
+}
+
 #[cfg(unix)]
 #[test]
 fn custom_command_resolves_templates_and_preserves_unread_messages_on_failure() {

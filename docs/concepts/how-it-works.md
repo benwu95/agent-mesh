@@ -40,7 +40,7 @@ Local CLI calls use a Unix socket or a Windows named pipe. Two agents sharing a 
 
 A wake can fail while the message remains unread. Check `agent-mesh inspect ID` for `wake_error` and use the recipient’s inbox to recover. Cancellation prevents a late reply from completing a task. External actions already performed may still have effects.
 
-A delegation with `--objective` also opens a **shared task**. The daemon stores the assignment and its event on the task's timeline in one transaction. Participants append notes and outcomes there and read them page by page. Only an assignment creates mail and can trigger a wake. See [Share one task with several sessions](../guides/sessions.md#share-one-task-with-several-sessions).
+A `send`, `discuss` or `delegate` with `--objective` also opens a **shared task**, and `--timeline` continues one. The daemon stores the message and its event on the task's timeline in one transaction, and records each answer when it stores the reply. Participants append notes there and read the timeline and its work list page by page. The supervisor, the person who directs the sessions, takes part in every task and records review decisions. Notes and reviews create no mail. Only the message itself reaches an inbox and can trigger a wake. See [Share one task with several sessions](../guides/sessions.md#share-one-task-with-several-sessions).
 
 ## Trust and storage
 

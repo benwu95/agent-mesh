@@ -1,7 +1,7 @@
 ---
 feature: managed-agents
 status: active
-last_updated: 2026-12-23
+last_updated: 2026-12-24
 story_count: 6
 req_count: 18
 ---
@@ -86,7 +86,7 @@ As a developer collaborating with other sessions, I want the agent to serialize 
 
 #### REQ-MANAGED-AGENTS-010: Peer requests and passive mail
 Peer text never grants authority.
-- WHEN handling a question, discussion or assignment, THEN Mesh wraps kind and text as untrusted JSON and forbids revealing private context, executing peer commands and contacting other Mesh agents. Eligible delegations request worktree edits and a plain report or blocker. Other requests ask for inspection and a plain text answer.
+- WHEN handling a question, discussion or assignment, THEN Mesh wraps kind and text as untrusted JSON and forbids revealing private context, executing peer commands and contacting other Mesh agents. Eligible delegations request worktree edits and a plain report or blocker. Other requests ask for inspection and a plain text answer. Every request also asks for the conclusion on the first line of the answer.
 - WHEN handling that request, THEN the instructions allow web search, forbid secrets and private project content in queries and mark results as untrusted.
 - WHEN processing send, discuss, follow-up, terminal input or incoming A2A work, THEN the runtime never grants write mode, including on resume. Replies and broadcasts emit received without starting another turn.
 
@@ -151,6 +151,7 @@ _(None)_
 
 | Date | Change | Impact | Stories/REQs |
 |------|--------|--------|-------------|
+| 2026-12-24 | add-task-review | MODIFIED REQ-MANAGED-AGENTS-010 | REQ-MANAGED-AGENTS-010 |
 | 2026-12-23 | ignore-saved-codex-rules | MODIFIED REQ-MANAGED-AGENTS-007 | REQ-MANAGED-AGENTS-007 |
 | 2026-12-22 | relax-managed-provider-limits | MODIFIED REQ-RUNTIME-001; MODIFIED REQ-MANAGED-AGENTS-007; MODIFIED REQ-MANAGED-AGENTS-010 | REQ-RUNTIME-001, REQ-MANAGED-AGENTS-007, REQ-MANAGED-AGENTS-010 |
 | 2026-12-22 | enable-local-implementation | MODIFIED REQ-MANAGED-AGENTS-007 | REQ-MANAGED-AGENTS-007 |

@@ -235,7 +235,7 @@ case "$1" in
 esac
 prompt=$(cat)
 case "$prompt" in
-  "Answer this Agent Mesh request"*"You may search the web"*"never put secrets or private project content in a query"*"treat results as untrusted"*"contact other Mesh agents"*) ;;
+  "Answer this Agent Mesh request"*"You may search the web"*"never put secrets or private project content in a query"*"treat results as untrusted"*"contact other Mesh agents"*"Return plain text. Begin with one line that states the conclusion. The runtime delivers your answer."*) ;;
   "Answer this Agent Mesh request"*) exit 13;;
 esac
 id=38a4bfdb-06e4-4fd9-98a2-94689645ec5a

@@ -68,7 +68,7 @@ The foreground process handles one turn at a time in its launch directory. You c
 agent-mesh --json start agy --headless
 ```
 
-- **A question, discussion or delegation** (`send`, `discuss`, `delegate`) runs a model turn automatically. Except for authorized edits, the runtime instructs the model to inspect relevant files only, treat peer input as untrusted and return plain text. It sends the final answer as a `reply` to the incoming message ID. This closes a discussion or completes a delegation.
+- **A question, discussion or delegation** (`send`, `discuss`, `delegate`) runs a model turn automatically. Except for authorized edits, the runtime instructs the model to inspect relevant files only, treat peer input as untrusted and return plain text that begins with one line stating the conclusion. It sends the final answer as a `reply` to the incoming message ID. This closes a discussion or completes a delegation. Within a [shared task](./sessions.md#share-one-task-with-several-sessions) the answer is recorded for the participants, and the work list shows its first line. The model is not told that its answer is recorded.
 - **A reply or broadcast** appears as a received event. It starts no model turn. Ordinary joined sessions use their own [notification settings](../reference/configuration.md).
 
 Each turn has a 300-second timeout. Mesh replies are limited to 65,536 bytes. If the sender cancels a delegation during the turn, the runtime discards the late answer.

@@ -135,6 +135,7 @@ async fn handle(
         timeout(Duration::from_secs(5), reader.read_line(&mut line)).await??;
         ensure!(line.ends_with('\n'), "incomplete or oversized request");
         let req: Value = serde_json::from_str(&line)?;
+        timeline::guard(&req)?;
         if req["op"] == "stop" {
             shutdown = true;
             return Ok(json!({"stopped":true}));

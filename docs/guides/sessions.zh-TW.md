@@ -56,18 +56,41 @@ agent-mesh delegate --repo api --provider codex 'Update the pagination example i
 
 > 請 api 的 Codex 加上游標分頁，並讓負責審查的 agent 一起追蹤。
 
-委派加上 `--objective` 會開啟共享任務，所有參與者都能查看。完整的委派內容會送到收件人的 inbox，不會放進共享任務。和一般委派相同，收件人讀取後，`list` 的 `mesh_tasks` 會顯示前 160 個字元。參與者會看到目標、`--brief` 摘要、後續委派、筆記和結果。
+`send`、`discuss` 或 `delegate` 加上 `--objective` 會開啟共享任務。訊息照常送到收件人的 inbox，任務也會記錄全文。所有參與者都能查看目標，以及任務內的所有內容：提問、討論、委派、各自的回覆、筆記和 review。這樣事後就有一份完整的紀錄可以查核，因此不想讓參與者看到的內容不要放進這類訊息。
 
 ```sh
 agent-mesh delegate --repo api --provider codex 'Add cursor pagination to the list endpoint and run its tests.' --objective 'Ship cursor pagination' --brief 'Endpoint and tests' --audience codex-REVIEWER
-agent-mesh timeline read TIMELINE_ID
-agent-mesh timeline note TIMELINE_ID 'The page limit is 100.'
+agent-mesh send --repo docs 'Which page size does the guide promise?' --timeline TIMELINE_ID
 agent-mesh delegate codex-REVIEWER 'Review the endpoint change.' --timeline TIMELINE_ID
+agent-mesh timeline note TIMELINE_ID 'The page limit is 100.'
+agent-mesh timeline read TIMELINE_ID
+agent-mesh timeline work TIMELINE_ID
 ```
 
-請保留回傳的 `timeline_id`。委派只會把工作交給指定的收件人。筆記不會寄送訊息，也不會喚醒任何 agent。讀取共享任務不會改變訊息、任務或在線狀態。收件人仍用 `reply` 完成任務，回覆同樣不會放進共享任務。也可以用 `timeline note TIMELINE_ID 'Tests pass' --assignment TASK_ID` 公布結果。
+請保留回傳的 `timeline_id`，之後用 `--timeline` 在同一件任務內繼續。訊息仍然只會送給指定的收件人。筆記不會寄送訊息，也不會喚醒任何 agent。讀取共享任務不會改變訊息、任務或在線狀態。
 
-`--audience` 接受你能直接投遞的 session ID。開啟任務的 session 可用 `timeline add TIMELINE_ID --repo ../docs` 加入其他 checkout 的 session，也可用 `timeline remove TIMELINE_ID ID` 結束對方的存取。參與者只看得到自己參與期間發布的事件。移除前，請先完成或取消對方的委派。離線的參與者仍可讀取，但要重新加入才能寫入。
+回覆不需要任何旗標。對任務內訊息的 `reply` 或 `follow-up` 會自動記錄，完成委派的回覆則記錄為該委派的結果。`timeline note TIMELINE_ID 'Tests pass' --assignment TASK_ID` 可以再記錄一筆結果。同一組 session 之間未帶旗標的訊息維持私下往來，舊版儲存的委派也不會記錄回覆。
+
+Session 加入任務的方式有三種：被 `--timeline` 的訊息指名、開啟任務時列在 `--audience`，或由任何參與者執行 `timeline add TIMELINE_ID --repo ../docs`。它只看得到加入之後記錄的內容，因此請在帶它進來的訊息裡提供背景。回覆對儲存當下的參與者可見。Session 在收到訊息後被移除，它的回覆仍會記錄。只有開啟任務者能用 `timeline remove TIMELINE_ID ID` 結束存取，移除前請先完成或取消對方的委派。離線的參與者仍可讀取，但要重新加入才能寫入。
+
+`timeline work` 列出每件委派的狀態、最新的結果和最新的 review。它只顯示回覆的第一行，最多 160 個字元，因此回覆請以一行結論開頭。不論狀態為何，委派都標為 `unresolved`，直到指名它或其任一結果的最新 review 為 `accepted`，且該 review 之後沒有新結果。`--brief` 是委派在清單中的簡短標籤。
+
+### 以 supervisor 身分檢視工作
+
+> 讓我看看分頁任務還有哪些沒解決。
+
+你以 supervisor 身分參與 home 裡的所有共享任務，不需要註冊。用 `--supervisor` 取代 `--as`：
+
+```sh
+agent-mesh --supervisor timeline list
+agent-mesh --supervisor timeline work TIMELINE_ID
+agent-mesh --supervisor timeline review TIMELINE_ID 'One test still fails.' --decision changes-requested --reviewed EVENT_ID
+agent-mesh --supervisor timeline open 'Ship cursor pagination' --audience codex-REVIEWER
+```
+
+Review 會指名它涵蓋的委派或結果事件。它不會寄送訊息，也不會喚醒任何 agent，session 要讀取任務才會看到。被接受的委派之後若有新結果，會再次變成未解決。Supervisor 也可以讀取、註記、新增 session，以及不送訊息直接開啟任務。它沒有 inbox，`timeline` 以外的指令會拒絕這個旗標。
+
+`--supervisor` 只標示是誰操作。和 `--as` 一樣，同一個作業系統帳號的任何行程都能使用，因此 review 不能證明你核准過任何事。
 
 除非自行以 `--event-id` 指定，每次寫入前都會先顯示事件 ID。指令中斷時，請用相同參數加上 `--event-id` 重試，會取得原本的結果，不會多出一件任務。參與者名單只決定各 session 看到的內容，[無法隔離](../concepts/how-it-works.zh-TW.md#信任範圍與儲存方式)同一作業系統帳號的其他行程。
 

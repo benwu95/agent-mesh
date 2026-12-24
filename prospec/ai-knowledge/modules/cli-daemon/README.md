@@ -26,7 +26,7 @@
 **Used by:** [Tests](../tests/README.md), shell users and plugin launchers.
 
 ## Modification Guide
-1. **Add a command.** Extend `Command` in `cli.rs`. Handle local actions in `run`. For IPC, check `request`, then `dispatch` in `main.rs` and `Store::execute` in `src/store.rs`. Test JSON and terminal output.
+1. **Add a command.** Extend `Command` in `cli.rs`. Handle local actions in `run`. For IPC, check `request`, then `dispatch` in `main.rs` and `Store::execute` in `src/store.rs`. Test JSON and terminal output. A command the supervisor may run is a `timeline` subcommand whose operation `timeline::guard` lists.
 2. **Change startup.** Trace `connect` through `serve` and both IPC implementations. `startup.lock` lets one client launch the daemon while others wait. Cover manual mode, simultaneous launches and shutdown in `tests/local.rs`. Keep the same startup policy for Claude binding lookup and join in `tests/providers.rs`.
 3. **Change settings.** Pair `manage::setup` with `Providers::parse` in `src/wake.rs`. Check preview and apply behavior in `tests/management.rs`.
 
@@ -39,6 +39,8 @@ Changing the reply envelope affects hooks and managed sessions. Keep the Windows
 - Pass RemoteOutcome through exchange to Store::update_remote. Keep invalid poll acknowledgements in the existing failure accounting path.
 - Setup reports `restart_required` after applying settings while a daemon is running. Keep the restart under operator control.
 - Keep the `repo-` and `timeline-` operation prefixes so older daemons reject requests they cannot interpret.
+- `Cli::read` rejects `--supervisor` with a typed `--as` through `ArgMatches`. A clap conflict would also fire on `AGENT_ID`, which every agent shell sets. `handle` in `main.rs` calls `timeline::guard` before it answers `stop`.
+- `run` parses arguments on a thread with an 8 MiB stack. A debug build of the derived parser needs about 1 MiB, the whole main thread on Windows, and each subcommand or argument adds to it.
 - Print a generated event ID to stderr before sending a shared write. An interrupted caller needs it to retry.
 - Idle shutdown requires an on-demand daemon without a TCP listener, outstanding provider references or queued jobs.
 <!-- prospec:auto-end -->

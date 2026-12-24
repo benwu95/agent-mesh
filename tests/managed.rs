@@ -243,6 +243,17 @@ fn a_shared_assignment_prompts_a_managed_agent_once() {
     // The provider numbers its turns, so an extra prompt would shift this answer.
     let next = ask(&[&["send"], &repo[..], &["second-question"]].concat());
     assert_eq!(answer(&next["id"]), "answer2");
+    assert_eq!(
+        outcomes(&ask(&["timeline", "read", id])),
+        [(task["to"].clone(), json!("answer1"))]
+    );
+}
+
+fn outcomes(page: &Value) -> Vec<(Value, Value)> {
+    (page["events"].as_array().unwrap().iter())
+        .filter(|event| event["kind"] == "outcome")
+        .map(|event| (event["author"].clone(), event["text"].clone()))
+        .collect()
 }
 
 #[test]
@@ -259,11 +270,28 @@ fn managed_child_exit_fails_the_assignment_and_leaves() {
     app.run(&["register", "sender"]);
     app.launch("copilot", ACP);
     wait_for(|| app.run(&["list", "--repo", "api"]) != json!([]));
-    let task = app.run(&["--as", "sender", "delegate", "--repo", "api", "crash-test"]);
+    let task = app.run(&[
+        "--as",
+        "sender",
+        "delegate",
+        "--repo",
+        "api",
+        "crash-test",
+        "--objective",
+        "goal",
+    ]);
     app.finish(false);
     assert_eq!(
         app.run(&["--as", "sender", "status", task["id"].as_str().unwrap()])["state"],
         "failed"
+    );
+    let id = task["timeline_id"].as_str().unwrap();
+    assert_eq!(
+        outcomes(&app.run(&["--as", "sender", "timeline", "read", id])),
+        [(
+            task["to"].clone(),
+            json!("Managed agent stopped before completing the task")
+        )]
     );
 }
 

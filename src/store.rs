@@ -1,6 +1,6 @@
 use crate::{
     presence, repo,
-    timeline::{self, Assignment, Change},
+    timeline::{self, Change, Recorded},
 };
 use anyhow::{Context, Result, bail, ensure};
 use rusqlite::{Connection, OptionalExtension, Params, params};
@@ -10,6 +10,12 @@ use std::{
     sync::{Arc, Mutex},
 };
 use uuid::Uuid;
+
+// json_patch drops a null member, so an entry outside a shared task keeps its shape.
+const INBOX: &str =
+    "SELECT json_patch(m.data,json_object('timeline_id',l.timeline_id)) FROM message_json m
+     LEFT JOIN timeline_messages l ON l.message_id=m.id
+     WHERE m.dst=? AND (m.seen=0 OR ?) ORDER BY m.seq";
 
 #[derive(Clone)]
 pub struct Store(Arc<Mutex<Connection>>);
@@ -232,15 +238,10 @@ fn finish(c: &Connection, id: &str, state: &str, result: &str) -> Result<Value> 
     ensure!(changed == 1, "task is already closed");
     c.execute("UPDATE messages SET seen=1,pending=0 WHERE id=?", [id])?;
     if !result.is_empty() {
-        message(
-            c,
-            &uuid(),
-            field(&t, "to")?,
-            field(&t, "from")?,
-            "reply",
-            result,
-            Some(id),
-        )?;
+        let (assignee, requester) = (field(&t, "to")?, field(&t, "from")?);
+        let reply = uuid();
+        message(c, &reply, assignee, requester, "reply", result, Some(id))?;
+        timeline::answer(c, id, &reply, assignee, requester, "outcome", result)?;
     }
     task(c, id)
 }
@@ -327,6 +328,7 @@ impl Store {
     }
 
     fn execute(c: &Connection, r: &Value) -> Result<Value> {
+        timeline::guard(r)?;
         let op = field(r, "op")?;
         let id = || field(r, "id");
         let text = || field(r, "text");
@@ -542,8 +544,14 @@ impl Store {
             }
             _ => {}
         }
-        let me = field(r, "agent").context("set AGENT_ID or --as to a registered local session")?;
-        let own = actor.as_ref().context("unknown session")?;
+        let (me, own) = if r["supervisor"] == true {
+            (timeline::SUPERVISOR, &Value::Null)
+        } else {
+            (
+                field(r, "agent").context("set AGENT_ID or --as to a registered local session")?,
+                actor.as_ref().context("unknown session")?,
+            )
+        };
         ensure!(
             own["provider"] != "remote",
             "remote identities cannot act locally"
@@ -615,14 +623,18 @@ impl Store {
             "send"
             | "delegate"
             | "discuss"
+            | "timeline-send"
             | "timeline-delegate"
+            | "timeline-discuss"
             | "repo-send"
             | "repo-delegate"
             | "repo-discuss"
-            | "repo-timeline-delegate" => {
+            | "repo-timeline-send"
+            | "repo-timeline-delegate"
+            | "repo-timeline-discuss" => {
                 let op = op.strip_prefix("repo-").unwrap_or(op);
                 let (op, shared) = match op.strip_prefix("timeline-") {
-                    Some(kind) => (kind, Some(Assignment::parse(r)?)),
+                    Some(kind) => (kind, Some(Recorded::parse(r)?)),
                     None => (op, None),
                 };
                 let shared_receipt = |mut receipt: Value, event: &Value| {
@@ -634,13 +646,23 @@ impl Store {
                     receipt
                 };
                 // An answered retry must not depend on where the recipient is now.
-                if let Some(assignment) = &shared
-                    && let Some(original) = assignment.replay(c, me)?
+                if let Some(recorded) = &shared
+                    && let Some(original) = recorded.replay(c, me)?
                 {
-                    return Ok(shared_receipt(
-                        task(c, field(&original, "task_id")?)?,
-                        &original,
-                    ));
+                    let first = match original["task_id"].as_str() {
+                        Some(id) => task(c, id)?,
+                        None => one(
+                            c,
+                            "SELECT m.data FROM timeline_messages l
+                             JOIN message_json m ON m.id=l.message_id
+                             WHERE l.timeline_id=? AND l.event_id=?",
+                            [
+                                field(&original, "timeline_id")?,
+                                field(&original, "event_id")?,
+                            ],
+                        )?,
+                    };
+                    return Ok(shared_receipt(first, &original));
                 }
                 let dst = recipient()?;
                 eligibility::check_runtime(&dst)?;
@@ -651,31 +673,33 @@ impl Store {
                     !remote || op != "discuss",
                     "discussion requires a local session"
                 );
-                if let Some(assignment) = &shared {
+                if let Some(recorded) = &shared {
                     sharable(&dst)?;
-                    for id in assignment.audience() {
+                    for id in recorded.audience() {
                         sharable(&addressable(id)?)?;
                     }
                 }
                 let mid = uuid();
-                let msg = message(c, &mid, me, to, op, text()?, None)?;
+                let mut sent = message(c, &mid, me, to, op, text()?, None)?;
                 if op == "delegate" || remote {
                     let route = if remote { "out" } else { "local" };
                     c.execute(
                         "INSERT INTO tasks(id,src,dst,route,context) VALUES(?,?,?,?,?)",
                         params![mid, me, to, route, uuid()],
                     )?;
-                    let receipt = receipt(task(c, &mid)?, &dst);
-                    return Ok(match shared {
-                        Some(assignment) => {
-                            shared_receipt(receipt, &assignment.assign(c, me, to, &mid)?)
-                        }
-                        None => receipt,
-                    });
+                    sent = task(c, &mid)?;
                 }
-                Ok(receipt(msg, &dst))
+                let sent = receipt(sent, &dst);
+                Ok(match shared {
+                    Some(recorded) => {
+                        shared_receipt(sent, &recorded.record(c, me, to, op, text()?, &mid)?)
+                    }
+                    None => sent,
+                })
             }
+            "timeline-open" => timeline::open(c, me, r, |id| sharable(&addressable(id)?)),
             "timeline-note" => timeline::note(c, me, r),
+            "timeline-review" => timeline::review(c, me, r),
             "timeline-add" | "repo-timeline-add" => {
                 timeline::change_audience(c, me, r, Change::Add, || {
                     let dst = recipient()?;
@@ -760,7 +784,9 @@ impl Store {
                 };
                 c.execute("UPDATE messages SET seen=1,pending=0 WHERE id=?", [mid])?;
                 let kind = if continuing { "discuss" } else { "reply" };
-                let msg = message(c, &uuid(), me, to, kind, text()?, Some(mid))?;
+                let answer = uuid();
+                let msg = message(c, &answer, me, to, kind, text()?, Some(mid))?;
+                timeline::answer(c, mid, &answer, me, to, kind, text()?)?;
                 if let Some(dst) = recipient {
                     return Ok(receipt(msg, &dst));
                 }
@@ -783,11 +809,7 @@ impl Store {
                 )?))
             }
             "inbox" => {
-                let items = rows(
-                    c,
-                    "SELECT data FROM message_json WHERE dst=? AND (seen=0 OR ?) ORDER BY seq",
-                    params![me, r["all"] == true],
-                )?;
+                let items = rows(c, INBOX, params![me, r["all"] == true])?;
                 if r["peek"] != true {
                     c.execute(
                         "UPDATE tasks SET state='working' WHERE dst=? AND state='submitted'",
@@ -1268,44 +1290,244 @@ mod tests {
     }
 
     #[test]
-    fn an_interrupted_assignment_leaves_nothing_behind() {
+    fn an_interrupted_shared_message_leaves_nothing_behind() {
+        for (kind, stored, tasks) in [
+            ("delegate", "assignment", 1),
+            ("send", "send", 0),
+            ("discuss", "discuss", 0),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let db = pair(dir.path(), None);
+            let count = |table: &str| {
+                db.tx(|c| {
+                    Ok(
+                        c.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+                            row.get::<_, i64>(0)
+                        })?,
+                    )
+                })
+                .unwrap()
+            };
+            let request = json!({"op":format!("timeline-{kind}"),"agent":"alice","to":"bob",
+                "text":"work","objective":"goal","event_id":uuid()});
+            let failed = db.tx(|c| {
+                Store::execute(c, &request)?;
+                Err::<(), _>(anyhow::anyhow!("interrupted"))
+            });
+            assert_eq!(failed.unwrap_err().to_string(), "interrupted");
+            let trigger = format!(
+                "CREATE TRIGGER stop BEFORE INSERT ON timeline_events
+                 WHEN NEW.kind='{stored}' BEGIN SELECT RAISE(ABORT,'stop'); END"
+            );
+            db.tx(|c| Ok(c.execute_batch(&trigger)?)).unwrap();
+            assert!(db.query(&request).is_err());
+            for table in [
+                "timelines",
+                "timeline_members",
+                "timeline_origin_sequences",
+                "timeline_events",
+                "timeline_messages",
+                "tasks",
+                "messages",
+            ] {
+                assert_eq!(count(table), 0, "{kind} {table}");
+            }
+            db.tx(|c| Ok(c.execute_batch("DROP TRIGGER stop")?))
+                .unwrap();
+            assert!(db.query(&request).unwrap()["duplicate"].is_null());
+            assert_eq!((count("tasks"), count("messages")), (tasks, 1), "{kind}");
+            assert_eq!(count("timeline_messages"), 1, "{kind}");
+        }
+    }
+
+    #[test]
+    fn a_task_result_is_recorded_as_one_outcome() {
         let dir = tempfile::tempdir().unwrap();
-        let db = pair(dir.path(), None);
-        let count = |table: &str| {
+        let db = Store::open(dir.path()).unwrap();
+        let ask = |request: Value| db.query(&request).unwrap();
+        for id in ["alice", "carol"] {
+            ask(json!({"op":"register","id":id,"provider":"manual",
+                "workspace":dir.path(),"wake":"none"}));
+        }
+        for session in ["one", "two"] {
+            ask(
+                json!({"op":"join","id":format!("agy-{session}"),"session":session,
+                "provider":"agy","workspace":dir.path(),"wake":"none","runtime":"acp"}),
+            );
+        }
+        db.peer("far", json!({}), None).unwrap();
+        let assign = |to: &str, shared: Value| {
+            let mut request = json!({"op":"delegate","agent":"alice","to":to,"text":"build"});
+            if !shared.is_null() {
+                request["op"] = json!("timeline-delegate");
+                request["event_id"] = json!(uuid());
+                request["timeline"] = shared;
+            }
+            ask(request)
+        };
+        let native = ask(
+            json!({"op":"timeline-delegate","agent":"alice","to":"carol","text":"build",
+            "objective":"goal","event_id":uuid()}),
+        );
+        let timeline = native["timeline_id"].clone();
+        let outcomes = || {
+            db.tx(|c| {
+                rows(
+                    c,
+                    "SELECT json_array(task_id,author_id,assignee_id,payload->>'text',
+                        payload->>'to',parent_event_id)
+                     FROM timeline_events WHERE kind='outcome' ORDER BY origin_seq",
+                    [],
+                )
+            })
+            .unwrap()
+        };
+        let events = || {
             db.tx(|c| {
                 Ok(
-                    c.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+                    c.query_row("SELECT count(*) FROM timeline_events", [], |row| {
                         row.get::<_, i64>(0)
                     })?,
                 )
             })
             .unwrap()
         };
-        let request = json!({"op":"timeline-delegate","agent":"alice","to":"bob","text":"work",
-            "objective":"goal","event_id":uuid()});
-        let failed = db.tx(|c| {
-            Store::execute(c, &request)?;
-            Err::<(), _>(anyhow::anyhow!("interrupted"))
-        });
-        assert_eq!(failed.unwrap_err().to_string(), "interrupted");
-        let trigger = "CREATE TRIGGER stop BEFORE INSERT ON timeline_events
-            WHEN NEW.kind='assignment' BEGIN SELECT RAISE(ABORT,'stop'); END";
-        db.tx(|c| Ok(c.execute_batch(trigger)?)).unwrap();
-        assert!(db.query(&request).is_err());
-        for table in [
-            "timelines",
-            "timeline_members",
-            "timeline_origin_sequences",
-            "timeline_events",
-            "tasks",
-            "messages",
-        ] {
-            assert_eq!(count(table), 0, "{table}");
-        }
-        db.tx(|c| Ok(c.execute_batch("DROP TRIGGER stop")?))
+
+        ask(
+            json!({"op":"timeline-note","agent":"carol","timeline":timeline,"text":"report",
+            "assignment":native["id"],"event_id":uuid()}),
+        );
+        ask(json!({"op":"reply","agent":"carol","id":native["id"],"text":"built"}));
+        let stopped = assign("agy-one", timeline.clone());
+        ask(json!({"op":"runtime-next","agent":"agy-one"}));
+        ask(json!({"op":"leave","agent":"agy-one"}));
+        let expired = assign("agy-two", timeline.clone());
+        ask(json!({"op":"runtime-next","agent":"agy-two"}));
+        db.tx(|c| {
+            c.execute(
+                "UPDATE agents SET profile=json_set(profile,'$.last_seen',unixepoch()-20)
+                 WHERE id='agy-two'",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        db.jobs().unwrap();
+        let gone = "Managed agent stopped before completing the task";
+        assert_eq!(
+            outcomes(),
+            [
+                json!([
+                    native["id"],
+                    "carol",
+                    "carol",
+                    "report",
+                    null,
+                    native["event_id"]
+                ]),
+                json!([
+                    native["id"],
+                    "carol",
+                    "carol",
+                    "built",
+                    "alice",
+                    native["event_id"]
+                ]),
+                json!([
+                    stopped["id"],
+                    "agy-one",
+                    "agy-one",
+                    gone,
+                    "alice",
+                    stopped["event_id"]
+                ]),
+                json!([
+                    expired["id"],
+                    "agy-two",
+                    "agy-two",
+                    gone,
+                    "alice",
+                    expired["event_id"]
+                ]),
+            ]
+        );
+
+        let before = events();
+        let canceled = assign("carol", timeline.clone());
+        ask(json!({"op":"cancel","agent":"alice","id":canceled["id"]}));
+        assert_eq!(events(), before + 1);
+        let private = assign("carol", Value::Null);
+        ask(json!({"op":"reply","agent":"carol","id":private["id"],"text":"done"}));
+        let remote = assign("far", Value::Null);
+        db.update_remote(
+            remote["id"].as_str().unwrap(),
+            RemoteOutcome::Answer("answer".into()),
+        )
+        .unwrap();
+        let silent = assign("far", Value::Null);
+        db.update_remote(
+            silent["id"].as_str().unwrap(),
+            RemoteOutcome::Unconfirmed(" ".into()),
+        )
+        .unwrap();
+        let inbound = db.receive("carol", "m1", None, "inbound").unwrap();
+        db.incoming("carol", inbound["id"].as_str().unwrap(), true)
             .unwrap();
-        assert!(db.query(&request).unwrap()["duplicate"].is_null());
-        assert_eq!((count("tasks"), count("messages")), (1, 1));
+        assign("far", Value::Null);
+        assert_eq!(events(), before + 1);
+        let (count, stored) = (events(), outcomes());
+        drop(db);
+        let db = Store::open(dir.path()).unwrap();
+        let reopened = db
+            .tx(|c| {
+                rows(
+                    c,
+                    "SELECT json_array((SELECT count(*) FROM timeline_events),
+                        (SELECT count(*) FROM tasks WHERE state='failed'),
+                        (SELECT count(*) FROM timeline_events WHERE kind='outcome'))",
+                    [],
+                )
+            })
+            .unwrap();
+        assert_eq!(reopened, [json!([count, 4, stored.len()])]);
+    }
+
+    #[test]
+    fn an_inbox_entry_names_its_shared_task() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = pair(dir.path(), None);
+        let shared = db
+            .query(
+                &json!({"op":"timeline-send","agent":"alice","to":"bob","text":"which port?",
+                "objective":"goal","event_id":uuid()}),
+            )
+            .unwrap();
+        db.query(&json!({"op":"send","agent":"alice","to":"bob","text":"hi"}))
+            .unwrap();
+        let inbox = db
+            .query(&json!({"op":"inbox","agent":"bob","peek":true}))
+            .unwrap();
+        let inbox = inbox.as_array().unwrap();
+        assert_eq!(inbox.len(), 2);
+        assert_eq!(inbox[0]["id"], shared["id"]);
+        assert_eq!(inbox[0]["timeline_id"], shared["timeline_id"]);
+        assert_eq!(inbox[1]["text"], "hi");
+        assert!(inbox[1].get("timeline_id").is_none());
+        let plan = db
+            .tx(|c| {
+                let mut query = c.prepare(&format!("EXPLAIN QUERY PLAN {INBOX}"))?;
+                let details = query
+                    .query_map(params![rusqlite::types::Null, false], |row| {
+                        row.get::<_, String>("detail")
+                    })?
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(details.join("\n"))
+            })
+            .unwrap();
+        assert!(
+            plan.contains("SEARCH l USING PRIMARY KEY (message_id=?)"),
+            "{plan}"
+        );
     }
 
     #[test]
@@ -1363,13 +1585,11 @@ mod tests {
             for id in ["alice", "bob"] {
                 let page = ask(id, "timeline-read", json!({"timeline":timeline}));
                 assert_eq!(page["events"].as_array().unwrap().len(), 4);
-                assert_eq!(
-                    ask(id, "timeline-list", json!({}))
-                        .as_array()
-                        .unwrap()
-                        .len(),
-                    1
-                );
+                let list = ask(id, "timeline-list", json!({"limit":1}));
+                assert_eq!(list["timelines"].as_array().unwrap().len(), 1);
+                assert!(list["next"].is_null());
+                let work = ask(id, "timeline-work", json!({"timeline":timeline,"limit":1}));
+                assert_eq!(work["counts"]["unresolved"], 1);
             }
         }
         assert_eq!(snapshot(), before);
@@ -1421,6 +1641,66 @@ mod tests {
         assert_eq!(first.len(), 1);
         assert_eq!(first[0].as_str().unwrap().len(), 32);
         assert_eq!(origin(), first);
+    }
+
+    #[test]
+    fn reopening_a_home_admits_the_supervisor_to_every_stored_task() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = pair(dir.path(), None);
+        for goal in ["one", "two"] {
+            db.query(
+                &json!({"op":"timeline-delegate","agent":"alice","to":"bob","text":"work",
+                "objective":goal,"event_id":uuid()}),
+            )
+            .unwrap();
+        }
+        let stored = |db: &Store| {
+            db.tx(|c| {
+                let mut all = rows(c, "SELECT data FROM message_json ORDER BY seq", [])?;
+                all.extend(rows(c, "SELECT data FROM task_json ORDER BY seq", [])?);
+                all.extend(rows(
+                    c,
+                    "SELECT json_array(timeline_id,origin_seq,event_id,author_id,kind,payload)
+                     FROM timeline_events ORDER BY timeline_id,origin_seq",
+                    [],
+                )?);
+                Ok(all)
+            })
+            .unwrap()
+        };
+        let members = |db: &Store, filter: &str| {
+            db.tx(|c| {
+                Ok(c.query_row(
+                    &format!("SELECT count(*) FROM timeline_members WHERE {filter}"),
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )?)
+            })
+            .unwrap()
+        };
+        let supervisor =
+            "member_id='@supervisor' AND added_revision=1 AND removed_revision IS NULL";
+        let forget = |db: Store, which: &str| {
+            db.tx(|c| {
+                Ok(c.execute_batch(&format!(
+                    "DELETE FROM timeline_members WHERE member_id='@supervisor' {which}"
+                ))?)
+            })
+            .unwrap();
+        };
+        let before = stored(&db);
+        assert_eq!(before.len(), 8);
+        forget(db, "");
+        let db = Store::open(dir.path()).unwrap();
+        assert_eq!(members(&db, supervisor), 2);
+        assert_eq!(members(&db, "true"), 6);
+        forget(db, "AND timeline_id=(SELECT min(id) FROM timelines)");
+        for _ in 0..2 {
+            let db = Store::open(dir.path()).unwrap();
+            assert_eq!(members(&db, supervisor), 2);
+            assert_eq!(members(&db, "true"), 6);
+            assert_eq!(stored(&db), before);
+        }
     }
 
     #[test]
