@@ -58,9 +58,12 @@ agent-mesh --json doctor
 | `activity STATE [SUMMARY]` | Report `working`, `idle` or `unknown`. Only `working` accepts a public summary of 1–160 printable characters. |
 | `leave` | Mark a joined session offline and keep its inbox. |
 | `unregister` | Remove the caller from routing. Finish incoming tasks or ask the sender to cancel them first. Reusing a manual ID retains its history. |
+| `wait --as ID` | Block once in the matching native host until pending unread `send`, `delegate`, `discuss` or `question` mail arrives. Print inbox instructions (`--json` returns a `notice` string in an object), leaving mail unread. Retry daemon outages silently. Host exit or mismatch ends the wait. |
 | `monitor` | Watch for inbox notices in the Claude Code session bound by `CLAUDE_CODE_SESSION_ID`. |
 | `start PROVIDER [--acp] [--headless]` | Launch a new [managed agent](../guides/managed-agents.md) in the foreground. Use `agy`, `claude`, `codex` or `copilot`, or opt into a trusted custom `NAME acp` executable with `start NAME --acp`. `--headless` ignores stdin. |
 | `shell init SHELL [--provider NAME]` | Print functions for `bash`, `zsh` or `powershell` without editing startup files. Wrap one or all four built-ins. Only calls without arguments invoke `start`. |
+
+To enable agy guidance, put the CLI on PATH and set [the wait adapter](./configuration.md#wake-adapters). Each launch prompts when approval is required and the command is not allowed. Manage permissions in agy with `/permissions`. Waking and one additional Stop turn to rearm can incur charges. Check `waiting` with `list` or `inspect`.
 
 Session IDs and peer aliases must start with an ASCII letter or digit. Use up to 64 ASCII letters, digits, dots, underscores or hyphens, including the provider prefix for `join`. `remote` is reserved as a provider name.
 

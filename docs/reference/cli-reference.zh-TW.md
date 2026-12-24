@@ -58,9 +58,12 @@ agent-mesh --json doctor
 | `activity STATE [SUMMARY]` | 回報 `working`、`idle` 或 `unknown`。只有 `working` 可附上 1 至 160 個可列印字元的公開摘要。 |
 | `leave` | 將已加入的 session 標為離線，保留 inbox。 |
 | `unregister` | 停止接收寄給目前身分的訊息。請先完成收到的任務，或請寄件人取消。重新使用相同的手動註冊 ID 會沿用歷史紀錄。 |
+| `wait --as ID` | 在身分相符的原生 host 等待一次，直到收到待通知且未讀的 `send`、`delegate`、`discuss` 或 `question`。印出 inbox 指示（`--json` 輸出含 `notice` 字串的物件），訊息維持未讀。daemon 中斷時靜默重試。host 結束或身分不符時停止等待。 |
 | `monitor` | 在 `CLAUDE_CODE_SESSION_ID` 指定的 Claude Code session 監看 inbox 通知。 |
 | `start PROVIDER [--acp] [--headless]` | 在前景啟動新的 [Managed Agent](../guides/managed-agents.zh-TW.md)。可選 `agy`、`claude`、`codex` 或 `copilot`。若信任支援 `NAME acp` 的自訂執行檔，可用 `start NAME --acp`。`--headless` 會忽略 stdin。 |
 | `shell init SHELL [--provider NAME]` | 印出 `bash`、`zsh` 或 `powershell` 函式，不修改啟動檔。可指定一個或套用到全部四個內建 CLI。只有不帶參數時才會呼叫 `start`。 |
+
+若要讓 agy 提示啟動，請將 CLI 加入 PATH 並設定 [wait adapter](./configuration.zh-TW.md#喚醒設定)。如果需要核准且尚未放行，每次啟動都會提示。請在 agy 互動介面使用 `/permissions` 管理。喚醒與 Stop 額外要求的一輪續掛都可能計費。用 `list` 或 `inspect` 查看 `waiting`。
 
 Session ID 和 peer 別名的第一個字元必須是 ASCII 英文字母或數字。總長度上限為 64 個字元，限 ASCII 英文字母、數字、點、底線及連字號，包含 `join` 的 provider 前綴。`remote` 是保留的 provider 名稱。
 

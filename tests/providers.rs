@@ -575,6 +575,39 @@ fn rejoining_hook_notifies_once_without_exposing_unread_mail() {
 }
 
 #[test]
+fn wait_requires_a_native_host_and_leaves_passive_mail_alone() {
+    let mesh = Mesh::start("[providers.agy]\nwake='wait'");
+    let dir = mesh.home.path();
+    let binary = dir.join(format!("claude{}", std::env::consts::EXE_SUFFIX));
+    fs::copy(BIN, &binary).unwrap();
+    let event = |name| {
+        run_hook(
+            cli_with(dir, &binary).args(["hook", "agy", name]),
+            json!({"conversationId":"sample","cwd":dir}),
+        )
+    };
+    let start = event("start");
+    assert!(!start.to_string().contains("agent-mesh wait"));
+    let id = "agy-sample";
+    mesh.send(id);
+    let out = cli_with(dir, &binary)
+        .args(["wait", "--as", id])
+        .output()
+        .unwrap();
+    assert!(!out.status.success() && out.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("host"),
+        "{out:?}"
+    );
+    let status = mesh.ok(&["inspect", id]);
+    assert_eq!(status["waiting"], false);
+    assert_eq!(status["monitor"], false);
+    assert_eq!(status["wake"], "none");
+    check_notice(&event("prompt").to_string());
+    assert_eq!(event("prompt"), json!({}));
+}
+
+#[test]
 fn monitor_only_notifies_the_bound_claude_session() {
     use std::process::Stdio;
     let mesh = Mesh::start("");

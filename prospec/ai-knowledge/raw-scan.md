@@ -166,7 +166,7 @@ tests/
 
 - `.agents/` — 69 files: `.md`, `.json`
 - `.claude/` — 68 files: `.md`
-- `prospec/` — 49 files: `.md`, `.yaml`, `(no extension)`
+- `prospec/` — 50 files: `.md`, `.yaml`, `(no extension)`
 - `docs/` — 19 files: `.md`
 - `.claude-plugin/` — 2 files: `.json`
 - `.github/` — 2 files: `.yml`
@@ -180,5 +180,5 @@ tests/
 
 | Metric | Value |
 |--------|-------|
-| Total files | 290 |
+| Total files | 291 |
 | Directory Tree depth | 10 |

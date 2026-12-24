@@ -24,8 +24,8 @@ modules:
     relationships:
       depends_on: [ sessions, networking, runtime, distribution ]
       used_by: [ tests ]
-    last_verified: 2026-12-24T13:14:26.718Z
-    source_digest: source-v1:622c8ba9f68906ca8a96690d128515469c2b94e61d7f9eb791e757e6bee73c08
+    last_verified: 2026-12-24T16:12:10.561Z
+    source_digest: source-v1:891d6d81ee04b28d8e1af7cda95dda3dc584b4e79999b57423c3cb1639b720a8
   - name: sessions
     category: [ Application ]
     description: Stores profiles, messages, tasks and host presence in SQLite.
@@ -68,8 +68,8 @@ modules:
     relationships:
       depends_on: []
       used_by: [ cli-daemon, networking, runtime, tests ]
-    last_verified: 2026-12-24T13:14:26.718Z
-    source_digest: source-v1:7b268b317e563d8c5cd32269a3e36debf55c0a24a59b30d844815f6e645d114d
+    last_verified: 2026-12-24T16:12:10.561Z
+    source_digest: source-v1:a77c2ef50dde9f974411043746288be3808826131866ea321dab10b6d97b90cb
   - name: networking
     category: [ Application ]
     description: Serves A2A cards and RPCs and contacts remote peers.
@@ -83,7 +83,7 @@ modules:
     relationships:
       depends_on: [ sessions ]
       used_by: [ cli-daemon, runtime, tests ]
-    last_verified: 2026-12-24T09:19:54.915Z
+    last_verified: 2026-12-24T15:58:27.121Z
     source_digest: source-v1:1fd6d5ee255f9e64d1ac5884dea36052d840175277622a5e2bf9ec443f2c1003
   - name: runtime
     category: [ Application ]
@@ -99,12 +99,12 @@ modules:
       - examples/config.toml
       - examples/advanced.toml
     keywords: [ ACP, Providers, wake, hooks, skills, --headless, config.toml ]
-    aliases: [ managed agent, native adapter, webhook, tmux ]
+    aliases: [ managed agent, native adapter, webhook, tmux, agy wait ]
     relationships:
       depends_on: [ sessions, networking, distribution ]
       used_by: [ cli-daemon, tests ]
-    last_verified: 2026-12-24T14:52:51.873Z
-    source_digest: source-v1:634050b76fc4119c2553d9c3bddcd3f2fab4ffff20f89ec19907646ca1e91e90
+    last_verified: 2026-12-24T16:12:10.561Z
+    source_digest: source-v1:4d662e254825ea9d04d05d2246794e5b781cc97de62769dd4fd394d77c13c650
   - name: distribution
     category: [ Delivery ]
     description: Builds releases and installs the CLI and provider plugins.
@@ -145,8 +145,8 @@ modules:
     relationships:
       depends_on: []
       used_by: [ cli-daemon, runtime, tests ]
-    last_verified: 2026-12-24T10:28:51.868Z
-    source_digest: source-v1:c62d56f019214f0f26fb6b65b904889b0a5831a415f9b37b1e92c5079300c962
+    last_verified: 2026-12-24T15:58:27.121Z
+    source_digest: source-v1:e62c759b5c941ce7ff35a1f4350bad71da6ebd3231c545d4230f1956814067f8
   - name: tests
     category: [ Delivery ]
     description: Exercises the binary, provider adapters and installers.
@@ -159,5 +159,5 @@ modules:
     relationships:
       depends_on: [ cli-daemon, sessions, networking, runtime, distribution ]
       used_by: []
-    last_verified: 2026-12-24T09:19:54.915Z
-    source_digest: source-v1:f22f2aa9b4906d0cf87e609b5929acff1d762253f71ee9a8544449a2baf35ae7
+    last_verified: 2026-12-24T16:12:10.561Z
+    source_digest: source-v1:021073f212456323c171eb178df289153d0a9528db6c12bf43119826f9e801cf

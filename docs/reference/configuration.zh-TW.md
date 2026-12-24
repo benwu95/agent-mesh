@@ -90,6 +90,7 @@ agent-mesh inspect reviewer
 | `wake` | 欄位與限制 |
 | --- | --- |
 | `"passive"` | 沒有其他欄位，不接受 `--target`。原生 Hook 可在互動時提醒。 |
+| `"wait"` | 限 `[providers.agy]`，不接受 `--target`。把 CLI 加入 PATH。Hook 會要求在背景執行 `agent-mesh wait --as ID`。喚醒和 Stop 額外要求的一輪續掛都可能計費。若需要核准且尚未放行，每次啟動都會提示。請在 agy 互動介面使用 `/permissions` 管理。詳見[原生 agy 的背景等待](../guides/sessions.zh-TW.md#原生-agy-的背景等待)。 |
 | `"monitor"` | 限 `[providers.claude]`。沒有其他欄位，不接受 `--target`。Claude Code Hook 自動加入時會啟用 Monitor。 |
 | `"command"` | `command` 必填，指定執行檔名稱或絕對路徑。`args` 為字串陣列，預設 `[]`，逐項傳入，不經 shell 展開。`timeout_secs` 範圍為 1 至 3,600 秒，預設 `300`。 |
 | `"tmux"` | `foreground` 是允許的前景行程名稱陣列。省略或留空時使用該區段名稱。須以 `--target` 指定 `%` 加數字的 pane ID。逾時為 15 秒。 |
